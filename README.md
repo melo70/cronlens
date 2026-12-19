@@ -1,6 +1,8 @@
-s# cronlens
+# cronlens
 
 A zero-dependency, read-only terminal UI (`curses`) to inspect, filter, sort, and explore `crontab` jobs cleanly.
+
+`crontab` · `cron` · `tui` · `curses` · `python` · `cli` · `linux` · `sysadmin` · `terminal` · `zero-dependencies`
 
 <p align="center">
   <img src="./assets/demo.gif" alt="Interactive demo of cronlens showing navigation, detail modal, filtering, sorting, and theme cycling" width="800" />
@@ -109,3 +111,9 @@ If you prefer not to install VHS locally, you can run it via Docker:
 ```bash
 docker run --rm -v "$PWD":/vhs ghcr.io/charmbracelet/vhs demo.tape
 ```
+
+---
+
+## Topics
+
+`crontab` `cron` `tui` `curses` `python` `cli` `linux` `sysadmin` `terminal` `zero-dependencies`
