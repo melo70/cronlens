@@ -1,0 +1,52 @@
+# ==============================================================================
+# Esempio dimostrativo di crontab (15 job fittizi per test e documentazione)
+# ==============================================================================
+SHELL=/bin/bash
+PATH=/usr/local/bin:/usr/bin:/bin
+MAILTO=""
+
+# 1. Avvio al boot del sistema
+@reboot /opt/demo-platform/bin/init_cache.sh --warm-up >> /var/log/demo/boot.log 2>&1
+
+# 2. Job giornaliero con sintassi @daily e profilo utente
+@daily . $HOME/.bash_profile; cd NOVA_ARCHIVE && ./rotate_reports.ksh --keep 30 >/dev/null 2>&1
+
+# 3. Controllo ogni 5 minuti (senza cd, con log su file)
+*/5 * * * * /usr/local/bin/check_endpoints.sh --timeout 3 --retries 2 >> /var/log/demo/health.log 2>&1
+
+# 4. Estrazione mattutina classica stile .ksh
+30 05 * * * . $HOME/.bash_profile; cd ALPHA_ETL && ./extract_orders.ksh >/dev/null 2>&1
+
+# 5. Sincronizzazione mattutina con opzioni multiple
+00 06 * * * . $HOME/.bash_profile; cd BETA_SYNC && ./sync_catalog.ksh --mode delta --env sandbox >/dev/null 2>&1
+
+# 6. Raccolta metriche ogni ora (script Python)
+00 * * * * cd /srv/orbit/telemetry && /usr/bin/python3 collect_metrics.py --format json --quiet >/dev/null 2>&1
+
+# 7. Controllo code ogni ora in orario lavorativo (lunedi-venerdi, 08-18)
+15 08-18 * * 1-5 cd /srv/pulse/workers && ./queue_monitor.sh --threshold 500 2>&1
+
+# 8. Report infrasettimanale (lunedi, mercoledi, venerdi alle 12:30)
+30 12 * * 1,3,5 . $HOME/.bash_profile; cd GAMMA_BI && ./build_kpi.ksh --format csv --notify >/dev/null 2>&1
+
+# 9. Doppia esecuzione giornaliera (09:45 e 21:45) con argomenti tra virgolette
+45 09,21 * * * cd /opt/starlight/api && ./ping_partners.sh --tag "scheduled-check" --strict >> /var/log/demo/partners.log 2>&1
+
+# 10. Previsioni serali con tilde (~) al posto di $HOME
+20 19 * * * . ~/.bash_profile; cd OMEGA_CALC && ./run_forecast.ksh --horizon 7d >/dev/null 2>&1
+
+# 11. Pulizia file temporanei ogni notte a mezzanotte
+00 00 * * * /usr/bin/find /tmp/demo_cache -type f -mtime +7 -delete >/dev/null 2>&1
+
+# 12. Backup completo settimanale (tutte le domeniche alle 02:00)
+00 02 * * 0 cd /srv/nebula/backup && ./snapshot_db.sh --compress zstd --verify >> /var/log/demo/backup.log 2>&1
+
+# 13. Chiusura mensile il primo giorno di ogni mese alle 03:30
+30 03 1 * * . $HOME/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --currency EUR >/dev/null 2>&1
+
+# 14. Archiviazione trimestrale (1 gennaio, aprile, luglio, ottobre alle 04:00)
+00 04 1 1,4,7,10 * cd /srv/vault/cold && ./archive_quarter.sh --encrypt --verify-checksum >> /var/log/demo/archive.log 2>&1
+
+# 15. Job con comando molto lungo per testare il troncamento in tabella e il wrapping nel modale
+50 23 * * 1-5 . $HOME/.bash_profile; cd EPSILON_PIPELINE && ./run_full_reconciliation.ksh --source orders_eu --target warehouse_central --batch-size 10000 --retry-limit 3 --alert-channel ops-demo >> /var/log/demo/reconciliation_verbose.log 2>&1
+Puoi salvarlo in un file
