@@ -114,6 +114,12 @@ docker run --rm -v "$PWD":/vhs ghcr.io/charmbracelet/vhs demo.tape
 
 ---
 
+## License
+
+This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see the [LICENSE](./LICENSE) file for details.
+
+---
+
 ## Topics
 
 `crontab` `cron` `tui` `curses` `python` `cli` `linux` `sysadmin` `terminal` `zero-dependencies`
