@@ -1,20 +1,20 @@
 # Guida completa al codice di `cronlens.py`
 
-Questo documento spiega riga per riga l'architettura, le funzioni e i costrutti Python utilizzati in `cronlens.py`. L'obiettivo è doppio: comprendere in profondità come funziona uno script `curses` pronto per la produzione e sapere esattamente dove mettere le mani per personalizzare parsing, colori, tasti o layout senza introdurre bug.
+Questo documento spiega riga per riga l'architettura, le funzioni e i costrutti Python utilizzati in `cronlens.py`. L'obiettivo è doppio: comprendere in profondità come funziona uno script `curses` pronto per la produzione e sapere esattamente dove mettere le mani per personalizzare parsing, configurazione, colori, tasti o layout senza introdurre bug.
 
 ---
 
 ## 1. Architettura generale e flusso di esecuzione
 
-Lo script segue una pipeline lineare in cinque fasi: acquisizione dell'input testuale, trasformazione in oggetti strutturati, avvio sicuro dell'ambiente terminale, ciclo interattivo di disegno e lettura tasti, e infine ripristino garantito del terminale. Separare nettamente il parsing dei dati dalla logica grafica di `curses` permette di testare e modificare le regole del crontab senza toccare l'interfaccia utente.
+Lo script segue una pipeline lineare in cinque fasi: acquisizione dell'input testuale e delle preferenze utente, trasformazione in oggetti strutturati, avvio sicuro dell'ambiente terminale, ciclo interattivo di disegno e lettura tasti, e infine ripristino garantito del terminale. Separare nettamente il parsing dei dati e la configurazione dalla logica grafica di `curses` permette di testare e modificare le regole del crontab senza toccare l'interfaccia utente.
 
 Il percorso completo dall'avvio all'uscita segue questa sequenza ordinata:
 
-1. **Inizializzazione ambiente (`main`)**: imposta la localizzazione del sistema (`locale`), legge gli argomenti da riga di comando (`argparse`) e verifica se il terminale supporta UTF-8 oppure richiede il fallback ASCII.
+1. **Inizializzazione ambiente e configurazione (`main` + `load_config`)**: imposta la localizzazione del sistema (`locale`), legge gli argomenti da riga di comando (`argparse`), carica l'eventuale file `config.ini` (`~/.config/cronlens/config.ini` o `~/.cronlens.ini`) e applica la priorità `default < config.ini < flag CLI`, determinando anche se il terminale supporta UTF-8 oppure richiede il fallback ASCII.
 2. **Lettura sorgente (`read_lines`)**: legge le righe da `stdin` (`-`), da un file su disco oppure eseguendo `crontab -l` con un timeout massimo di 10 secondi.
 3. **Parsing e sanitizzazione (`parse_entries`)**: scarta commenti e righe vuote, rimuove caratteri di controllo pericolosi (`sanitize_text`), separa profilo, directory, eseguibile, opzioni e redirect (`clean_command`), e costruisce una lista di oggetti `CronEntry`.
 4. **Protezione segnali e avvio TUI (`main` + `curses.wrapper`)**: verifica che `stdout` sia un terminale interattivo (`isatty()`), registra gli handler per `SIGTERM` e `SIGHUP`, e delega a `curses.wrapper` il controllo dello schermo.
-5. **Ciclo interattivo (`run_tui`)**: filtra e ordina le righe in memoria, calcola le larghezze delle colonne, disegna tabella e finestra modale su buffer virtuale (`noutrefresh` + `doupdate`), e reagisce ai tasti letti con `read_key` fino all'uscita.
+5. **Ciclo interattivo (`run_tui`)**: filtra e ordina le righe in memoria, calcola le larghezze delle colonne, disegna tabella e finestra modale su buffer virtuale (`noutrefresh` + `doupdate`), e reagisce ai tasti letti con `read_key` (incluso il salvataggio delle preferenze con `w`) fino all'uscita.
 
 ---
 
@@ -33,17 +33,18 @@ Ogni modulo importato appartiene alla **libreria standard** di Python, quindi no
 
 | Modulo | Funzione nello script |
 |---|---|
-| `argparse` | Analizza i parametri da riga di comando (`--raw`, `--full-cron`, `--ascii`, `--no-color`, sorgente) e genera `--help`. |
+| `argparse` | Analizza i parametri da riga di comando (`--config`, `--theme`, `--raw`, `--full-cron`, `--ascii`, `--no-color`, sorgente) e genera `--help`. |
+| `configparser` | Legge il file INI delle preferenze utente (`config.ini`) senza interpolazione di variabili e senza dipendenze esterne. |
 | `curses` | Gestisce l'interfaccia testuale interattiva (TUI), i colori, le finestre sovrapposte e la lettura dei tasti. |
 | `locale` | Legge la configurazione linguistica e la codifica reale del terminale (`CODESET`) per decidere tra bordi Unicode e ASCII. |
-| `os` | Esegue operazioni POSIX a basso livello sui descrittori di file (`os.open`, `os.dup2`, `os.close`) per recuperare `/dev/tty`. |
+| `os` | Esegue operazioni POSIX sui descrittori di file (`os.open`, `os.dup2`, `os.close`) per recuperare `/dev/tty` e gestisce percorsi di configurazione (`expanduser`, `makedirs`). |
 | `re` | Fornisce le espressioni regolari per riconoscere e ripulire variabili, `cd`, `.bash_profile` e redirect. |
 | `shlex` | Spezza una stringa di comando rispettando virgolette singole e doppie (come farebbe una shell POSIX). |
 | `signal` | Intercetta i segnali di terminazione `SIGTERM` e `SIGHUP` per chiudere la sessione `curses` in modo pulito. |
 | `subprocess` | Esegue il comando esterno `crontab -l` in un processo figlio isolato, catturando output e timeout. |
 | `sys` | Fornisce accesso a `stdin`, `stdout`, `stderr` e `sys.exit()` per terminare con codici di errore espliciti. |
 | `textwrap` | Spezza automaticamente righe molto lunghe su più righe all'interno della finestra centrale di dettaglio. |
-| `dataclasses` | Genera automaticamente classi strutturate (`CronEntry`, `ColorPalette`, `Theme`) riducendo il codice ripetitivo. |
+| `dataclasses` | Genera automaticamente classi strutturate (`CronEntry`, `AppConfig`, `ColorPalette`, `Theme`) riducendo il codice ripetitivo. |
 
 ---
 
@@ -72,7 +73,7 @@ Il prefisso `r"..."` indica una **raw string** (stringa grezza): dice a Python d
 
 ## 4. Eccezione controllata e modelli dati (`@dataclass`)
 
-Per gestire i segnali POSIX e rappresentare in modo ordinato job e colori, il codice definisce una classe di eccezione personalizzata e tre `dataclass`.
+Per gestire i segnali POSIX e rappresentare in modo ordinato job, configurazione e colori, il codice definisce una classe di eccezione personalizzata e quattro `dataclass`.
 
 ### Perché `_SignalExit` eredita da `BaseException`
 
@@ -85,11 +86,12 @@ class _SignalExit(BaseException):
 
 In Python quasi tutte le eccezioni applicative ereditano da `Exception`, ma esiste una classe superiore chiamata `BaseException` da cui ereditano `KeyboardInterrupt` (`Ctrl+C`) e `SystemExit`. Facendo ereditare `_SignalExit` da `BaseException`, nessun blocco generico `except Exception:` lungo il codice può catturarla per sbaglio: l'eccezione risale direttamente fino al `try ... except` in `main()`, passando attraverso `curses.wrapper` che esegue il ripristino del terminale prima di uscire.
 
-### Le tre `@dataclass`
+### Le quattro `@dataclass`
 
 Il decoratore `@dataclass` genera automaticamente il costruttore `__init__`, la rappresentazione testuale e i metodi di confronto partendo dai soli nomi e tipi dei campi.
 
 * **`CronEntry`**: rappresenta un singolo job estratto dal crontab. Contiene l'indice progressivo originale (`index`), i 5 campi (`minute`, `hour`, `dom`, `month`, `dow`), le etichette leggibili per la tabella (`ora_label`, `freq_label`), i componenti isolati del comando (`directory`, `script`, `executable`, `options`, `profile`, `redirect`), i testi grezzi (`raw_cmd`, `raw_line`) e la tupla `sort_time: tuple[int, int, str]` usata per ordinare cronologicamente i job (in Python le tuple vengono confrontate elemento per elemento: prima l'ora, poi i minuti, infine il testo).
+* **`AppConfig`**: raccoglie tutte le preferenze persistenti dell'utente con i relativi valori predefiniti (`theme = "Classico"`, `color = True`, `borders = "auto"`, `full_cron = False`, `raw = False`, `sort = "original"`, `config_path = ""`).
 * **`ColorPalette`**: è decorata con `@dataclass(frozen=True)`, che rende l'oggetto **immutabile** (una volta creato un tema nell'elenco `PALETTES`, nessun punto del codice può alterarne i colori per errore). Contiene i colori di foreground/background per ogni sezione e due flag booleani con valori predefiniti: `bold_sections = True` e `requires_256 = False`.
 * **`Theme`**: contiene gli attributi interi già pronti per `curses` (risultato di `curses.color_pair(n) | curses.A_BOLD`), pronti per essere passati direttamente alle funzioni di disegno.
 
@@ -97,7 +99,38 @@ Il catalogo `PALETTES` è una lista di 18 istanze di `ColorPalette`: le prime 12
 
 ---
 
-## 5. Sanitizzazione e costruzione dei temi colore
+## 5. Gestione della configurazione (`resolve_config_path`, `load_config`, `save_config`)
+
+Per permettere all'utente di avviare `cronlens` con il proprio tema, layout e ordinamento preferiti senza dover digitare ogni volta i flag da riga di comando, lo script gestisce un file INI tramite il modulo standard `configparser`.
+
+### Risoluzione del percorso (`default_config_paths` e `resolve_config_path`)
+
+La funzione `default_config_paths()` restituisce due percorsi standard:
+1. Il percorso **XDG**: `$XDG_CONFIG_HOME/cronlens/config.ini` (oppure `~/.config/cronlens/config.ini` se la variabile d'ambiente non è impostata).
+2. Il percorso **legacy**: `~/.cronlens.ini`.
+
+`resolve_config_path(explicit_path)` applica questa logica:
+* Se l'utente ha passato `--config <percorso>`, espande `~` (`os.path.expanduser`) e verifica se il file esiste su disco.
+* Altrimenti controlla prima se esiste il file XDG, poi quello legacy. Se nessuno dei due esiste ancora, restituisce comunque il percorso XDG come destinazione predefinita per un eventuale salvataggio futuro con il tasto `w`.
+
+### Lettura difensiva (`load_config`)
+
+`load_config(explicit_path)` istanzia un `AppConfig` con i valori predefiniti e gestisce gli errori in modo differenziato:
+* Se `--config` punta a un file inesistente, termina subito con codice `1` e un messaggio chiaro su `stderr` (errore esplicito dell'utente).
+* Se invece il file predefinito non esiste, restituisce silenziosamente i default.
+* Usa `configparser.ConfigParser(interpolation=None)`: disabilitare l'interpolazione (`interpolation=None`) impedisce che eventuali caratteri `%` nei valori causino errori di parsing.
+* Legge la sezione `[ui]` tollerando valori in inglese e in italiano (es. `view = compact` / `compatto`, `sort = time` / `orario`) e ignorando eventuali valori booleani malformati (`except ValueError: pass`) invece di bloccare l'avvio.
+
+### Salvataggio dalla TUI (`save_config`)
+
+Quando l'utente preme `w` o `W` nella tabella principale, `save_config(...)` scrive un file INI pulito e commentato:
+1. Normalizza i valori interni della TUI (es. converte `originale` / `orario` nei nomi canonici `original` / `time`).
+2. Crea automaticamente la directory padre con `os.makedirs(parent, exist_ok=True)`.
+3. Scrive il file in UTF-8 e restituisce una tupla `(ok: bool, messaggio: str)` che `run_tui` mostra nel footer per informare l'utente dell'esito (con il percorso abbreviato tramite `~`).
+
+---
+
+## 6. Sanitizzazione e costruzione dei temi colore
 
 Prima che qualsiasi stringa arrivi al terminale, e prima che `curses` applichi i colori, intervengono tre funzioni di sicurezza e adattamento.
 
@@ -126,7 +159,7 @@ La funzione `build_theme(has_colors, color_enabled, palette, default_bg)` traduc
 
 ---
 
-## 6. Acquisizione dell'input (`read_lines`)
+## 7. Acquisizione dell'input (`read_lines`)
 
 La funzione `read_lines(source: str | None) -> list[str]` gestisce tre sorgenti diverse e applica regole difensive rigorose su encoding, file descriptor e timeout.
 
@@ -150,7 +183,7 @@ Esegue il comando di sistema tramite `subprocess.run(["crontab", "-l"], capture_
 
 ---
 
-## 7. Parsing del crontab (`split_executable_and_options`, `clean_command`, `parse_entries`)
+## 8. Parsing del crontab (`split_executable_and_options`, `clean_command`, `parse_entries`)
 
 Questa sezione trasforma le righe grezze in oggetti `CronEntry` pronti per la visualizzazione e il filtraggio.
 
@@ -178,7 +211,7 @@ Scorre tutte le righe pulendole prima con `sanitize_text(line).strip()`. Salta l
 
 ---
 
-## 8. Primitive di disegno `curses` e finestra centrale di dettaglio
+## 9. Primitive di disegno `curses` e finestra centrale di dettaglio
 
 Lavorare con `curses` richiede attenzione ai bordi dello schermo: scrivere un singolo carattere fuori dall'ultima colonna o sull'ultima cella in basso a destra provoca un'eccezione `curses.error`. Tutte le funzioni grafiche dello script sono progettate per prevenire questo problema.
 
@@ -214,56 +247,57 @@ Crea una sotto-finestra temporanea con `win = curses.newwin(...)` all'interno di
 
 ---
 
-## 9. Il cuore interattivo (`read_key` e `run_tui`)
+## 10. Il cuore interattivo (`read_key`, `find_palette_index` e `run_tui`)
 
 ### Lettura tasti Unicode (`read_key`)
 
 La funzione `read_key(stdscr)` utilizza `stdscr.get_wch()` invece del vecchio `getch()`. La differenza è fondamentale per il filtro interattivo: `getch()` restituisce solo codici numerici a 1 byte, mentre `get_wch()` restituisce direttamente una stringa Python (`str`) per i caratteri digitati dall'utente (inclusi caratteri accentati UTF-8 come `à`, `è`, `ò`) e un intero (`int`) per i tasti speciali come frecce, `F5` o `KEY_RESIZE`. I caratteri di controllo con codice inferiore a `32` (come `Invio`, `Esc`, `Ctrl+C` = `3`, `Ctrl+L` = `12`) e `\x7f` (`Backspace`) vengono normalizzati ai rispettivi codici interi per uniformare i controlli.
 
-### Cache del tema, filtro, ordinamento e paginazione in `run_tui`
+### Inizializzazione preferenze, cache del tema, filtro e paginazione in `run_tui`
 
-All'ingresso in `run_tui`, lo script attiva `stdscr.keypad(True)` (per decodificare tasti freccia e `F5`) e inizializza i colori con `curses.start_color()` e `curses.use_default_colors()` (che assegna `-1` a `default_bg` per rispettare lo sfondo nativo di SecureCRT/terminale).
+All'ingresso in `run_tui`, lo script attiva `stdscr.keypad(True)` (per decodificare tasti freccia e `F5`) e inizializza i colori con `curses.start_color()` e `curses.use_default_colors()` (che assegna `-1` a `default_bg` per rispettare lo sfondo nativo di SecureCRT/terminale). Poi risolve il tema iniziale con `find_palette_index(palettes, initial_theme)` (con confronto case-insensitive e fallback a `0` se il tema non è disponibile) e mappa `initial_sort` tramite `sort_init_map` sull'indice iniziale di ordinamento.
 
 Nel ciclo infinito `while True:`, ogni iterazione esegue quattro passaggi:
 
 1. **Cache del tema (`cached_theme_key`)**: confronta `(color_enabled, palette_idx)` con il valore precedente. Chiama `build_theme(...)` solo se l'utente ha cambiato tema, attivato/disattivato il Bianco e Nero o forzato un redraw, evitando di reinizializzare le coppie colore a ogni pressione di tasto.
 2. **Filtro e ordinamento dinamici**: filtra `entries` controllando se la stringa di ricerca `q` compare in minuscolo in directory, script, comando grezzo, ora o frequenza. Ordina poi la lista `visible` con `.sort(key=lambda e: ...)` secondo la modalità attiva (`originale`, `orario` o `directory`).
 3. **Protezione finestra minima e scrolling (`offset`)**: se la finestra scende sotto `6` righe o `24` colonne (`if max_y < 6 or max_x < 24:`), mostra l'avviso `"Finestra troppo piccola"` evitando errori di disegno e continuando ad accettare `q`, `Ctrl+L`, `F5` e `KEY_RESIZE`. Su dimensioni normali, mantiene `selected` dentro `[0, len(visible) - 1]` e aggiorna `offset` (la prima riga visibile sullo schermo) quando il cursore supera `list_height`.
-4. **Disegno e doppio buffering**: disegna intestazione, tabella, footer e (se `show_modal` è attivo) la finestra modale, chiamando `stdscr.noutrefresh()` e infine `curses.doupdate()`.
+4. **Disegno, messaggi di stato e doppio buffering**: disegna intestazione, tabella, footer (mostrando `status_msg` se presente al posto della barra di aiuto per un singolo turno, prima che venga azzerato al tasto successivo) e, se `show_modal` è attivo, la finestra modale, chiamando `stdscr.noutrefresh()` e infine `curses.doupdate()`.
 
 ### Macchina a stati dell'input e Redraw (`Ctrl+L` / `F5`)
 
-Dopo `key = read_key(stdscr)`, la gestione dei tasti segue una priorità precisa a quattro livelli:
+Dopo `key = read_key(stdscr)` (e l'azzeramento di `status_msg`), la gestione dei tasti segue una priorità precisa a quattro livelli:
 
 1. **Uscita di emergenza e Redraw globale**: se `key in (-1, 3)` (errore lettura, EOF o `Ctrl+C`), esce dal ciclo con `break`. Se `key in (curses.KEY_RESIZE, 12, curses.KEY_F5)` (ridimensionamento finestra, `Ctrl+L` che vale `12`, o `F5`), aggiorna le dimensioni tramite `curses.update_lines_cols()` e imposta `stdscr.clearok(True)`. In caso di `Ctrl+L` o `F5`, chiama anche `stdscr.clear()` e azzera `cached_theme_key = None`, costringendo il ciclo successivo a ripulire l'intero schermo e reinizializzare da zero tutte le coppie colore.
 2. **Stato Modale (`if show_modal:`)**: intercetta `Esc`, `Invio`, `Spazio` o `q` per chiudere la finestra; `↑`/`↓` o `j`/`k` per scorrere i job restando dentro il dettaglio; `b` e `c`/`C` per cambiare colori dal vivo.
 3. **Stato Filtro (`if filtering:`)**: `Esc` azzera il filtro ed esce dalla modalità digitazione; `Invio` conferma il filtro mantenendolo attivo; `Backspace` rimuove l'ultimo carattere con lo slicing `filter_text[:-1]`; qualsiasi carattere stampabile (`key.isprintable()`) viene aggiunto a `filter_text`.
-4. **Stato Lista principale**: gestisce la navigazione (`↑`/`↓`, `j`/`k`, `PgUp`/`PgDn`, `g` per inizio lista, `G` per fine lista), i cambi di vista (`f`, `r`, `s`, `b`, `c`/`C`), l'apertura del filtro (`/`) e l'apertura del dettaglio (`Invio`/`Spazio`).
+4. **Stato Lista principale**: gestisce la navigazione (`↑`/`↓`, `j`/`k`, `PgUp`/`PgDn`, `g` per inizio lista, `G` per fine lista), i cambi di vista (`f`, `r`, `s`, `b`, `c`/`C`), il salvataggio delle preferenze correnti su disco (`w` / `W`, che invoca `save_config` e popola `status_msg`), l'apertura del filtro (`/`) e l'apertura del dettaglio (`Invio`/`Spazio`).
 
 ---
 
-## 10. Avvio, segnali POSIX e chiusura sicura (`main`)
+## 11. Avvio, segnali POSIX e chiusura sicura (`main`)
 
-La funzione `main()` coordina l'avvio, legge le opzioni CLI e garantisce che il terminale venga sempre restituito integro alla shell chiamante:
+La funzione `main()` coordina l'avvio, legge le opzioni CLI, fonde la configurazione da file e garantisce che il terminale venga sempre restituito integro alla shell chiamante:
 
-1. **Rilevamento reale della codifica**: chiama `locale.setlocale(locale.LC_ALL, "")` per leggere le variabili d'ambiente della sessione (`LANG`, `LC_ALL`). Poi interroga `locale.nl_langinfo(locale.CODESET)` per ottenere il set di caratteri effettivo del sistema (es. `UTF-8` oppure `ANSI_X3.4-1968` quando `LANG=C`). Se non contiene `"utf"` (o se l'utente ha passato `--ascii`), imposta `ascii_mode = True`.
-2. **Parsing degli argomenti (`argparse`)**: `parser.add_argument("source", nargs="?")` definisce un argomento posizionale facoltativo (`nargs="?"` significa 0 oppure 1 valore). I flag `--raw`, `--full-cron`, `--ascii` e `--no-color` usano `action="store_true"`, diventando automaticamente booleani (`True` se presenti, `False` se omessi), con i trattini convertiti in underscore negli attributi (`args.full_cron`, `args.no_color`).
+1. **Parsing degli argomenti (`argparse`) e caricamento `config.ini`**: definisce `source` (`nargs="?"`), `--config`, `--theme`, `--raw`, `--full-cron`, `--ascii` e `--no-color`. Chiama subito `cfg = load_config(args.config)`.
+2. **Rilevamento reale della codifica e precedenza CLI > config**: chiama `locale.setlocale(locale.LC_ALL, "")` e interroga `locale.nl_langinfo(locale.CODESET)` per ottenere il set di caratteri effettivo del sistema (es. `UTF-8` oppure `ANSI_X3.4-1968` quando `LANG=C`). Calcola poi i valori effettivi dando sempre precedenza ai flag CLI rispetto a `cfg` (`effective_borders`, `effective_raw`, `effective_full`, `effective_color`, `effective_theme`).
 3. **Controllo preliminare e TTY**: carica e valida i job prima di avviare `curses`. Se il crontab è vuoto, stampa un avviso ed esce con codice `0`; se `sys.stdout.isatty()` è falso, esce con codice `1` prima di toccare il terminale.
 4. **Registrazione handler `SIGTERM` e `SIGHUP`**: salva i gestori precedenti nel dizionario `prev_handlers` e registra `_handle_signal`, che solleva `_SignalExit(signum)`. Nel blocco `finally:` finale ripristina i gestori originali.
-5. **Wrapper `curses.wrapper(...)`**: incapsula `run_tui` in un ambiente protetto. Qualsiasi uscita (normale con `q`, tramite `Ctrl+C`, `SIGTERM`, `SIGHUP` o errore imprevisto) attiva il cleanup automatico di `curses.wrapper`, che riattiva il cursore visibile, ripristina l'eco dei tasti e riporta il terminale alla modalità normale.
+5. **Wrapper `curses.wrapper(...)`**: incapsula `run_tui` in un ambiente protetto passando anche `effective_theme`, `cfg.sort`, `cfg.config_path` ed `effective_borders`. Qualsiasi uscita (normale con `q`, tramite `Ctrl+C`, `SIGTERM`, `SIGHUP` o errore imprevisto) attiva il cleanup automatico di `curses.wrapper`, che riattiva il cursore visibile, ripristina l'eco dei tasti e riporta il terminale alla modalità normale.
 
-Il blocco finale `if __name__ == "__main__": main()` assicura che `main()` venga eseguito solo quando lo script è lanciato direttamente, permettendo eventualmente di importarne le funzioni (`parse_entries`, `clean_command`, ecc.) da un altro script Python per test automatici.
+Il blocco finale `if __name__ == "__main__": main()` assicura che `main()` venga eseguito solo quando lo script è lanciato direttamente, permettendo eventualmente di importarne le funzioni (`parse_entries`, `clean_command`, `load_config`, `save_config`, ecc.) da un altro script Python per test automatici.
 
 ---
 
-## 11. Ricettario pratico per modificare il codice manualmente
+## 12. Ricettario pratico per modificare il codice manualmente
 
 La tabella seguente indica esattamente quale parte del file modificare per le personalizzazioni più comuni.
 
 | Obiettivo della modifica | Punto esatto nel codice | Cosa cambiare |
 |---|---|---|
 | Cambiare i colori di un tema o aggiungerne uno nuovo | Lista `PALETTES` | Duplicare un blocco `ColorPalette(...)` cambiando `name` e i colori `*_fg` / `sel_bg`. Per colori 256 impostare `requires_256=True`. |
-| Impostare un tema diverso come predefinito all'avvio | `run_tui`, riga `palette_idx = 0` | Modificare `0` con l'indice desiderato nella lista `PALETTES` (es. `1` per *Oceano*) oppure spostare il tema preferito al primo posto in `PALETTES`. |
+| Impostare un tema diverso come predefinito all'avvio | File `config.ini` (tasto `w`) oppure `AppConfig.theme` | Premere `w` nella TUI per salvare il tema corrente in `~/.config/cronlens/config.ini`, oppure modificare `theme: str = "Classico"` in `AppConfig`. |
+| Cambiare il percorso predefinito di `config.ini` | Funzione `default_config_paths` | Modificare il nome cartella/file in `os.path.join(base_dir, "cronlens", "config.ini")` o il fallback `~/.cronlens.ini`. |
 | Rimuovere un prefisso diverso da `.bash_profile` | Costante `PROFILE_RE` | Aggiornare la regex, ad esempio `r"^(\.\s+(?:\$HOME|~)/\.(?:bash_profile|profile|kshrc))\s*;\s*"` per includere `.profile` o `.kshrc`. |
 | Cambiare l'etichetta `"ogni giorno"` | Funzione `parse_entries`, riga `freq_label = ...` | Sostituire la stringa `"ogni giorno"` con il testo preferito (es. `"daily"`). |
 | Aggiungere o riordinare i campi nella finestra centrale | Funzione `draw_detail_modal`, lista `fields` | Aggiungere, rimuovere o riordinare le tuple `(etichetta, valore, colore_tema)` nella lista `fields`. |

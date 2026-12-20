@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # cronlens - Minimal, read-only curses TUI viewer for crontab.
-# Copyright (C) 2026 Carmelo Gargano (https://github.com/melo70/cronlens)
+# Copyright (C) 2026 Carmelo Gargano (melo70)
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -17,8 +17,10 @@ Usage:
   python3 cronlens.py                   # read from: crontab -l
   python3 cronlens.py my_crontab.txt    # read from file
   crontab -l | python3 cronlens.py -    # read from stdin
+  python3 cronlens.py --theme Nord      # start with a specific color theme
   python3 cronlens.py --no-color        # start in Black & White mode
   python3 cronlens.py --ascii           # use ASCII borders (+-|)
+  python3 cronlens.py --config my.ini   # load/save a custom config file
 
 Keyboard shortcuts:
   Up/Down, j/k    Move selection (also inside the detail modal)
@@ -29,6 +31,7 @@ Keyboard shortcuts:
   r               Toggle cleaned command / raw command (--raw)
   b               Toggle Black & White mode
   c / C           Cycle color theme forward / backward (also in detail modal)
+  w               Save current preferences to config.ini
   Enter / Space   Open centered detail modal
   Ctrl+L / F5     Force full screen redraw and color reinitialization
   q               Quit
@@ -37,6 +40,7 @@ Keyboard shortcuts:
 from __future__ import annotations
 
 import argparse
+import configparser
 import curses
 import locale
 import os
@@ -83,6 +87,141 @@ class CronEntry:
     raw_cmd: str
     raw_line: str
     sort_time: tuple[int, int, str]
+
+@dataclass
+class AppConfig:
+    theme: str = "Classico"
+    color: bool = True
+    borders: str = "auto"  # auto | ascii | unicode
+    full_cron: bool = False
+    raw: bool = False
+    sort: str = "original"  # original | time | directory
+    config_path: str = ""
+
+
+def default_config_paths() -> tuple[str, str]:
+    xdg_home = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    base_dir = os.path.expanduser(xdg_home) if xdg_home else os.path.join(os.path.expanduser("~"), ".config")
+    xdg_path = os.path.join(base_dir, "cronlens", "config.ini")
+    legacy_path = os.path.join(os.path.expanduser("~"), ".cronlens.ini")
+    return xdg_path, legacy_path
+
+
+def resolve_config_path(explicit_path: str | None) -> tuple[str, bool]:
+    """Restituisce (percorso_config, esiste_su_disco)."""
+    if explicit_path:
+        expanded = os.path.expanduser(explicit_path)
+        return expanded, os.path.isfile(expanded)
+    xdg_path, legacy_path = default_config_paths()
+    if os.path.isfile(xdg_path):
+        return xdg_path, True
+    if os.path.isfile(legacy_path):
+        return legacy_path, True
+    return xdg_path, False
+
+
+def load_config(explicit_path: str | None) -> AppConfig:
+    cfg_path, exists = resolve_config_path(explicit_path)
+    cfg = AppConfig(config_path=cfg_path)
+    if explicit_path and not exists:
+        print(f"Errore: file di configurazione non trovato: {cfg_path}", file=sys.stderr)
+        sys.exit(1)
+    if not exists:
+        return cfg
+
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read(cfg_path, encoding="utf-8")
+    except (configparser.Error, OSError) as exc:
+        print(f"Avviso: configurazione non valida in {cfg_path}: {exc}", file=sys.stderr)
+        return cfg
+
+    if not parser.has_section("ui"):
+        return cfg
+
+    ui = parser["ui"]
+    theme_val = ui.get("theme", fallback="").strip()
+    if theme_val:
+        cfg.theme = theme_val
+
+    try:
+        cfg.color = ui.getboolean("color", fallback=cfg.color)
+    except ValueError:
+        pass
+
+    borders_val = ui.get("borders", fallback=cfg.borders).strip().lower()
+    if borders_val in ("auto", "ascii", "unicode"):
+        cfg.borders = borders_val
+
+    view_val = ui.get("view", fallback="").strip().lower()
+    if view_val in ("full", "full-cron", "5-fields", "5-campi"):
+        cfg.full_cron = True
+    elif view_val in ("compact", "compatto"):
+        cfg.full_cron = False
+
+    try:
+        cfg.raw = ui.getboolean("raw", fallback=cfg.raw)
+    except ValueError:
+        pass
+
+    sort_val = ui.get("sort", fallback=cfg.sort).strip().lower()
+    sort_aliases = {
+        "original": "original",
+        "originale": "original",
+        "time": "time",
+        "orario": "time",
+        "directory": "directory",
+        "dir": "directory",
+    }
+    if sort_val in sort_aliases:
+        cfg.sort = sort_aliases[sort_val]
+
+    return cfg
+
+
+def save_config(
+    cfg_path: str,
+    theme_name: str,
+    color_enabled: bool,
+    borders_mode: str,
+    full_cron: bool,
+    raw_mode: bool,
+    sort_name: str,
+) -> tuple[bool, str]:
+    sort_map = {"originale": "original", "orario": "time", "directory": "directory"}
+    sort_out = sort_map.get(sort_name, "original")
+    view_out = "full" if full_cron else "compact"
+    color_out = "true" if color_enabled else "false"
+    raw_out = "true" if raw_mode else "false"
+    borders_out = borders_mode if borders_mode in ("auto", "ascii", "unicode") else "auto"
+
+    content = (
+        "# cronlens configuration file\n"
+        "# Priority: defaults < config.ini < CLI flags\n\n"
+        "[ui]\n"
+        "# Color theme name (e.g. Classico, Oceano, Nord, Dracula, Gruvbox, Solarized)\n"
+        f"theme = {theme_name}\n\n"
+        "# Enable colors on startup (true / false)\n"
+        f"color = {color_out}\n\n"
+        "# Border style: auto | ascii | unicode\n"
+        f"borders = {borders_out}\n\n"
+        "# Initial table layout: compact | full\n"
+        f"view = {view_out}\n\n"
+        "# Show uncleaned raw commands on startup (true / false)\n"
+        f"raw = {raw_out}\n\n"
+        "# Initial sort order: original | time | directory\n"
+        f"sort = {sort_out}\n"
+    )
+    try:
+        parent = os.path.dirname(os.path.abspath(cfg_path))
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(cfg_path, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        display_path = cfg_path.replace(os.path.expanduser("~"), "~", 1)
+        return True, f"Preferenze salvate in {display_path}"
+    except OSError as exc:
+        return False, f"Errore salvataggio config: {exc}"
 
 
 @dataclass(frozen=True)
@@ -863,6 +1002,16 @@ def read_key(stdscr: curses.window) -> int | str:
     return ch
 
 
+def find_palette_index(palettes: list[ColorPalette], theme_name: str) -> int:
+    target = theme_name.strip().lower()
+    if not target:
+        return 0
+    for idx, pal in enumerate(palettes):
+        if pal.name.lower() == target:
+            return idx
+    return 0
+
+
 def run_tui(
     stdscr: curses.window,
     entries: list[CronEntry],
@@ -870,6 +1019,10 @@ def run_tui(
     initial_full: bool,
     ascii_mode: bool,
     initial_color: bool,
+    initial_theme: str = "Classico",
+    initial_sort: str = "original",
+    config_path: str = "",
+    borders_setting: str = "auto",
 ) -> None:
     try:
         curses.curs_set(0)
@@ -892,17 +1045,20 @@ def run_tui(
             has_colors = False
 
     palettes = available_palettes()
-    palette_idx = 0
+    palette_idx = find_palette_index(palettes, initial_theme)
     color_enabled = initial_color
     full_cron = initial_full
     raw_mode = initial_raw
     sort_modes = ["originale", "orario", "directory"]
-    sort_idx = 0
+    sort_init_map = {"original": 0, "originale": 0, "time": 1, "orario": 1, "directory": 2}
+    sort_idx = sort_init_map.get(initial_sort, 0)
     filter_text = ""
     filtering = False
     show_modal = False
     selected = 0
     offset = 0
+    status_msg = ""
+    status_is_error = False
     cached_theme_key: tuple[bool, int] | None = None
     theme: Theme = build_theme(has_colors, color_enabled, palettes[palette_idx], default_bg)
 
@@ -1009,10 +1165,13 @@ def run_tui(
         if filtering:
             prompt = f" Filtro: {filter_text}_  (Invio conferma, Esc azzera)"
             safe_addnstr(stdscr, footer_y, 0, prompt, max_x, theme.accent)
+        elif status_msg:
+            msg_attr = theme.raw if status_is_error else theme.accent
+            safe_addnstr(stdscr, footer_y, 0, truncate(f" {status_msg}", max_x), max_x, msg_attr)
         else:
             filter_info = f"  [filtro: {filter_text}]" if filter_text else ""
             help_line = (
-                f" ↑↓/jk: muovi  /: filtra  s: ordina  f: vista  r: raw  b: B/N  c/C: tema  Ctrl+L: redraw  Invio: dettaglio  q: esci{filter_info}"
+                f" ↑↓/jk: muovi  /: filtra  s: ordina  f: vista  r: raw  b: B/N  c/C: tema  w: salva  Ctrl+L: redraw  Invio: dettaglio  q: esci{filter_info}"
             )
             safe_addnstr(stdscr, footer_y, 0, truncate(help_line, max_x), max_x, theme.dim)
 
@@ -1031,6 +1190,8 @@ def run_tui(
         curses.doupdate()
 
         key = read_key(stdscr)
+        status_msg = ""
+        status_is_error = False
         if key in (-1, 3):
             break
         if key in (curses.KEY_RESIZE, 12, curses.KEY_F5):
@@ -1131,6 +1292,19 @@ def run_tui(
             sort_idx = (sort_idx + 1) % len(sort_modes)
             selected = 0
             offset = 0
+        elif key in ("w", "W"):
+            if config_path:
+                ok, msg = save_config(
+                    cfg_path=config_path,
+                    theme_name=palettes[palette_idx].name,
+                    color_enabled=color_enabled,
+                    borders_mode=borders_setting,
+                    full_cron=full_cron,
+                    raw_mode=raw_mode,
+                    sort_name=sort_modes[sort_idx],
+                )
+                status_msg = msg
+                status_is_error = not ok
         elif key in (10, 13, curses.KEY_ENTER, " "):
             if visible:
                 show_modal = True
@@ -1144,17 +1318,33 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description="Visualizzatore curses minimale per crontab.")
     parser.add_argument("source", nargs="?", help="File crontab oppure '-' per stdin (default: crontab -l)")
+    parser.add_argument("--config", help="Percorso del file di configurazione INI (default: ~/.config/cronlens/config.ini)")
+    parser.add_argument("--theme", help="Nome del tema colore iniziale (es. Classico, Nord, Dracula)")
     parser.add_argument("--raw", action="store_true", help="Non rimuovere .bash_profile e redirect")
     parser.add_argument("--full-cron", action="store_true", help="Mostra i 5 campi cron separati")
     parser.add_argument("--ascii", action="store_true", help="Usa bordi ASCII (+-|) invece di Unicode")
     parser.add_argument("--no-color", action="store_true", help="Avvia in modalita Bianco e Nero")
     args = parser.parse_args()
 
+    cfg = load_config(args.config)
+
     try:
         c_enc = locale.nl_langinfo(locale.CODESET)
     except (AttributeError, locale.Error):
         c_enc = sys.stdout.encoding or locale.getpreferredencoding(False) or ""
-    ascii_mode = args.ascii or ("utf" not in c_enc.lower())
+
+    effective_borders = "ascii" if args.ascii else cfg.borders
+    if effective_borders == "ascii":
+        ascii_mode = True
+    elif effective_borders == "unicode":
+        ascii_mode = False
+    else:
+        ascii_mode = "utf" not in c_enc.lower()
+
+    effective_raw = args.raw or cfg.raw
+    effective_full = args.full_cron or cfg.full_cron
+    effective_color = False if args.no_color else cfg.color
+    effective_theme = args.theme if args.theme else cfg.theme
 
     lines = read_lines(args.source)
     entries = parse_entries(lines)
@@ -1179,7 +1369,18 @@ def main() -> None:
                 pass
 
     try:
-        curses.wrapper(run_tui, entries, args.raw, args.full_cron, ascii_mode, not args.no_color)
+        curses.wrapper(
+            run_tui,
+            entries,
+            effective_raw,
+            effective_full,
+            ascii_mode,
+            effective_color,
+            effective_theme,
+            cfg.sort,
+            cfg.config_path,
+            effective_borders,
+        )
     except (KeyboardInterrupt, _SignalExit):
         pass
     except curses.error as exc:

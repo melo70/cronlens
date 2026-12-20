@@ -69,11 +69,44 @@ python3 cronlens.py sample_crontab.txt
 crontab -l | python3 cronlens.py -
 
 # CLI options
-python3 cronlens.py --full-cron   # Start in 5-field cron view
-python3 cronlens.py --raw         # Show uncleaned commands
-python3 cronlens.py --no-color    # Start in Black & White mode
-python3 cronlens.py --ascii       # Force ASCII borders (+-|)
+python3 cronlens.py --theme Nord          # Start with a specific color theme
+python3 cronlens.py --full-cron           # Start in 5-field cron view
+python3 cronlens.py --raw                 # Show uncleaned commands
+python3 cronlens.py --no-color            # Start in Black & White mode
+python3 cronlens.py --ascii               # Force ASCII borders (+-|)
+python3 cronlens.py --config ./my.ini     # Use a custom config file
 ```
+
+---
+
+## Configuration File (`config.ini`)
+
+You can save your preferred startup settings in `~/.config/cronlens/config.ini` (respects `$XDG_CONFIG_HOME`, or falls back to `~/.cronlens.ini`).
+
+The easiest way to create it is to adjust your view, sort order, and theme inside `cronlens` and press **`w`** to save your current preferences automatically. You can also edit it manually:
+
+```ini
+[ui]
+# Color theme name (e.g. Classico, Oceano, Nord, Dracula, Gruvbox, Solarized)
+theme = Nord
+
+# Enable colors on startup (true / false)
+color = true
+
+# Border style: auto | ascii | unicode
+borders = auto
+
+# Initial table layout: compact | full
+view = compact
+
+# Show uncleaned raw commands on startup (true / false)
+raw = false
+
+# Initial sort order: original | time | directory
+sort = time
+```
+
+**Precedence**: `defaults < config.ini < CLI flags` (CLI options always override the config file for one-off runs).
 
 ---
 
@@ -91,6 +124,7 @@ python3 cronlens.py --ascii       # Force ASCII borders (+-|)
 | `r` | Toggle cleaned command / raw command |
 | `b` | Toggle Black & White mode |
 | `c` / `C` | Cycle color theme forward / backward |
+| `w` | Save current preferences to `config.ini` |
 | `Ctrl+L` / `F5` | Force full screen redraw and color reinitialization |
 | `q` | Quit |
 

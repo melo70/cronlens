@@ -2,6 +2,16 @@
 
 All notable changes to **cronlens** (formerly `cron_pretty_curses`) are documented in this file.
 
+## [Unreleased / v1.1] - 2026-12-20
+
+### Added
+- **INI Configuration File (`config.ini`)**: Added zero-dependency support (`configparser`) for persistent user preferences at `~/.config/cronlens/config.ini` (respecting `$XDG_CONFIG_HOME`, with fallback to `~/.cronlens.ini`).
+- **Save Preferences Key (`w`)**: Press `w` inside the TUI to write the active theme, color mode, border style, table layout, raw/cleaned toggle, and sort order directly to `config.ini` with a footer confirmation message.
+- **New CLI Flags**:
+  - `--config <path>` to load/save a custom INI configuration file.
+  - `--theme <name>` to select the starting color theme from the command line.
+- **Precedence Rule**: Settings follow `defaults < config.ini < CLI flags`.
+
 ## [cronlens] - 2026-12-20
 
 ### Changed
