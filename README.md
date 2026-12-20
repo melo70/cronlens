@@ -96,6 +96,15 @@ python3 cronlens.py --ascii       # Force ASCII borders (+-|)
 
 ---
 
+## Documentation
+
+For a line-by-line walkthrough of the architecture, `curses` rendering, signal handling, and customization recipes:
+
+* **English**: [Code Guide (`code-guide-cronlens.md`)](./code-guide-cronlens.md)
+* **Italiano**: [Guida al codice (`guida-al-codice-cronlens.md`)](./guida-al-codice-cronlens.md)
+
+---
+
 ## Changelog
 
 See [CHANGELOG.md](./CHANGELOG.md) for the full version history.
