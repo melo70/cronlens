@@ -1,0 +1,42 @@
+# Changelog
+
+All notable changes to **cronlens** (formerly `cron_pretty_curses`) are documented in this file.
+
+## [cronlens] - 2026-12-20
+
+### Changed
+- Renamed project from `cron_pretty_curses` to **`cronlens`** (`cronlens.py`) and updated TUI title bar and CLI help.
+- Added **GNU General Public License v3.0 (GPL-3.0)** (`LICENSE` and `SPDX-License-Identifier: GPL-3.0-or-later` header) with author attribution (**Carmelo Gargano / melo70**).
+- Moved version history notes out of the `cronlens.py` header into this `CHANGELOG.md`.
+- Added English `README.md` documentation and `demo.tape` for VHS terminal GIF generation.
+
+## [v11]
+
+### Added
+- Full screen redraw (`Ctrl+L` or `F5`) across table, detail modal, and filter mode: forces `clearok(True)`, `clear()`, terminal geometry refresh, and color-pair reinitialization (ideal for SecureCRT/SSH after switching profiles or color modes).
+
+## [v9] - Production Hardening
+
+### Added
+- 10-second timeout on `crontab -l` with `TimeoutExpired` handling to prevent hangs on PAM/NIS stalls.
+- Clean handling of `SIGTERM` and `SIGHUP` (in addition to `SIGINT`) with guaranteed terminal restoration.
+- Early TTY and `/dev/tty` verification before reading from `stdin` (`-`).
+- Robust terminal resize handling (`KEY_RESIZE` with `clearok(True)`) and UTF-8 character support in interactive filtering (`/`).
+- `COLOR_PAIRS >= 10` check and color-pair updates triggered only when the theme or color mode changes.
+
+## [v8]
+
+### Fixed
+- Extended compatibility to **Python 3.7+ / 3.8 / 3.9** by adding `from __future__ import annotations` to prevent `TypeError` on `str | None` and `int | None` type hints (e.g., on Python 3.9.25).
+
+## [v7]
+
+### Improved
+- Guaranteed automatic contrast on the highlighted row: white text on any non-white colored background, and black text when the highlighted background is white.
+
+## [v6]
+
+### Added
+- `b` key (Black & White mode): instantly toggles colors ON/OFF while preserving the selected theme.
+- `c` / `C` keys: cycle forward and backward through a catalog of curated 8-color and 256-color palettes (when supported by the terminal), available both in the main table and inside the detail modal.
+- Active theme name displayed in the header bar (e.g., `[tema: Classico]` or `[tema: B/N]`).

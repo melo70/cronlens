@@ -1,52 +1,37 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# cronlens - Minimal, read-only curses TUI viewer for crontab.
+# Copyright (C) 2026 Carmelo Gargano (https://github.com/melo70/cronlens)
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# See LICENSE for the full license text and CHANGELOG.md for version history.
 """
-cronlens.py - Visualizzatore TUI minimale per crontab in Python (curses, zero dipendenze).
+cronlens.py - Minimal, zero-dependency curses TUI viewer for crontab.
 
-Novita v11:
-  - Redraw completo schermo (Ctrl+L oppure F5) in tabella, modale e filtro:
-    forza `clearok(True)`, `clear()`, aggiornamento geometria terminale e reinizializzazione
-    delle coppie colore (ideale su SecureCRT/SSH dopo cambio profilo o color mode).
+Usage:
+  python3 cronlens.py                   # read from: crontab -l
+  python3 cronlens.py my_crontab.txt    # read from file
+  crontab -l | python3 cronlens.py -    # read from stdin
+  python3 cronlens.py --no-color        # start in Black & White mode
+  python3 cronlens.py --ascii           # use ASCII borders (+-|)
 
-Novita v9 (Hardening produzione):
-  - Timeout (10s) su `crontab -l` con gestione di TimeoutExpired per evitare hang.
-  - Gestione pulita di SIGTERM e SIGHUP (oltre a SIGINT) con ripristino garantito del terminale.
-  - Verifica anticipata di TTY e /dev/tty prima di leggere stdin (`-`).
-  - Resize robusto (`KEY_RESIZE` con `clearok(True)`) e supporto caratteri UTF-8 nel filtro (`/`).
-  - Verifica `COLOR_PAIRS >= 10` e aggiornamento coppie colore solo al cambio tema/modalita.
-
-Novita v8:
-  - Compatibilita estesa a Python 3.7+ / 3.8 / 3.9 (aggiunto `from __future__ import annotations`
-    per evitare il TypeError su `str | None` e `int | None` in ambienti come Python 3.9.25).
-
-Novita v7:
-  - Riga evidenziata con contrasto automatico garantito: testo bianco su qualsiasi
-    sfondo colorato diverso dal bianco, e testo nero quando lo sfondo e bianco.
-
-Novita v6:
-  - Tasto 'b' (Bianco e Nero): attiva/disattiva istantaneamente i colori mantenendo il tema scelto.
-  - Tasto 'c' / 'C': cicla in avanti / indietro tra un ampio catalogo di temi colore
-    (palette curate 8-colori e 256-colori, quando supportate dal terminale) finche non trovi quello ideale.
-  - Nome del tema attivo visibile nell'intestazione (es. [tema: Classico] o [tema: B/N]).
-
-Uso:
-  python3 cronlens.py                   # legge da: crontab -l
-  python3 cronlens.py mio_crontab.txt   # legge da file
-  crontab -l | python3 cronlens.py -    # legge da stdin
-  python3 cronlens.py --no-color        # avvia in modalita Bianco e Nero
-  python3 cronlens.py --ascii           # usa bordi ASCII (+-|)
-
-Comandi da tastiera:
-  Su/Giu, j/k   Sposta selezione (anche dentro il dettaglio)
-  PgUp/PgDn     Scorri pagina
-  /             Filtra per directory, script o orario (Esc per azzerare)
-  s             Cambia ordinamento (originale / orario / directory)
-  f             Alterna vista compatta / 5 campi cron
-  r             Alterna comando pulito / originale (--raw)
-  b             Bianco e Nero ON/OFF (toglie e rimette i colori)
-  c / C         Cicla tema colori avanti / indietro (anche nel dettaglio)
-  Invio / Spazio Apri finestra centrale con dettagli incolonnati
-  Ctrl+L / F5   Ridisegna schermo e reinizializza colori (redraw)
-  q             Esci
+Keyboard shortcuts:
+  Up/Down, j/k    Move selection (also inside the detail modal)
+  PgUp/PgDn       Scroll one page
+  /               Filter by directory, script, or time (Esc to clear)
+  s               Cycle sort order (original / time / directory)
+  f               Toggle compact view / 5-field cron view
+  r               Toggle cleaned command / raw command (--raw)
+  b               Toggle Black & White mode
+  c / C           Cycle color theme forward / backward (also in detail modal)
+  Enter / Space   Open centered detail modal
+  Ctrl+L / F5     Force full screen redraw and color reinitialization
+  q               Quit
 """
 
 from __future__ import annotations

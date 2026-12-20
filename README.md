@@ -44,7 +44,7 @@ Raw `crontab -l` output quickly becomes hard to scan when every line is packed w
 Download `cronlens.py` and make it executable:
 
 ```bash
-curl -O https://raw.githubusercontent.com/<your-user>/cronlens/main/cronlens.py
+curl -O https://raw.githubusercontent.com/melo70/cronlens/main/cronlens.py
 chmod +x cronlens.py
 ```
 
@@ -96,25 +96,15 @@ python3 cronlens.py --ascii       # Force ASCII borders (+-|)
 
 ---
 
-## Recording the Demo GIF
+## Changelog
 
-The repository includes `demo.tape` and `sample_crontab.txt` to reproduce the demo GIF using [VHS](https://github.com/charmbracelet/vhs):
-
-```bash
-mkdir -p assets
-vhs validate demo.tape
-vhs demo.tape
-```
-
-If you prefer not to install VHS locally, you can run it via Docker:
-
-```bash
-docker run --rm -v "$PWD":/vhs ghcr.io/charmbracelet/vhs demo.tape
-```
+See [CHANGELOG.md](./CHANGELOG.md) for the full version history.
 
 ---
 
-## License
+## Author & License
+
+Created by **Carmelo Gargano** (`melo70`).
 
 This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see the [LICENSE](./LICENSE) file for details.
 
