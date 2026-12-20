@@ -16,6 +16,7 @@ All notable changes to **cronlens** (formerly `cron_pretty_curses`) are document
 
 ### Changed
 - **OOP Refactoring**: Reorganized `cronlens.py` from scattered module-level functions into cohesive single-responsibility classes (`TextSanitizer`, `BoundedReader`, `ConfigStore`, `CrontabLoader`, `CronParser`, `ThemeManager`, `CursesRenderer`, and `CronLensApp`, leaving `main()` as the sole top-level entry point) while preserving single-file, zero-dependency, Python 3.7+ compatibility.
+- **English Localization**: Translated all code comments, docstrings, CLI `--help` descriptions, error/status messages, TUI labels, modals, palette names (`Classic`, `Ocean`, `Forest`, `Sunset`, `Retro Amber`, `Fire`, `Ice`, `Royal`, `Emerald`, `High Contrast`, `Pastel`), and `config.ini` option aliases to English.
 
 ### Security
 - **Strict LF line splitting**: Split crontab inputs strictly on `\n` (matching `cron` behavior) instead of `str.splitlines()`, preventing non-LF separators (`\r`, `\v`, `\f`, Unicode line breaks) from splitting entries and hiding trailing commands.

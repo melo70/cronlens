@@ -92,7 +92,7 @@ Inherits from `BaseException` (like `KeyboardInterrupt` and `SystemExit`) rather
 `ConfigStore` encapsulates all INI file logic with `MAX_CONFIG_BYTES = 1 MiB`:
 
 * **`default_paths()` & `resolve_path(explicit_path)`**: respects `$XDG_CONFIG_HOME` **only if it is an absolute path** (per the XDG Base Directory Specification), falling back to `~/.config/cronlens/config.ini` and legacy `~/.cronlens.ini`.
-* **`load(explicit_path)`**: reads bounded bytes via `BoundedReader.read_bytes`, parses with `ConfigParser(interpolation=None)`, accepts English and Italian aliases (`compact`/`compatto`, `time`/`orario`), and falls back safely on malformed values.
+* **`load(explicit_path)`**: reads bounded bytes via `BoundedReader.read_bytes`, parses with `ConfigParser(interpolation=None)`, validates `view` (`compact`, `full`, `full-cron`, `5-fields`) and `sort` (`original`, `time`, `directory`, `dir`) options, and falls back safely on malformed values.
 * **`save(config)`**:
   1. Rejects symlink targets (`os.path.islink`) to prevent unintended overwrites.
   2. Creates parent directories with restrictive `0o700` permissions.
@@ -136,7 +136,7 @@ Contains all stateless `curses` drawing helpers:
 
 `CronLensApp` replaces the old monolithic `run_tui()` function with clean state management and focused handlers:
 * **`run(stdscr)`**: initializes curses and runs the main draw-and-dispatch loop.
-* **`_visible_entries()`**: applies live filtering (`CronEntry.matches_filter`) and active sorting (`originale`, `orario`, `directory`).
+* **`_visible_entries()`**: applies live filtering (`CronEntry.matches_filter`) and active sorting (`original`, `time`, `directory`).
 * **`_render(...)` & `_render_footer(...)`**: draws the header (including the `env: N` / `env: N!` badge), table, footer/status banner, and active modal.
 * **Key dispatch by UI state**: `_handle_resize_or_redraw`, `_handle_env_modal_key`, `_handle_detail_modal_key`, `_handle_filter_key`, `_handle_main_key`, and `_save_preferences` (which constructs an `AppConfig` and persists it via `ConfigStore.save`).
 
@@ -149,11 +149,11 @@ Contains all stateless `curses` drawing helpers:
 | Customization goal | Exact location in `cronlens.py` | What to change |
 |---|---|---|
 | Add or edit a color theme | `ThemeManager.PALETTES` | Duplicate a `ColorPalette(...)` entry and adjust `*_fg` / `sel_bg`. Set `requires_256=True` for 256-color palettes. |
-| Change the default startup theme | `config.ini` (`w` key) or `AppConfig.theme` | Press `w` in the TUI or change `theme: str = "Classico"` in `AppConfig`. |
+| Change the default startup theme | `config.ini` (`w` key) or `AppConfig.theme` | Press `w` in the TUI or change `theme: str = "Classic"` in `AppConfig`. |
 | Change default `config.ini` paths | `ConfigStore.default_paths()` | Update the path components for the XDG or legacy fallback file. |
 | Strip additional shell profiles | `CronParser.PROFILE_RE` | Extend the regex (e.g., `(?:bash_profile|profile|kshrc)`). |
 | Flag additional sensitive env vars | `CronParser.SENSITIVE_ENV_VARS` | Add uppercase variable names to the `frozenset`. |
-| Change the `"ogni giorno"` label | `CronParser.parse_entries()` | Edit the `freq_label` string assignment. |
+| Change the `"daily"` label | `CronParser.parse_entries()` | Edit the `freq_label` string assignment. |
 | Add or reorder detail modal fields | `CursesRenderer.draw_detail_modal()` | Edit the `fields` list of `(label, value, attr)` tuples. |
 | Adjust `crontab -l` timeout or size limits | `CrontabLoader.TIMEOUT_SEC`, `CrontabLoader.MAX_CRONTAB_BYTES`, `ConfigStore.MAX_CONFIG_BYTES` | Adjust the class constants. |
 | Add or remap a keyboard shortcut | `CronLensApp._handle_main_key()` (and `_handle_detail_modal_key()` / `_handle_env_modal_key()`) | Add an `elif key == "<key>":` branch in the relevant state handler. |

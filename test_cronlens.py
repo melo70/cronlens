@@ -129,8 +129,8 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
 
         buf = io.StringIO()
         with mock.patch.object(sys, "stderr", buf):
-            TextSanitizer.stderr("Errore: \x1b[31mpath\nnext")
-        self.assertEqual(buf.getvalue(), "Errore: [31mpathnext\n")
+            TextSanitizer.stderr("Error: \x1b[31mpath\nnext")
+        self.assertEqual(buf.getvalue(), "Error: [31mpathnext\n")
 
     def test_sec05_xdg_relative_ignored_and_save_config_hardened(self) -> None:
         with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "relative/dir"}, clear=False):
@@ -153,7 +153,7 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
                     borders="ascii",
                     full_cron=True,
                     raw=False,
-                    sort="orario",
+                    sort="time",
                     config_path=cfg_file,
                 )
             )
@@ -198,7 +198,7 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
                 timeout=5,
             )
             self.assertEqual(res.returncode, 1)
-            self.assertIn("limite", res.stderr.lower())
+            self.assertIn("limit", res.stderr.lower())
 
         with tempfile.TemporaryDirectory() as tmpdir:
             big_cfg = os.path.join(tmpdir, "big.ini")
@@ -207,8 +207,8 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
             buf = io.StringIO()
             with mock.patch.object(sys, "stderr", buf):
                 cfg = ConfigStore.load(big_cfg)
-            self.assertEqual(cfg.theme, "Classico")
-            self.assertIn("limite", buf.getvalue().lower())
+            self.assertEqual(cfg.theme, "Classic")
+            self.assertIn("limit", buf.getvalue().lower())
 
     def test_sec07_parse_entries_unicode_and_large_numbers(self) -> None:
         lines = [
@@ -245,17 +245,17 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
                 self.assertEqual(found, fake)
 
     def test_oop_theme_manager_and_app_state(self) -> None:
-        tm = ThemeManager(initial_theme="Oceano", color_enabled=True)
-        self.assertEqual(tm.current_palette.name, "Oceano")
+        tm = ThemeManager(initial_theme="Ocean", color_enabled=True)
+        self.assertEqual(tm.current_palette.name, "Ocean")
         tm.cycle_palette(1)
-        self.assertEqual(tm.current_palette.name, "Foresta")
+        self.assertEqual(tm.current_palette.name, "Forest")
         tm.toggle_color()
         self.assertFalse(tm.color_enabled)
-        self.assertEqual(tm.current_theme.name, "B/N")
-        # Cycling while B/N re-enables color on the current palette
+        self.assertEqual(tm.current_theme.name, "B&W")
+        # Cycling while B&W re-enables color on the current palette
         tm.cycle_palette(1)
         self.assertTrue(tm.color_enabled)
-        self.assertEqual(tm.current_palette.name, "Foresta")
+        self.assertEqual(tm.current_palette.name, "Forest")
 
         entries = CronParser.parse_entries(
             [
@@ -272,7 +272,7 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
         self.assertTrue(app.has_sensitive_env)
         # Default sort: original
         self.assertEqual([e.directory for e in app._visible_entries()], ["ZETA", "ALPHA"])
-        # Cycle sort -> orario
+        # Cycle sort -> time
         app._handle_main_key("s", 2, 10)
         self.assertEqual([e.directory for e in app._visible_entries()], ["ALPHA", "ZETA"])
         # Filter -> zeta

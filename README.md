@@ -92,7 +92,7 @@ The easiest way to create it is to adjust your view, sort order, and theme insid
 
 ```ini
 [ui]
-# Color theme name (e.g. Classico, Oceano, Nord, Dracula, Gruvbox, Solarized)
+# Color theme name (e.g. Classic, Ocean, Nord, Dracula, Gruvbox, Solarized)
 theme = Nord
 
 # Enable colors on startup (true / false)

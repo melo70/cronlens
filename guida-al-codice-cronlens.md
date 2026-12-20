@@ -92,7 +92,7 @@ Eredita da `BaseException` (come `KeyboardInterrupt` e `SystemExit`) anziché da
 `ConfigStore` centralizza tutta la gestione di `config.ini` con limite `MAX_CONFIG_BYTES = 1 MiB`:
 
 * **`default_paths()` e `resolve_path(explicit_path)`**: rispetta `$XDG_CONFIG_HOME` **solo se è un percorso assoluto** (secondo la specifica XDG Base Directory), con fallback su `~/.config/cronlens/config.ini` e sul percorso legacy `~/.cronlens.ini`.
-* **`load(explicit_path)`**: legge in modo limitato tramite `BoundedReader.read_bytes`, analizza con `ConfigParser(interpolation=None)`, supporta alias in inglese e italiano (`compact`/`compatto`, `time`/`orario`) e gestisce in sicurezza valori malformati.
+* **`load(explicit_path)`**: legge in modo limitato tramite `BoundedReader.read_bytes`, analizza con `ConfigParser(interpolation=None)`, valida le opzioni `view` (`compact`, `full`, `full-cron`, `5-fields`) e `sort` (`original`, `time`, `directory`, `dir`) e gestisce in sicurezza valori malformati.
 * **`save(config)`**:
   1. Rifiuta destinazioni symlink (`os.path.islink`) per evitare sovrascritture indesiderate.
   2. Crea la directory padre con permessi restrittivi `0o700`.
@@ -136,7 +136,7 @@ Raccoglie tutte le primitive stateless di disegno `curses`:
 
 `CronLensApp` sostituisce la vecchia `run_tui()` monolitica separando stato, disegno e gestione tasti:
 * **`run(stdscr)`**: inizializza `curses` ed esegue il ciclo principale di rendering e input.
-* **`_visible_entries()`**: applica filtro live (`CronEntry.matches_filter`) e ordinamento (`originale`, `orario`, `directory`).
+* **`_visible_entries()`**: applica filtro live (`CronEntry.matches_filter`) e ordinamento (`original`, `time`, `directory`).
 * **`_render(...)` e `_render_footer(...)`**: disegnano header (incluso il badge `env: N` / `env: N!`), tabella, footer/messaggi di stato e il modale eventualmente aperto.
 * **Smistamento tasti per stato**: `_handle_resize_or_redraw`, `_handle_env_modal_key`, `_handle_detail_modal_key`, `_handle_filter_key`, `_handle_main_key` e `_save_preferences` (che costruisce un `AppConfig` e lo salva tramite `ConfigStore.save`).
 
@@ -149,11 +149,11 @@ Raccoglie tutte le primitive stateless di disegno `curses`:
 | Obiettivo della modifica | Punto esatto in `cronlens.py` | Cosa cambiare |
 |---|---|---|
 | Aggiungere o modificare un tema colore | `ThemeManager.PALETTES` | Duplicare un elemento `ColorPalette(...)` cambiando `name` e `*_fg` / `sel_bg`. Impostare `requires_256=True` per palette 256-colori. |
-| Cambiare il tema predefinito all'avvio | `config.ini` (tasto `w`) oppure `AppConfig.theme` | Premere `w` nella TUI oppure cambiare `theme: str = "Classico"` in `AppConfig`. |
+| Cambiare il tema predefinito all'avvio | `config.ini` (tasto `w`) oppure `AppConfig.theme` | Premere `w` nella TUI oppure cambiare `theme: str = "Classic"` in `AppConfig`. |
 | Cambiare i percorsi predefiniti di `config.ini` | `ConfigStore.default_paths()` | Aggiornare i componenti del percorso XDG o del fallback legacy. |
 | Ripulire altri profili oltre a `.bash_profile` | `CronParser.PROFILE_RE` | Estendere la regex (es. `(?:bash_profile|profile|kshrc)`). |
 | Segnalare altre variabili d'ambiente sensibili | `CronParser.SENSITIVE_ENV_VARS` | Aggiungere i nomi in maiuscolo al `frozenset`. |
-| Cambiare l'etichetta `"ogni giorno"` | `CronParser.parse_entries()` | Modificare la stringa assegnata a `freq_label`. |
+| Cambiare l'etichetta `"daily"` | `CronParser.parse_entries()` | Modificare la stringa assegnata a `freq_label`. |
 | Aggiungere o riordinare i campi nel modale dettaglio | `CursesRenderer.draw_detail_modal()` | Modificare la lista `fields` di tuple `(etichetta, valore, attributo)`. |
 | Regolare timeout di `crontab -l` o limiti di memoria | `CrontabLoader.TIMEOUT_SEC`, `CrontabLoader.MAX_CRONTAB_BYTES`, `ConfigStore.MAX_CONFIG_BYTES` | Modificare le costanti di classe. |
 | Aggiungere o cambiare una scorciatoia da tastiera | `CronLensApp._handle_main_key()` (e `_handle_detail_modal_key()` / `_handle_env_modal_key()`) | Aggiungere un ramo `elif key == "<tasto>":` negli handler di stato interessati. |

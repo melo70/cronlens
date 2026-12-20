@@ -58,12 +58,12 @@ from dataclasses import dataclass
 
 
 # ---------------------------------------------------------------------------
-# Eccezioni e Modelli di Dominio
+# Exceptions and Domain Models
 # ---------------------------------------------------------------------------
 
 
 class _SignalExit(BaseException):
-    """Eccezione controllata per uscire da curses in modo pulito su SIGTERM/SIGHUP."""
+    """Controlled exception to exit curses cleanly on SIGTERM/SIGHUP."""
 
     def __init__(self, signum: int) -> None:
         super().__init__(f"Signal {signum}")
@@ -72,7 +72,7 @@ class _SignalExit(BaseException):
 
 @dataclass
 class CronEntry:
-    """Rappresenta un singolo job attivo estratto dal crontab."""
+    """Represents a single active job parsed from the crontab."""
 
     index: int
     minute: str
@@ -125,9 +125,9 @@ class CronEntry:
 
 @dataclass
 class AppConfig:
-    """Preferenze persistenti dell'interfaccia utente."""
+    """Persistent user interface preferences."""
 
-    theme: str = "Classico"
+    theme: str = "Classic"
     color: bool = True
     borders: str = "auto"  # auto | ascii | unicode
     full_cron: bool = False
@@ -138,7 +138,7 @@ class AppConfig:
 
 @dataclass(frozen=True)
 class ColorPalette:
-    """Definizione immutabile di una palette di colori per il terminale."""
+    """Immutable definition of a terminal color palette."""
 
     name: str
     title_fg: int
@@ -157,7 +157,7 @@ class ColorPalette:
 
 @dataclass
 class Theme:
-    """Attributi curses pronti per il rendering."""
+    """Precomputed curses attributes ready for rendering."""
 
     name: str
     title: int
@@ -175,7 +175,7 @@ class Theme:
     @classmethod
     def monochrome(cls) -> Theme:
         return cls(
-            name="B/N",
+            name="B&W",
             title=curses.A_BOLD,
             accent=curses.A_BOLD,
             selected=curses.A_REVERSE,
@@ -204,12 +204,12 @@ class Theme:
 
 
 # ---------------------------------------------------------------------------
-# Sanitizzazione Testo e Lettura Sicura
+# Text Sanitization and Bounded I/O
 # ---------------------------------------------------------------------------
 
 
 class TextSanitizer:
-    """Sanitizza stringhe per curses/stderr e gestisce il troncamento testuale."""
+    """Sanitizes strings for curses/stderr and handles text truncation."""
 
     CTRL_CHARS_RE = re.compile(
         r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]"
@@ -217,7 +217,7 @@ class TextSanitizer:
 
     @classmethod
     def sanitize(cls, text: str) -> str:
-        """Rimuove caratteri di controllo (C0/C1), BiDi override e zero-width; espande le tabulazioni."""
+        """Strips C0/C1 control, BiDi override, and zero-width characters; expands tabs."""
         if not text:
             return ""
         cleaned = text.replace("\t", " ")
@@ -235,12 +235,12 @@ class TextSanitizer:
 
     @classmethod
     def stderr(cls, msg: str) -> None:
-        """Stampa un messaggio sanitizzato su stderr evitando caratteri di controllo."""
+        """Prints a sanitized message to stderr without control characters."""
         print(cls.sanitize(msg), file=sys.stderr)
 
 
 class BoundedReader:
-    """Lettura binaria con limite di memoria (anti-OOM) e line-splitting compatibile con cron."""
+    """Memory-bounded binary reader (anti-OOM) and cron-compatible line splitter."""
 
     CHUNK_SIZE = 65536
 
@@ -258,13 +258,13 @@ class BoundedReader:
             if total > max_bytes:
                 limit_mib = max(1, max_bytes // (1024 * 1024))
                 raise ValueError(
-                    f"Input troppo grande ({label}): supera il limite di {limit_mib} MiB."
+                    f"Input too large ({label}): exceeds {limit_mib} MiB limit."
                 )
         return b"".join(chunks)
 
     @staticmethod
     def split_cron_lines(text: str) -> list[str]:
-        """Divide le righe rigorosamente su LF ('\\n'), come fa cron, rimuovendo solo un CR finale."""
+        """Splits lines strictly on LF ('\\n'), matching cron, stripping only a trailing CR."""
         if not text:
             return []
         lines = text.split("\n")
@@ -274,28 +274,24 @@ class BoundedReader:
 
 
 # ---------------------------------------------------------------------------
-# Persistenza Configurazione INI
+# INI Configuration Persistence
 # ---------------------------------------------------------------------------
 
 
 class ConfigStore:
-    """Gestisce risoluzione, caricamento e salvataggio atomico di config.ini."""
+    """Handles path resolution, loading, and atomic saving of config.ini."""
 
     MAX_CONFIG_BYTES = 1 * 1024 * 1024  # 1 MiB
     VALID_BORDERS = ("auto", "ascii", "unicode")
     SORT_ALIASES = {
         "original": "original",
-        "originale": "original",
         "time": "time",
-        "orario": "time",
         "directory": "directory",
         "dir": "directory",
     }
     SORT_TO_INI = {
         "original": "original",
-        "originale": "original",
         "time": "time",
-        "orario": "time",
         "directory": "directory",
     }
 
@@ -314,7 +310,7 @@ class ConfigStore:
 
     @classmethod
     def resolve_path(cls, explicit_path: str | None) -> tuple[str, bool]:
-        """Restituisce (percorso_config, esiste_su_disco)."""
+        """Returns (config_path, exists_on_disk)."""
         if explicit_path:
             expanded = os.path.expanduser(explicit_path)
             return expanded, os.path.isfile(expanded)
@@ -330,7 +326,7 @@ class ConfigStore:
         cfg_path, exists = cls.resolve_path(explicit_path)
         cfg = AppConfig(config_path=cfg_path)
         if explicit_path and not exists:
-            TextSanitizer.stderr(f"Errore: file di configurazione non trovato: {cfg_path}")
+            TextSanitizer.stderr(f"Error: configuration file not found: {cfg_path}")
             sys.exit(1)
         if not exists:
             return cfg
@@ -341,7 +337,7 @@ class ConfigStore:
                 raw_cfg = BoundedReader.read_bytes(fh, cls.MAX_CONFIG_BYTES, cfg_path)
             parser.read_string(raw_cfg.decode("utf-8", errors="replace"), source=cfg_path)
         except (configparser.Error, OSError, ValueError) as exc:
-            TextSanitizer.stderr(f"Avviso: configurazione non valida in {cfg_path}: {exc}")
+            TextSanitizer.stderr(f"Warning: invalid configuration in {cfg_path}: {exc}")
             return cfg
 
         if not parser.has_section("ui"):
@@ -362,9 +358,9 @@ class ConfigStore:
             cfg.borders = borders_val
 
         view_val = ui.get("view", fallback="").strip().lower()
-        if view_val in ("full", "full-cron", "5-fields", "5-campi"):
+        if view_val in ("full", "full-cron", "5-fields"):
             cfg.full_cron = True
-        elif view_val in ("compact", "compatto"):
+        elif view_val == "compact":
             cfg.full_cron = False
 
         try:
@@ -390,7 +386,7 @@ class ConfigStore:
             "# cronlens configuration file\n"
             "# Priority: defaults < config.ini < CLI flags\n\n"
             "[ui]\n"
-            "# Color theme name (e.g. Classico, Oceano, Nord, Dracula, Gruvbox, Solarized)\n"
+            "# Color theme name (e.g. Classic, Ocean, Nord, Dracula, Gruvbox, Solarized)\n"
             f"theme = {config.theme}\n\n"
             "# Enable colors on startup (true / false)\n"
             f"color = {color_out}\n\n"
@@ -411,7 +407,7 @@ class ConfigStore:
         try:
             abs_cfg_path = os.path.abspath(cfg_path)
             if os.path.islink(abs_cfg_path):
-                return False, "Errore salvataggio config: il percorso e un symlink"
+                return False, "Error saving config: target path is a symlink"
             parent = os.path.dirname(abs_cfg_path)
             if parent:
                 os.makedirs(parent, mode=0o700, exist_ok=True)
@@ -427,7 +423,7 @@ class ConfigStore:
                     fh.flush()
                     os.fsync(fh.fileno())
                 if os.path.islink(abs_cfg_path):
-                    raise OSError("il percorso di destinazione e un symlink")
+                    raise OSError("target path is a symlink")
                 os.replace(tmp_path, abs_cfg_path)
                 tmp_path = None
             finally:
@@ -437,25 +433,25 @@ class ConfigStore:
                     except OSError:
                         pass
             display_path = cfg_path.replace(os.path.expanduser("~"), "~", 1)
-            return True, f"Preferenze salvate in {display_path}"
+            return True, f"Preferences saved to {display_path}"
         except OSError as exc:
-            return False, f"Errore salvataggio config: {exc}"
+            return False, f"Error saving config: {exc}"
 
 
 # ---------------------------------------------------------------------------
-# Caricamento Sorgente Crontab (stdin / file / crontab -l)
+# Crontab Input Loader (stdin / file / crontab -l)
 # ---------------------------------------------------------------------------
 
 
 class CrontabLoader:
-    """Legge le righe del crontab da stdin, da file locale o da `crontab -l`."""
+    """Loads crontab lines from stdin, a local file, or `crontab -l`."""
 
     TIMEOUT_SEC = 10
     MAX_CRONTAB_BYTES = 10 * 1024 * 1024  # 10 MiB
 
     @staticmethod
     def find_crontab_binary() -> str | None:
-        """Preferisce i percorsi di sistema standard per 'crontab' prima del PATH utente."""
+        """Prefers standard system paths for 'crontab' before searching user PATH."""
         return shutil.which("crontab", path="/usr/bin:/bin") or shutil.which("crontab")
 
     @classmethod
@@ -470,7 +466,7 @@ class CrontabLoader:
     def _read_stdin(cls) -> list[str]:
         if not sys.stdout.isatty():
             TextSanitizer.stderr(
-                "Errore: questo strumento richiede un terminale interattivo (TTY)."
+                "Error: this tool requires an interactive terminal (TTY)."
             )
             sys.exit(1)
         tty_fd: int | None = None
@@ -478,7 +474,7 @@ class CrontabLoader:
             tty_fd = os.open("/dev/tty", os.O_RDONLY)
         except OSError as exc:
             TextSanitizer.stderr(
-                f"Errore: impossibile aprire il terminale interattivo (/dev/tty): {exc}"
+                f"Error: unable to open interactive terminal (/dev/tty): {exc}"
             )
             sys.exit(1)
         try:
@@ -486,11 +482,11 @@ class CrontabLoader:
             data = BoundedReader.split_cron_lines(raw_bytes.decode("utf-8", errors="replace"))
             os.dup2(tty_fd, 0)
         except ValueError as exc:
-            TextSanitizer.stderr(f"Errore: {exc}")
+            TextSanitizer.stderr(f"Error: {exc}")
             sys.exit(1)
         except OSError as exc:
             TextSanitizer.stderr(
-                f"Errore: impossibile collegare stdin al terminale (/dev/tty): {exc}"
+                f"Error: unable to attach stdin to terminal (/dev/tty): {exc}"
             )
             sys.exit(1)
         finally:
@@ -508,26 +504,26 @@ class CrontabLoader:
                 raw_bytes = BoundedReader.read_bytes(fh, cls.MAX_CRONTAB_BYTES, source)
             return BoundedReader.split_cron_lines(raw_bytes.decode("utf-8", errors="replace"))
         except FileNotFoundError:
-            TextSanitizer.stderr(f"Errore: file non trovato: {source}")
+            TextSanitizer.stderr(f"Error: file not found: {source}")
             sys.exit(1)
         except IsADirectoryError:
-            TextSanitizer.stderr(f"Errore: il percorso indicato e una directory: {source}")
+            TextSanitizer.stderr(f"Error: path is a directory: {source}")
             sys.exit(1)
         except PermissionError:
-            TextSanitizer.stderr(f"Errore: permessi insufficienti per leggere: {source}")
+            TextSanitizer.stderr(f"Error: permission denied reading: {source}")
             sys.exit(1)
         except ValueError as exc:
-            TextSanitizer.stderr(f"Errore: {exc}")
+            TextSanitizer.stderr(f"Error: {exc}")
             sys.exit(1)
         except OSError as exc:
-            TextSanitizer.stderr(f"Errore leggendo '{source}': {exc}")
+            TextSanitizer.stderr(f"Error reading '{source}': {exc}")
             sys.exit(1)
 
     @classmethod
     def _read_system_crontab(cls) -> list[str]:
         crontab_bin = cls.find_crontab_binary()
         if not crontab_bin:
-            TextSanitizer.stderr("Errore: comando 'crontab' non trovato nel PATH.")
+            TextSanitizer.stderr("Error: 'crontab' command not found in PATH.")
             sys.exit(1)
 
         try:
@@ -541,36 +537,36 @@ class CrontabLoader:
             )
         except subprocess.TimeoutExpired:
             TextSanitizer.stderr(
-                f"Errore: timeout ({cls.TIMEOUT_SEC}s) leggendo 'crontab -l'."
+                f"Error: timeout ({cls.TIMEOUT_SEC}s) while reading 'crontab -l'."
             )
             sys.exit(1)
         except FileNotFoundError:
-            TextSanitizer.stderr("Errore: comando 'crontab' non trovato nel PATH.")
+            TextSanitizer.stderr("Error: 'crontab' command not found in PATH.")
             sys.exit(1)
         except OSError as exc:
-            TextSanitizer.stderr(f"Errore eseguendo 'crontab -l': {exc}")
+            TextSanitizer.stderr(f"Error executing 'crontab -l': {exc}")
             sys.exit(1)
 
         if res.returncode != 0:
-            err_msg = res.stderr.strip() or f"codice uscita {res.returncode}"
-            TextSanitizer.stderr(f"Errore leggendo crontab -l: {err_msg}")
+            err_msg = res.stderr.strip() or f"exit code {res.returncode}"
+            TextSanitizer.stderr(f"Error reading crontab -l: {err_msg}")
             sys.exit(1)
         if len(res.stdout.encode("utf-8", errors="replace")) > cls.MAX_CRONTAB_BYTES:
             limit_mib = max(1, cls.MAX_CRONTAB_BYTES // (1024 * 1024))
             TextSanitizer.stderr(
-                f"Errore: output di 'crontab -l' supera il limite di {limit_mib} MiB."
+                f"Error: 'crontab -l' output exceeds {limit_mib} MiB limit."
             )
             sys.exit(1)
         return BoundedReader.split_cron_lines(res.stdout)
 
 
 # ---------------------------------------------------------------------------
-# Parser Crontab e Pulizia Comandi
+# Crontab Parser and Command Cleanup
 # ---------------------------------------------------------------------------
 
 
 class CronParser:
-    """Analizza le righe del crontab in CronEntry e variabili d'ambiente."""
+    """Parses crontab lines into CronEntry objects and environment directives."""
 
     ENV_VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
     SENSITIVE_ENV_VARS = frozenset(
@@ -641,7 +637,7 @@ class CronParser:
 
     @classmethod
     def parse_env_vars(cls, lines: list[str]) -> list[str]:
-        """Estrae le direttive di ambiente (KEY=VALUE) definite nel crontab."""
+        """Extracts environment variable directives (KEY=VALUE) defined in the crontab."""
         env_vars: list[str] = []
         for line in lines:
             stripped = TextSanitizer.sanitize(line).strip()
@@ -697,7 +693,7 @@ class CronParser:
 
             ora_label, sort_time = cls._format_schedule_time(minute, hour)
             freq_label = (
-                "ogni giorno"
+                "daily"
                 if (dom, month, dow) == ("*", "*", "*")
                 else f"{dom} {month} {dow}"
             )
@@ -745,19 +741,19 @@ class CronParser:
 
 
 # ---------------------------------------------------------------------------
-# Gestione Palette e Temi Curses
+# Palette and Curses Theme Management
 # ---------------------------------------------------------------------------
 
 
 class ThemeManager:
-    """Gestisce il catalogo di palette, i color pair curses e la cache del tema attivo."""
+    """Manages the palette catalog, curses color pairs, and active theme cache."""
 
     WHITE_BACKGROUNDS = frozenset({curses.COLOR_WHITE, 15, 231, 255})
 
-    # Catalogo completo di palette: 12 combinazioni 8-colori universali + 6 palette 256-colori
+    # Complete palette catalog: 12 universal 8-color themes + 6 extended 256-color themes
     PALETTES: list[ColorPalette] = [
         ColorPalette(
-            name="Classico",
+            name="Classic",
             title_fg=curses.COLOR_CYAN,
             accent_fg=curses.COLOR_YELLOW,
             sel_fg=curses.COLOR_WHITE,
@@ -770,7 +766,7 @@ class ThemeManager:
             env_fg=curses.COLOR_BLUE,
         ),
         ColorPalette(
-            name="Oceano",
+            name="Ocean",
             title_fg=curses.COLOR_BLUE,
             accent_fg=curses.COLOR_CYAN,
             sel_fg=curses.COLOR_WHITE,
@@ -783,7 +779,7 @@ class ThemeManager:
             env_fg=curses.COLOR_MAGENTA,
         ),
         ColorPalette(
-            name="Foresta",
+            name="Forest",
             title_fg=curses.COLOR_GREEN,
             accent_fg=curses.COLOR_YELLOW,
             sel_fg=curses.COLOR_WHITE,
@@ -796,7 +792,7 @@ class ThemeManager:
             env_fg=curses.COLOR_GREEN,
         ),
         ColorPalette(
-            name="Tramonto",
+            name="Sunset",
             title_fg=curses.COLOR_RED,
             accent_fg=curses.COLOR_YELLOW,
             sel_fg=curses.COLOR_WHITE,
@@ -836,7 +832,7 @@ class ThemeManager:
             bold_sections=False,
         ),
         ColorPalette(
-            name="Ambra Retro",
+            name="Retro Amber",
             title_fg=curses.COLOR_YELLOW,
             accent_fg=curses.COLOR_RED,
             sel_fg=curses.COLOR_WHITE,
@@ -849,7 +845,7 @@ class ThemeManager:
             env_fg=curses.COLOR_RED,
         ),
         ColorPalette(
-            name="Fuoco",
+            name="Fire",
             title_fg=curses.COLOR_RED,
             accent_fg=curses.COLOR_YELLOW,
             sel_fg=curses.COLOR_WHITE,
@@ -862,7 +858,7 @@ class ThemeManager:
             env_fg=curses.COLOR_WHITE,
         ),
         ColorPalette(
-            name="Ghiaccio",
+            name="Ice",
             title_fg=curses.COLOR_CYAN,
             accent_fg=curses.COLOR_WHITE,
             sel_fg=curses.COLOR_BLACK,
@@ -875,7 +871,7 @@ class ThemeManager:
             env_fg=curses.COLOR_BLUE,
         ),
         ColorPalette(
-            name="Reale",
+            name="Royal",
             title_fg=curses.COLOR_MAGENTA,
             accent_fg=curses.COLOR_YELLOW,
             sel_fg=curses.COLOR_WHITE,
@@ -888,7 +884,7 @@ class ThemeManager:
             env_fg=curses.COLOR_BLUE,
         ),
         ColorPalette(
-            name="Smeraldo",
+            name="Emerald",
             title_fg=curses.COLOR_GREEN,
             accent_fg=curses.COLOR_CYAN,
             sel_fg=curses.COLOR_WHITE,
@@ -901,7 +897,7 @@ class ThemeManager:
             env_fg=curses.COLOR_GREEN,
         ),
         ColorPalette(
-            name="Alto Contrasto",
+            name="High Contrast",
             title_fg=curses.COLOR_WHITE,
             accent_fg=curses.COLOR_YELLOW,
             sel_fg=curses.COLOR_BLACK,
@@ -913,7 +909,7 @@ class ThemeManager:
             opt_fg=curses.COLOR_RED,
             env_fg=curses.COLOR_MAGENTA,
         ),
-        # Palette estese 256-colori (attivate automaticamente se curses.COLORS >= 256)
+        # Extended 256-color palettes (automatically enabled when curses.COLORS >= 256)
         ColorPalette(
             name="Nord",
             title_fg=110,
@@ -971,7 +967,7 @@ class ThemeManager:
             requires_256=True,
         ),
         ColorPalette(
-            name="Pastello",
+            name="Pastel",
             title_fg=153,
             accent_fg=222,
             sel_fg=curses.COLOR_WHITE,
@@ -1001,7 +997,7 @@ class ThemeManager:
         ),
     ]
 
-    def __init__(self, initial_theme: str = "Classico", color_enabled: bool = True) -> None:
+    def __init__(self, initial_theme: str = "Classic", color_enabled: bool = True) -> None:
         self._initial_theme = initial_theme
         self.color_enabled = color_enabled
         self.has_colors = False
@@ -1012,7 +1008,7 @@ class ThemeManager:
         self._cached_theme: Theme = Theme.monochrome()
 
     def init_curses_colors(self) -> None:
-        """Inizializza il sottosistema colori curses e aggiorna le palette disponibili."""
+        """Initializes the curses color subsystem and refreshes available palettes."""
         self.has_colors = False
         self.default_bg = curses.COLOR_BLACK
         if curses.has_colors():
@@ -1067,8 +1063,8 @@ class ThemeManager:
     def header_tag(self) -> str:
         theme = self.current_theme
         if self.color_enabled and self.has_colors:
-            return f"tema: {theme.name} ({self.palette_idx + 1}/{len(self.palettes)})"
-        return f"tema: {theme.name}"
+            return f"theme: {theme.name} ({self.palette_idx + 1}/{len(self.palettes)})"
+        return f"theme: {theme.name}"
 
     def toggle_color(self) -> None:
         self.color_enabled = not self.color_enabled
@@ -1132,12 +1128,12 @@ class ThemeManager:
 
 
 # ---------------------------------------------------------------------------
-# Rendering Curses (Tabella, Cornici, Modali)
+# Curses Rendering (Table, Boxes, Modals)
 # ---------------------------------------------------------------------------
 
 
 class CursesRenderer:
-    """Primitive di disegno curses per tabella, cornici e finestre modali."""
+    """Stateless curses drawing primitives for tables, boxes, and modal windows."""
 
     @staticmethod
     def safe_addnstr(
@@ -1253,14 +1249,14 @@ class CursesRenderer:
             return
 
         fields: list[tuple[str, str, int]] = [
-            ("Data / Ora", entry.schedule_summary, theme.time),
-            ("Espressione", entry.cron_expression, theme.time),
+            ("Schedule", entry.schedule_summary, theme.time),
+            ("Expression", entry.cron_expression, theme.time),
             ("Directory", entry.directory, theme.directory),
-            ("Comando", entry.executable, theme.command),
-            ("Opzioni", entry.options, theme.options),
-            ("Ambiente", entry.profile, theme.env),
+            ("Command", entry.executable, theme.command),
+            ("Options", entry.options, theme.options),
+            ("Environment", entry.profile, theme.env),
             ("Redirect", entry.redirect, theme.env),
-            ("Riga cron", entry.raw_line, theme.raw),
+            ("Cron line", entry.raw_line, theme.raw),
         ]
 
         label_w = max(len(lbl) for lbl, _, _ in fields)
@@ -1290,7 +1286,7 @@ class CursesRenderer:
             win.erase()
             cls.draw_box(win, modal_h, modal_w, ascii_mode=ascii_mode, attr=theme.dim)
 
-            title = f" Dettaglio Job {pos_label} [{theme.name}] "
+            title = f" Job Details {pos_label} [{theme.name}] "
             cls.safe_addnstr(
                 win, 0, 2, TextSanitizer.truncate(title, modal_w - 4), modal_w - 4, theme.title
             )
@@ -1307,7 +1303,7 @@ class CursesRenderer:
                 cls.safe_addnstr(win, y, 2 + label_w + 3, chunk, val_w, effective_attr)
 
             footer_y = modal_h - 2
-            footer_txt = "Esc/Invio/q: chiudi  ↑↓: job  b: B/N  c/C: tema  Ctrl+L: redraw"
+            footer_txt = "Esc/Enter/q: close  ↑↓: job  b: B&W  c/C: theme  Ctrl+L: redraw"
             cls.safe_addnstr(
                 win, footer_y, 2, TextSanitizer.truncate(footer_txt, inner_w), inner_w, theme.dim
             )
@@ -1332,7 +1328,7 @@ class CursesRenderer:
 
         rendered_lines: list[tuple[str, int]] = []
         if not env_vars:
-            rendered_lines.append(("Nessuna variabile d'ambiente definita nel crontab.", theme.dim))
+            rendered_lines.append(("No environment variables defined in this crontab.", theme.dim))
         else:
             for item in env_vars:
                 is_sensitive = CronParser.is_sensitive_env(item)
@@ -1359,7 +1355,7 @@ class CursesRenderer:
         try:
             win.erase()
             cls.draw_box(win, modal_h, modal_w, ascii_mode=ascii_mode, attr=theme.dim)
-            title = f" Variabili Ambiente Crontab ({len(env_vars)}) "
+            title = f" Crontab Environment Variables ({len(env_vars)}) "
             cls.safe_addnstr(
                 win, 0, 2, TextSanitizer.truncate(title, modal_w - 4), modal_w - 4, theme.title
             )
@@ -1369,7 +1365,7 @@ class CursesRenderer:
                 cls.safe_addnstr(win, 2 + idx_line, 2, chunk, inner_w, attr)
 
             footer_y = modal_h - 2
-            footer_txt = "Esc/Invio/e/q: chiudi  ([!] = variabile sensibile per l'esecuzione)"
+            footer_txt = "Esc/Enter/e/q: close  ([!] = execution-sensitive variable)"
             cls.safe_addnstr(
                 win, footer_y, 2, TextSanitizer.truncate(footer_txt, inner_w), inner_w, theme.dim
             )
@@ -1379,19 +1375,17 @@ class CursesRenderer:
 
 
 # ---------------------------------------------------------------------------
-# Controller Applicazione TUI
+# TUI Application Controller
 # ---------------------------------------------------------------------------
 
 
 class CronLensApp:
-    """Controller principale della TUI: gestisce stato, input utente e ciclo di rendering."""
+    """Main TUI controller: manages state, user input, and rendering loop."""
 
-    SORT_MODES = ("originale", "orario", "directory")
+    SORT_MODES = ("original", "time", "directory")
     SORT_INIT_MAP = {
         "original": 0,
-        "originale": 0,
         "time": 1,
-        "orario": 1,
         "directory": 2,
     }
 
@@ -1477,7 +1471,7 @@ class CronLensApp:
         q = self.filter_text.lower()
         visible = [e for e in self.entries if e.matches_filter(q)]
         sort_name = self.SORT_MODES[self.sort_idx]
-        if sort_name == "orario":
+        if sort_name == "time":
             visible.sort(key=lambda e: (e.sort_time, e.index))
         elif sort_name == "directory":
             visible.sort(key=lambda e: (e.directory.lower(), e.sort_time, e.index))
@@ -1486,7 +1480,7 @@ class CronLensApp:
         return visible
 
     def _render_too_small(self, stdscr: curses.window, max_x: int) -> bool:
-        CursesRenderer.safe_addnstr(stdscr, 0, 0, "Finestra troppo piccola", max_x)
+        CursesRenderer.safe_addnstr(stdscr, 0, 0, "Window too small", max_x)
         stdscr.refresh()
         key = self._read_key(stdscr)
         if key in (-1, 3, "q", "Q", ord("q"), ord("Q")):
@@ -1505,16 +1499,16 @@ class CronLensApp:
         theme = self.theme_manager.current_theme
         sort_name = self.SORT_MODES[self.sort_idx]
 
-        mode_tag = "5-campi" if self.full_cron else "compatto"
-        cmd_tag = "raw" if self.raw_mode else "pulito"
+        mode_tag = "5-fields" if self.full_cron else "compact"
+        cmd_tag = "raw" if self.raw_mode else "clean"
         env_tag = (
             f" | env: {len(self.env_vars)}{'!' if self.has_sensitive_env else ''}"
             if self.env_vars
             else ""
         )
-        title_left = f" cronlens  ({len(visible)}/{len(self.entries)} job)"
+        title_left = f" cronlens  ({len(visible)}/{len(self.entries)} jobs)"
         title_right = (
-            f"[{mode_tag} | {cmd_tag} | ord: {sort_name} | {self.theme_manager.header_tag}{env_tag}] "
+            f"[{mode_tag} | {cmd_tag} | sort: {sort_name} | {self.theme_manager.header_tag}{env_tag}] "
         )
         CursesRenderer.safe_addnstr(stdscr, 0, 0, title_left, max_x, theme.title)
         if len(title_left) + len(title_right) < max_x:
@@ -1533,9 +1527,9 @@ class CronLensApp:
             self.offset = self.selected - list_height + 1
 
         headers = (
-            ["MIN", "ORA", "GG", "MESE", "GSET", "DIR", "COMANDO"]
+            ["MIN", "HOUR", "DOM", "MON", "DOW", "DIR", "COMMAND"]
             if self.full_cron
-            else ["ORA", "FREQ", "DIRECTORY", "SCRIPT / COMANDO"]
+            else ["TIME", "FREQ", "DIRECTORY", "SCRIPT / COMMAND"]
         )
         rows = [e.row_cells(full_cron=self.full_cron, raw_mode=self.raw_mode) for e in visible]
         widths = CursesRenderer.compute_widths(headers, rows, max_x)
@@ -1548,7 +1542,7 @@ class CronLensApp:
 
         if not visible:
             CursesRenderer.safe_addnstr(
-                stdscr, list_top, 1, "Nessun job corrispondente.", max_x - 2, theme.dim
+                stdscr, list_top, 1, "No matching jobs.", max_x - 2, theme.dim
             )
         else:
             for row_i in range(list_height):
@@ -1595,7 +1589,7 @@ class CronLensApp:
         theme: Theme,
     ) -> None:
         if self.filtering:
-            prompt = f" Filtro: {self.filter_text}_  (Invio conferma, Esc azzera)"
+            prompt = f" Filter: {self.filter_text}_  (Enter confirm, Esc clear)"
             CursesRenderer.safe_addnstr(stdscr, footer_y, 0, prompt, max_x, theme.accent)
         elif self.status_msg:
             msg_attr = theme.raw if self.status_is_error else theme.accent
@@ -1608,11 +1602,11 @@ class CronLensApp:
                 msg_attr,
             )
         else:
-            filter_info = f"  [filtro: {self.filter_text}]" if self.filter_text else ""
+            filter_info = f"  [filter: {self.filter_text}]" if self.filter_text else ""
             env_hint = "  e: env" if self.env_vars else ""
             help_line = (
-                f" ↑↓/jk: muovi  /: filtra  s: ordina  f: vista  r: raw{env_hint}  "
-                f"b: B/N  c/C: tema  w: salva  Ctrl+L: redraw  Invio: dettaglio  q: esci{filter_info}"
+                f" ↑↓/jk: move  /: filter  s: sort  f: view  r: raw{env_hint}  "
+                f"b: B&W  c/C: theme  w: save  Ctrl+L: redraw  Enter: details  q: quit{filter_info}"
             )
             CursesRenderer.safe_addnstr(
                 stdscr, footer_y, 0, TextSanitizer.truncate(help_line, max_x), max_x, theme.dim
@@ -1620,7 +1614,7 @@ class CronLensApp:
 
     @staticmethod
     def _read_key(stdscr: curses.window) -> int | str:
-        """Legge un tasto supportando sia caratteri Unicode (get_wch) sia codici speciali."""
+        """Reads a keypress supporting both Unicode characters (get_wch) and special keys."""
         try:
             ch = stdscr.get_wch()
         except curses.error:
@@ -1752,7 +1746,7 @@ class CronLensApp:
 
 
 # ---------------------------------------------------------------------------
-# Entry Point CLI
+# CLI Entry Point
 # ---------------------------------------------------------------------------
 
 
@@ -1762,23 +1756,27 @@ def main() -> None:
     except locale.Error:
         pass
 
-    parser = argparse.ArgumentParser(description="Visualizzatore curses minimale per crontab.")
+    parser = argparse.ArgumentParser(description="Minimal curses TUI viewer for crontab.")
     parser.add_argument(
-        "source", nargs="?", help="File crontab oppure '-' per stdin (default: crontab -l)"
+        "source", nargs="?", help="Crontab file path or '-' for stdin (default: crontab -l)"
     )
     parser.add_argument(
         "--config",
-        help="Percorso del file di configurazione INI (default: ~/.config/cronlens/config.ini)",
+        help="Path to INI configuration file (default: ~/.config/cronlens/config.ini)",
     )
     parser.add_argument(
-        "--theme", help="Nome del tema colore iniziale (es. Classico, Nord, Dracula)"
+        "--theme", help="Initial color theme name (e.g. Classic, Nord, Dracula)"
     )
-    parser.add_argument("--raw", action="store_true", help="Non rimuovere .bash_profile e redirect")
-    parser.add_argument("--full-cron", action="store_true", help="Mostra i 5 campi cron separati")
     parser.add_argument(
-        "--ascii", action="store_true", help="Usa bordi ASCII (+-|) invece di Unicode"
+        "--raw", action="store_true", help="Do not strip .bash_profile and redirects"
     )
-    parser.add_argument("--no-color", action="store_true", help="Avvia in modalita Bianco e Nero")
+    parser.add_argument(
+        "--full-cron", action="store_true", help="Show the 5 cron schedule fields separately"
+    )
+    parser.add_argument(
+        "--ascii", action="store_true", help="Use ASCII borders (+-|) instead of Unicode"
+    )
+    parser.add_argument("--no-color", action="store_true", help="Start in Black & White mode")
     args = parser.parse_args()
 
     cfg = ConfigStore.load(args.config)
@@ -1810,11 +1808,11 @@ def main() -> None:
     env_vars = CronParser.parse_env_vars(lines)
     entries = CronParser.parse_entries(lines)
     if not entries:
-        print("Nessun job attivo trovato nel crontab.")
+        print("No active jobs found in crontab.")
         return
 
     if not sys.stdout.isatty():
-        TextSanitizer.stderr("Errore: questo strumento richiede un terminale interattivo (TTY).")
+        TextSanitizer.stderr("Error: this tool requires an interactive terminal (TTY).")
         sys.exit(1)
 
     app = CronLensApp(
@@ -1841,7 +1839,7 @@ def main() -> None:
     except (KeyboardInterrupt, _SignalExit):
         pass
     except curses.error as exc:
-        TextSanitizer.stderr(f"Errore inizializzando il terminale curses: {exc}")
+        TextSanitizer.stderr(f"Error initializing curses terminal: {exc}")
         sys.exit(1)
     finally:
         for sig, prev in prev_handlers.items():
