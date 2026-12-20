@@ -14,6 +14,9 @@ All notable changes to **cronlens** (formerly `cron_pretty_curses`) are document
 - **Precedence Rule**: Settings follow `defaults < config.ini < CLI flags`.
 - **Automated Test Suite (`test_cronlens.py`)**: Added zero-dependency `unittest` regression and security tests.
 
+### Changed
+- **OOP Refactoring**: Reorganized `cronlens.py` from scattered module-level functions into cohesive single-responsibility classes (`TextSanitizer`, `BoundedReader`, `ConfigStore`, `CrontabLoader`, `CronParser`, `ThemeManager`, `CursesRenderer`, and `CronLensApp`, leaving `main()` as the sole top-level entry point) while preserving single-file, zero-dependency, Python 3.7+ compatibility.
+
 ### Security
 - **Strict LF line splitting**: Split crontab inputs strictly on `\n` (matching `cron` behavior) instead of `str.splitlines()`, preventing non-LF separators (`\r`, `\v`, `\f`, Unicode line breaks) from splitting entries and hiding trailing commands.
 - **Hardened command cleanup & ReDoS fix**: Rewrote `REDIRECT_RE` and `CD_RE` to run in linear time (`O(n)`) and exclude shell control/substitution metacharacters (`;`, `&`, `|`, `` ` ``, `()`, `<>`), preventing command hiding in the cleaned view and polynomial backtracking.

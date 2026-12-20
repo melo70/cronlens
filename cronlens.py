@@ -25,13 +25,14 @@ Usage:
 Keyboard shortcuts:
   Up/Down, j/k    Move selection (also inside the detail modal)
   PgUp/PgDn       Scroll one page
+  g / G           Jump to first / last job
   /               Filter by directory, script, or time (Esc to clear)
   s               Cycle sort order (original / time / directory)
   f               Toggle compact view / 5-field cron view
   r               Toggle cleaned command / raw command (--raw)
+  e               Show crontab environment variables (if any)
   b               Toggle Black & White mode
   c / C           Cycle color theme forward / backward (also in detail modal)
-  e               Show crontab environment variables (if any)
   w               Save current preferences to config.ini
   Enter / Space   Open centered detail modal
   Ctrl+L / F5     Force full screen redraw and color reinitialization
@@ -55,32 +56,10 @@ import tempfile
 import textwrap
 from dataclasses import dataclass
 
-ENV_VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-SENSITIVE_ENV_VARS = frozenset(
-    {
-        "SHELL",
-        "PATH",
-        "LD_PRELOAD",
-        "LD_LIBRARY_PATH",
-        "BASH_ENV",
-        "ENV",
-        "PROMPT_COMMAND",
-        "PYTHONPATH",
-        "PERL5OPT",
-        "RUBYOPT",
-    }
-)
-CD_RE = re.compile(r"^cd\s+([^\s;&|`()<>]+)\s*(?:&&|;)\s*(.+)$")
-PROFILE_RE = re.compile(r"^(\.\s+(?:\$HOME|~)/\.bash_profile)\s*;\s*")
-REDIRECT_RE = re.compile(
-    r"(?:(?<=^)|(?<=\s))((?:1?>>?|2>>?|&>>?)\s*[^\s;&|`()<>]+(?:\s+2>&1)?|2>&1)$"
-)
-CTRL_CHARS_RE = re.compile(
-    r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]"
-)
-CRONTAB_TIMEOUT_SEC = 10
-MAX_CRONTAB_BYTES = 10 * 1024 * 1024  # 10 MiB
-MAX_CONFIG_BYTES = 1 * 1024 * 1024    # 1 MiB
+
+# ---------------------------------------------------------------------------
+# Eccezioni e Modelli di Dominio
+# ---------------------------------------------------------------------------
 
 
 class _SignalExit(BaseException):
@@ -93,6 +72,8 @@ class _SignalExit(BaseException):
 
 @dataclass
 class CronEntry:
+    """Rappresenta un singolo job attivo estratto dal crontab."""
+
     index: int
     minute: str
     hour: str
@@ -111,8 +92,41 @@ class CronEntry:
     raw_line: str
     sort_time: tuple[int, int, str]
 
+    @property
+    def cron_expression(self) -> str:
+        if self.minute.startswith("@"):
+            return self.minute
+        return f"{self.minute} {self.hour} {self.dom} {self.month} {self.dow}"
+
+    @property
+    def schedule_summary(self) -> str:
+        if self.freq_label != "-":
+            return f"{self.ora_label}  ({self.freq_label})"
+        return self.ora_label
+
+    def matches_filter(self, query_lower: str) -> bool:
+        if not query_lower:
+            return True
+        return (
+            query_lower in self.directory.lower()
+            or query_lower in self.script.lower()
+            or query_lower in self.raw_cmd.lower()
+            or query_lower in self.ora_label.lower()
+            or query_lower in self.freq_label.lower()
+        )
+
+    def row_cells(self, full_cron: bool, raw_mode: bool) -> list[str]:
+        dir_val = "-" if raw_mode else self.directory
+        cmd_val = self.raw_cmd if raw_mode else self.script
+        if full_cron:
+            return [self.minute, self.hour, self.dom, self.month, self.dow, dir_val, cmd_val]
+        return [self.ora_label, self.freq_label, dir_val, cmd_val]
+
+
 @dataclass
 class AppConfig:
+    """Preferenze persistenti dell'interfaccia utente."""
+
     theme: str = "Classico"
     color: bool = True
     borders: str = "auto"  # auto | ascii | unicode
@@ -122,202 +136,10 @@ class AppConfig:
     config_path: str = ""
 
 
-def default_config_paths() -> tuple[str, str]:
-    xdg_home = os.environ.get("XDG_CONFIG_HOME", "").strip()
-    default_base = os.path.join(os.path.expanduser("~"), ".config")
-    if xdg_home:
-        expanded_xdg = os.path.expanduser(xdg_home)
-        base_dir = expanded_xdg if os.path.isabs(expanded_xdg) else default_base
-    else:
-        base_dir = default_base
-    xdg_path = os.path.join(base_dir, "cronlens", "config.ini")
-    legacy_path = os.path.join(os.path.expanduser("~"), ".cronlens.ini")
-    return xdg_path, legacy_path
-
-
-def resolve_config_path(explicit_path: str | None) -> tuple[str, bool]:
-    """Restituisce (percorso_config, esiste_su_disco)."""
-    if explicit_path:
-        expanded = os.path.expanduser(explicit_path)
-        return expanded, os.path.isfile(expanded)
-    xdg_path, legacy_path = default_config_paths()
-    if os.path.isfile(xdg_path):
-        return xdg_path, True
-    if os.path.isfile(legacy_path):
-        return legacy_path, True
-    return xdg_path, False
-
-
-def _stderr(msg: str) -> None:
-    """Stampa un messaggio sanitizzato su stderr evitando caratteri di controllo."""
-    print(sanitize_text(msg), file=sys.stderr)
-
-
-def _read_bounded_bytes(stream: object, max_bytes: int, label: str) -> bytes:
-    """Legge da uno stream binario imponendo un limite massimo di byte (anti-OOM)."""
-    chunks: list[bytes] = []
-    total = 0
-    chunk_size = 65536
-    while True:
-        remaining = (max_bytes + 1) - total
-        data = stream.read(min(chunk_size, remaining))  # type: ignore[attr-defined]
-        if not data:
-            break
-        chunks.append(data)
-        total += len(data)
-        if total > max_bytes:
-            limit_mib = max(1, max_bytes // (1024 * 1024))
-            raise ValueError(
-                f"Input troppo grande ({label}): supera il limite di {limit_mib} MiB."
-            )
-    return b"".join(chunks)
-
-
-def split_cron_lines(text: str) -> list[str]:
-    """Divide le righe rigorosamente su LF ('\\n'), come fa cron, rimuovendo solo un CR finale."""
-    if not text:
-        return []
-    lines = text.split("\n")
-    if lines and lines[-1] == "":
-        lines.pop()
-    return [line[:-1] if line.endswith("\r") else line for line in lines]
-
-
-def _find_crontab_binary() -> str | None:
-    """Preferisce i percorsi di sistema standard per 'crontab' prima del PATH utente."""
-    return shutil.which("crontab", path="/usr/bin:/bin") or shutil.which("crontab")
-
-
-def load_config(explicit_path: str | None) -> AppConfig:
-    cfg_path, exists = resolve_config_path(explicit_path)
-    cfg = AppConfig(config_path=cfg_path)
-    if explicit_path and not exists:
-        _stderr(f"Errore: file di configurazione non trovato: {cfg_path}")
-        sys.exit(1)
-    if not exists:
-        return cfg
-
-    parser = configparser.ConfigParser(interpolation=None)
-    try:
-        with open(cfg_path, "rb") as fh:
-            raw_cfg = _read_bounded_bytes(fh, MAX_CONFIG_BYTES, cfg_path)
-        parser.read_string(raw_cfg.decode("utf-8", errors="replace"), source=cfg_path)
-    except (configparser.Error, OSError, ValueError) as exc:
-        _stderr(f"Avviso: configurazione non valida in {cfg_path}: {exc}")
-        return cfg
-
-    if not parser.has_section("ui"):
-        return cfg
-
-    ui = parser["ui"]
-    theme_val = ui.get("theme", fallback="").strip()
-    if theme_val:
-        cfg.theme = theme_val
-
-    try:
-        cfg.color = ui.getboolean("color", fallback=cfg.color)
-    except ValueError:
-        pass
-
-    borders_val = ui.get("borders", fallback=cfg.borders).strip().lower()
-    if borders_val in ("auto", "ascii", "unicode"):
-        cfg.borders = borders_val
-
-    view_val = ui.get("view", fallback="").strip().lower()
-    if view_val in ("full", "full-cron", "5-fields", "5-campi"):
-        cfg.full_cron = True
-    elif view_val in ("compact", "compatto"):
-        cfg.full_cron = False
-
-    try:
-        cfg.raw = ui.getboolean("raw", fallback=cfg.raw)
-    except ValueError:
-        pass
-
-    sort_val = ui.get("sort", fallback=cfg.sort).strip().lower()
-    sort_aliases = {
-        "original": "original",
-        "originale": "original",
-        "time": "time",
-        "orario": "time",
-        "directory": "directory",
-        "dir": "directory",
-    }
-    if sort_val in sort_aliases:
-        cfg.sort = sort_aliases[sort_val]
-
-    return cfg
-
-
-def save_config(
-    cfg_path: str,
-    theme_name: str,
-    color_enabled: bool,
-    borders_mode: str,
-    full_cron: bool,
-    raw_mode: bool,
-    sort_name: str,
-) -> tuple[bool, str]:
-    sort_map = {"originale": "original", "orario": "time", "directory": "directory"}
-    sort_out = sort_map.get(sort_name, "original")
-    view_out = "full" if full_cron else "compact"
-    color_out = "true" if color_enabled else "false"
-    raw_out = "true" if raw_mode else "false"
-    borders_out = borders_mode if borders_mode in ("auto", "ascii", "unicode") else "auto"
-
-    content = (
-        "# cronlens configuration file\n"
-        "# Priority: defaults < config.ini < CLI flags\n\n"
-        "[ui]\n"
-        "# Color theme name (e.g. Classico, Oceano, Nord, Dracula, Gruvbox, Solarized)\n"
-        f"theme = {theme_name}\n\n"
-        "# Enable colors on startup (true / false)\n"
-        f"color = {color_out}\n\n"
-        "# Border style: auto | ascii | unicode\n"
-        f"borders = {borders_out}\n\n"
-        "# Initial table layout: compact | full\n"
-        f"view = {view_out}\n\n"
-        "# Show uncleaned raw commands on startup (true / false)\n"
-        f"raw = {raw_out}\n\n"
-        "# Initial sort order: original | time | directory\n"
-        f"sort = {sort_out}\n"
-    )
-    try:
-        abs_cfg_path = os.path.abspath(cfg_path)
-        if os.path.islink(abs_cfg_path):
-            return False, "Errore salvataggio config: il percorso e un symlink"
-        parent = os.path.dirname(abs_cfg_path)
-        if parent:
-            os.makedirs(parent, mode=0o700, exist_ok=True)
-        tmp_path: str | None = None
-        try:
-            fd, tmp_path = tempfile.mkstemp(prefix=".cronlens.", suffix=".tmp", dir=parent)
-            try:
-                os.chmod(fd, 0o600)
-            except OSError:
-                pass
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(content)
-                fh.flush()
-                os.fsync(fh.fileno())
-            if os.path.islink(abs_cfg_path):
-                raise OSError("il percorso di destinazione e un symlink")
-            os.replace(tmp_path, abs_cfg_path)
-            tmp_path = None
-        finally:
-            if tmp_path is not None:
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
-        display_path = cfg_path.replace(os.path.expanduser("~"), "~", 1)
-        return True, f"Preferenze salvate in {display_path}"
-    except OSError as exc:
-        return False, f"Errore salvataggio config: {exc}"
-
-
 @dataclass(frozen=True)
 class ColorPalette:
+    """Definizione immutabile di una palette di colori per il terminale."""
+
     name: str
     title_fg: int
     accent_fg: int
@@ -335,6 +157,8 @@ class ColorPalette:
 
 @dataclass
 class Theme:
+    """Attributi curses pronti per il rendering."""
+
     name: str
     title: int
     accent: int
@@ -348,276 +172,9 @@ class Theme:
     env: int
     raw: int
 
-
-# Catalogo completo di palette: combinazioni 8-colori universali + 256-colori moderne
-PALETTES: list[ColorPalette] = [
-    ColorPalette(
-        name="Classico",
-        title_fg=curses.COLOR_CYAN,
-        accent_fg=curses.COLOR_YELLOW,
-        sel_fg=curses.COLOR_WHITE,
-        sel_bg=curses.COLOR_CYAN,
-        time_fg=curses.COLOR_CYAN,
-        freq_fg=curses.COLOR_MAGENTA,
-        dir_fg=curses.COLOR_YELLOW,
-        cmd_fg=curses.COLOR_GREEN,
-        opt_fg=curses.COLOR_MAGENTA,
-        env_fg=curses.COLOR_BLUE,
-    ),
-    ColorPalette(
-        name="Oceano",
-        title_fg=curses.COLOR_BLUE,
-        accent_fg=curses.COLOR_CYAN,
-        sel_fg=curses.COLOR_WHITE,
-        sel_bg=curses.COLOR_BLUE,
-        time_fg=curses.COLOR_CYAN,
-        freq_fg=curses.COLOR_BLUE,
-        dir_fg=curses.COLOR_WHITE,
-        cmd_fg=curses.COLOR_GREEN,
-        opt_fg=curses.COLOR_CYAN,
-        env_fg=curses.COLOR_MAGENTA,
-    ),
-    ColorPalette(
-        name="Foresta",
-        title_fg=curses.COLOR_GREEN,
-        accent_fg=curses.COLOR_YELLOW,
-        sel_fg=curses.COLOR_WHITE,
-        sel_bg=curses.COLOR_GREEN,
-        time_fg=curses.COLOR_YELLOW,
-        freq_fg=curses.COLOR_GREEN,
-        dir_fg=curses.COLOR_CYAN,
-        cmd_fg=curses.COLOR_WHITE,
-        opt_fg=curses.COLOR_YELLOW,
-        env_fg=curses.COLOR_GREEN,
-    ),
-    ColorPalette(
-        name="Tramonto",
-        title_fg=curses.COLOR_RED,
-        accent_fg=curses.COLOR_YELLOW,
-        sel_fg=curses.COLOR_WHITE,
-        sel_bg=curses.COLOR_YELLOW,
-        time_fg=curses.COLOR_YELLOW,
-        freq_fg=curses.COLOR_RED,
-        dir_fg=curses.COLOR_MAGENTA,
-        cmd_fg=curses.COLOR_WHITE,
-        opt_fg=curses.COLOR_RED,
-        env_fg=curses.COLOR_CYAN,
-    ),
-    ColorPalette(
-        name="Cyberpunk",
-        title_fg=curses.COLOR_MAGENTA,
-        accent_fg=curses.COLOR_CYAN,
-        sel_fg=curses.COLOR_WHITE,
-        sel_bg=curses.COLOR_MAGENTA,
-        time_fg=curses.COLOR_MAGENTA,
-        freq_fg=curses.COLOR_CYAN,
-        dir_fg=curses.COLOR_YELLOW,
-        cmd_fg=curses.COLOR_GREEN,
-        opt_fg=curses.COLOR_RED,
-        env_fg=curses.COLOR_BLUE,
-    ),
-    ColorPalette(
-        name="Matrix",
-        title_fg=curses.COLOR_GREEN,
-        accent_fg=curses.COLOR_GREEN,
-        sel_fg=curses.COLOR_WHITE,
-        sel_bg=curses.COLOR_GREEN,
-        time_fg=curses.COLOR_GREEN,
-        freq_fg=curses.COLOR_GREEN,
-        dir_fg=curses.COLOR_WHITE,
-        cmd_fg=curses.COLOR_GREEN,
-        opt_fg=curses.COLOR_CYAN,
-        env_fg=curses.COLOR_GREEN,
-        bold_sections=False,
-    ),
-    ColorPalette(
-        name="Ambra Retro",
-        title_fg=curses.COLOR_YELLOW,
-        accent_fg=curses.COLOR_RED,
-        sel_fg=curses.COLOR_WHITE,
-        sel_bg=curses.COLOR_YELLOW,
-        time_fg=curses.COLOR_YELLOW,
-        freq_fg=curses.COLOR_WHITE,
-        dir_fg=curses.COLOR_RED,
-        cmd_fg=curses.COLOR_YELLOW,
-        opt_fg=curses.COLOR_WHITE,
-        env_fg=curses.COLOR_RED,
-    ),
-    ColorPalette(
-        name="Fuoco",
-        title_fg=curses.COLOR_RED,
-        accent_fg=curses.COLOR_YELLOW,
-        sel_fg=curses.COLOR_WHITE,
-        sel_bg=curses.COLOR_RED,
-        time_fg=curses.COLOR_RED,
-        freq_fg=curses.COLOR_YELLOW,
-        dir_fg=curses.COLOR_YELLOW,
-        cmd_fg=curses.COLOR_RED,
-        opt_fg=curses.COLOR_MAGENTA,
-        env_fg=curses.COLOR_WHITE,
-    ),
-    ColorPalette(
-        name="Ghiaccio",
-        title_fg=curses.COLOR_CYAN,
-        accent_fg=curses.COLOR_WHITE,
-        sel_fg=curses.COLOR_BLACK,
-        sel_bg=curses.COLOR_WHITE,
-        time_fg=curses.COLOR_WHITE,
-        freq_fg=curses.COLOR_CYAN,
-        dir_fg=curses.COLOR_BLUE,
-        cmd_fg=curses.COLOR_CYAN,
-        opt_fg=curses.COLOR_WHITE,
-        env_fg=curses.COLOR_BLUE,
-    ),
-    ColorPalette(
-        name="Reale",
-        title_fg=curses.COLOR_MAGENTA,
-        accent_fg=curses.COLOR_YELLOW,
-        sel_fg=curses.COLOR_WHITE,
-        sel_bg=curses.COLOR_BLUE,
-        time_fg=curses.COLOR_YELLOW,
-        freq_fg=curses.COLOR_MAGENTA,
-        dir_fg=curses.COLOR_CYAN,
-        cmd_fg=curses.COLOR_WHITE,
-        opt_fg=curses.COLOR_MAGENTA,
-        env_fg=curses.COLOR_BLUE,
-    ),
-    ColorPalette(
-        name="Smeraldo",
-        title_fg=curses.COLOR_GREEN,
-        accent_fg=curses.COLOR_CYAN,
-        sel_fg=curses.COLOR_WHITE,
-        sel_bg=curses.COLOR_CYAN,
-        time_fg=curses.COLOR_CYAN,
-        freq_fg=curses.COLOR_WHITE,
-        dir_fg=curses.COLOR_GREEN,
-        cmd_fg=curses.COLOR_YELLOW,
-        opt_fg=curses.COLOR_CYAN,
-        env_fg=curses.COLOR_GREEN,
-    ),
-    ColorPalette(
-        name="Alto Contrasto",
-        title_fg=curses.COLOR_WHITE,
-        accent_fg=curses.COLOR_YELLOW,
-        sel_fg=curses.COLOR_BLACK,
-        sel_bg=curses.COLOR_WHITE,
-        time_fg=curses.COLOR_YELLOW,
-        freq_fg=curses.COLOR_CYAN,
-        dir_fg=curses.COLOR_GREEN,
-        cmd_fg=curses.COLOR_WHITE,
-        opt_fg=curses.COLOR_RED,
-        env_fg=curses.COLOR_MAGENTA,
-    ),
-    # Palette estese 256-colori (attivate automaticamente se curses.COLORS >= 256)
-    ColorPalette(
-        name="Nord",
-        title_fg=110,
-        accent_fg=179,
-        sel_fg=curses.COLOR_WHITE,
-        sel_bg=110,
-        time_fg=110,
-        freq_fg=139,
-        dir_fg=179,
-        cmd_fg=108,
-        opt_fg=174,
-        env_fg=67,
-        requires_256=True,
-    ),
-    ColorPalette(
-        name="Dracula",
-        title_fg=141,
-        accent_fg=212,
-        sel_fg=curses.COLOR_WHITE,
-        sel_bg=141,
-        time_fg=117,
-        freq_fg=212,
-        dir_fg=228,
-        cmd_fg=84,
-        opt_fg=215,
-        env_fg=141,
-        requires_256=True,
-    ),
-    ColorPalette(
-        name="Gruvbox",
-        title_fg=214,
-        accent_fg=167,
-        sel_fg=curses.COLOR_WHITE,
-        sel_bg=214,
-        time_fg=214,
-        freq_fg=175,
-        dir_fg=109,
-        cmd_fg=142,
-        opt_fg=208,
-        env_fg=167,
-        requires_256=True,
-    ),
-    ColorPalette(
-        name="Solarized",
-        title_fg=37,
-        accent_fg=136,
-        sel_fg=curses.COLOR_WHITE,
-        sel_bg=37,
-        time_fg=33,
-        freq_fg=125,
-        dir_fg=136,
-        cmd_fg=64,
-        opt_fg=166,
-        env_fg=61,
-        requires_256=True,
-    ),
-    ColorPalette(
-        name="Pastello",
-        title_fg=153,
-        accent_fg=222,
-        sel_fg=curses.COLOR_WHITE,
-        sel_bg=153,
-        time_fg=153,
-        freq_fg=183,
-        dir_fg=222,
-        cmd_fg=157,
-        opt_fg=217,
-        env_fg=111,
-        bold_sections=False,
-        requires_256=True,
-    ),
-    ColorPalette(
-        name="Synthwave",
-        title_fg=201,
-        accent_fg=51,
-        sel_fg=curses.COLOR_WHITE,
-        sel_bg=201,
-        time_fg=51,
-        freq_fg=201,
-        dir_fg=220,
-        cmd_fg=48,
-        opt_fg=197,
-        env_fg=99,
-        requires_256=True,
-    ),
-]
-
-
-def sanitize_text(text: str) -> str:
-    """Rimuove caratteri di controllo (C0/C1), BiDi override e zero-width; espande le tabulazioni."""
-    if not text:
-        return ""
-    cleaned = text.replace("\t", " ")
-    return CTRL_CHARS_RE.sub("", cleaned)
-
-
-def available_palettes() -> list[ColorPalette]:
-    max_colors = getattr(curses, "COLORS", 8)
-    return [p for p in PALETTES if (not p.requires_256) or max_colors >= 256]
-
-
-def build_theme(
-    has_colors: bool,
-    color_enabled: bool,
-    palette: ColorPalette,
-    default_bg: int,
-) -> Theme:
-    if not (has_colors and color_enabled):
-        return Theme(
+    @classmethod
+    def monochrome(cls) -> Theme:
+        return cls(
             name="B/N",
             title=curses.A_BOLD,
             accent=curses.A_BOLD,
@@ -632,87 +189,309 @@ def build_theme(
             raw=curses.A_DIM,
         )
 
-    if getattr(curses, "COLOR_PAIRS", 10) < 10:
-        return Theme(
-            name="B/N",
-            title=curses.A_BOLD,
-            accent=curses.A_BOLD,
-            selected=curses.A_REVERSE,
-            dim=curses.A_DIM,
-            time=0,
-            freq=curses.A_DIM,
-            directory=0,
-            command=0,
-            options=0,
-            env=curses.A_DIM,
-            raw=curses.A_DIM,
-        )
+    def cell_attrs(self, full_cron: bool) -> list[int]:
+        if full_cron:
+            return [
+                self.time,
+                self.time,
+                self.freq,
+                self.freq,
+                self.freq,
+                self.directory,
+                self.command,
+            ]
+        return [self.time, self.freq, self.directory, self.command]
 
-    try:
-        curses.init_pair(1, palette.title_fg, default_bg)
-        curses.init_pair(2, palette.accent_fg, default_bg)
-        white_bgs = {curses.COLOR_WHITE, 15, 231, 255}
-        sel_fg = curses.COLOR_BLACK if palette.sel_bg in white_bgs else curses.COLOR_WHITE
-        curses.init_pair(3, sel_fg, palette.sel_bg)
-        curses.init_pair(4, palette.time_fg, default_bg)
-        curses.init_pair(5, palette.freq_fg, default_bg)
-        curses.init_pair(6, palette.dir_fg, default_bg)
-        curses.init_pair(7, palette.cmd_fg, default_bg)
-        curses.init_pair(8, palette.opt_fg, default_bg)
-        curses.init_pair(9, palette.env_fg, default_bg)
-    except curses.error:
-        return Theme(
-            name="B/N",
-            title=curses.A_BOLD,
-            accent=curses.A_BOLD,
-            selected=curses.A_REVERSE,
-            dim=curses.A_DIM,
-            time=0,
-            freq=curses.A_DIM,
-            directory=0,
-            command=0,
-            options=0,
-            env=curses.A_DIM,
-            raw=curses.A_DIM,
-        )
 
-    sec_bold = curses.A_BOLD if palette.bold_sections else 0
-    return Theme(
-        name=palette.name,
-        title=curses.color_pair(1) | curses.A_BOLD,
-        accent=curses.color_pair(2) | curses.A_BOLD,
-        selected=curses.color_pair(3) | curses.A_BOLD,
-        dim=curses.A_DIM,
-        time=curses.color_pair(4) | sec_bold,
-        freq=curses.color_pair(5),
-        directory=curses.color_pair(6) | sec_bold,
-        command=curses.color_pair(7) | sec_bold,
-        options=curses.color_pair(8),
-        env=curses.color_pair(9) | sec_bold,
-        raw=curses.A_DIM,
+# ---------------------------------------------------------------------------
+# Sanitizzazione Testo e Lettura Sicura
+# ---------------------------------------------------------------------------
+
+
+class TextSanitizer:
+    """Sanitizza stringhe per curses/stderr e gestisce il troncamento testuale."""
+
+    CTRL_CHARS_RE = re.compile(
+        r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]"
     )
 
+    @classmethod
+    def sanitize(cls, text: str) -> str:
+        """Rimuove caratteri di controllo (C0/C1), BiDi override e zero-width; espande le tabulazioni."""
+        if not text:
+            return ""
+        cleaned = text.replace("\t", " ")
+        return cls.CTRL_CHARS_RE.sub("", cleaned)
 
-def read_lines(source: str | None) -> list[str]:
-    if source == "-":
+    @staticmethod
+    def truncate(text: str, width: int) -> str:
+        if width <= 0:
+            return ""
+        if len(text) <= width:
+            return text
+        if width == 1:
+            return text[:1]
+        return text[: width - 1] + "…"
+
+    @classmethod
+    def stderr(cls, msg: str) -> None:
+        """Stampa un messaggio sanitizzato su stderr evitando caratteri di controllo."""
+        print(cls.sanitize(msg), file=sys.stderr)
+
+
+class BoundedReader:
+    """Lettura binaria con limite di memoria (anti-OOM) e line-splitting compatibile con cron."""
+
+    CHUNK_SIZE = 65536
+
+    @classmethod
+    def read_bytes(cls, stream: object, max_bytes: int, label: str) -> bytes:
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            remaining = (max_bytes + 1) - total
+            data = stream.read(min(cls.CHUNK_SIZE, remaining))  # type: ignore[attr-defined]
+            if not data:
+                break
+            chunks.append(data)
+            total += len(data)
+            if total > max_bytes:
+                limit_mib = max(1, max_bytes // (1024 * 1024))
+                raise ValueError(
+                    f"Input troppo grande ({label}): supera il limite di {limit_mib} MiB."
+                )
+        return b"".join(chunks)
+
+    @staticmethod
+    def split_cron_lines(text: str) -> list[str]:
+        """Divide le righe rigorosamente su LF ('\\n'), come fa cron, rimuovendo solo un CR finale."""
+        if not text:
+            return []
+        lines = text.split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()
+        return [line[:-1] if line.endswith("\r") else line for line in lines]
+
+
+# ---------------------------------------------------------------------------
+# Persistenza Configurazione INI
+# ---------------------------------------------------------------------------
+
+
+class ConfigStore:
+    """Gestisce risoluzione, caricamento e salvataggio atomico di config.ini."""
+
+    MAX_CONFIG_BYTES = 1 * 1024 * 1024  # 1 MiB
+    VALID_BORDERS = ("auto", "ascii", "unicode")
+    SORT_ALIASES = {
+        "original": "original",
+        "originale": "original",
+        "time": "time",
+        "orario": "time",
+        "directory": "directory",
+        "dir": "directory",
+    }
+    SORT_TO_INI = {
+        "original": "original",
+        "originale": "original",
+        "time": "time",
+        "orario": "time",
+        "directory": "directory",
+    }
+
+    @staticmethod
+    def default_paths() -> tuple[str, str]:
+        xdg_home = os.environ.get("XDG_CONFIG_HOME", "").strip()
+        default_base = os.path.join(os.path.expanduser("~"), ".config")
+        if xdg_home:
+            expanded_xdg = os.path.expanduser(xdg_home)
+            base_dir = expanded_xdg if os.path.isabs(expanded_xdg) else default_base
+        else:
+            base_dir = default_base
+        xdg_path = os.path.join(base_dir, "cronlens", "config.ini")
+        legacy_path = os.path.join(os.path.expanduser("~"), ".cronlens.ini")
+        return xdg_path, legacy_path
+
+    @classmethod
+    def resolve_path(cls, explicit_path: str | None) -> tuple[str, bool]:
+        """Restituisce (percorso_config, esiste_su_disco)."""
+        if explicit_path:
+            expanded = os.path.expanduser(explicit_path)
+            return expanded, os.path.isfile(expanded)
+        xdg_path, legacy_path = cls.default_paths()
+        if os.path.isfile(xdg_path):
+            return xdg_path, True
+        if os.path.isfile(legacy_path):
+            return legacy_path, True
+        return xdg_path, False
+
+    @classmethod
+    def load(cls, explicit_path: str | None) -> AppConfig:
+        cfg_path, exists = cls.resolve_path(explicit_path)
+        cfg = AppConfig(config_path=cfg_path)
+        if explicit_path and not exists:
+            TextSanitizer.stderr(f"Errore: file di configurazione non trovato: {cfg_path}")
+            sys.exit(1)
+        if not exists:
+            return cfg
+
+        parser = configparser.ConfigParser(interpolation=None)
+        try:
+            with open(cfg_path, "rb") as fh:
+                raw_cfg = BoundedReader.read_bytes(fh, cls.MAX_CONFIG_BYTES, cfg_path)
+            parser.read_string(raw_cfg.decode("utf-8", errors="replace"), source=cfg_path)
+        except (configparser.Error, OSError, ValueError) as exc:
+            TextSanitizer.stderr(f"Avviso: configurazione non valida in {cfg_path}: {exc}")
+            return cfg
+
+        if not parser.has_section("ui"):
+            return cfg
+
+        ui = parser["ui"]
+        theme_val = ui.get("theme", fallback="").strip()
+        if theme_val:
+            cfg.theme = theme_val
+
+        try:
+            cfg.color = ui.getboolean("color", fallback=cfg.color)
+        except ValueError:
+            pass
+
+        borders_val = ui.get("borders", fallback=cfg.borders).strip().lower()
+        if borders_val in cls.VALID_BORDERS:
+            cfg.borders = borders_val
+
+        view_val = ui.get("view", fallback="").strip().lower()
+        if view_val in ("full", "full-cron", "5-fields", "5-campi"):
+            cfg.full_cron = True
+        elif view_val in ("compact", "compatto"):
+            cfg.full_cron = False
+
+        try:
+            cfg.raw = ui.getboolean("raw", fallback=cfg.raw)
+        except ValueError:
+            pass
+
+        sort_val = ui.get("sort", fallback=cfg.sort).strip().lower()
+        if sort_val in cls.SORT_ALIASES:
+            cfg.sort = cls.SORT_ALIASES[sort_val]
+
+        return cfg
+
+    @classmethod
+    def _serialize(cls, config: AppConfig) -> str:
+        sort_out = cls.SORT_TO_INI.get(config.sort, "original")
+        view_out = "full" if config.full_cron else "compact"
+        color_out = "true" if config.color else "false"
+        raw_out = "true" if config.raw else "false"
+        borders_out = config.borders if config.borders in cls.VALID_BORDERS else "auto"
+
+        return (
+            "# cronlens configuration file\n"
+            "# Priority: defaults < config.ini < CLI flags\n\n"
+            "[ui]\n"
+            "# Color theme name (e.g. Classico, Oceano, Nord, Dracula, Gruvbox, Solarized)\n"
+            f"theme = {config.theme}\n\n"
+            "# Enable colors on startup (true / false)\n"
+            f"color = {color_out}\n\n"
+            "# Border style: auto | ascii | unicode\n"
+            f"borders = {borders_out}\n\n"
+            "# Initial table layout: compact | full\n"
+            f"view = {view_out}\n\n"
+            "# Show uncleaned raw commands on startup (true / false)\n"
+            f"raw = {raw_out}\n\n"
+            "# Initial sort order: original | time | directory\n"
+            f"sort = {sort_out}\n"
+        )
+
+    @classmethod
+    def save(cls, config: AppConfig) -> tuple[bool, str]:
+        cfg_path = config.config_path
+        content = cls._serialize(config)
+        try:
+            abs_cfg_path = os.path.abspath(cfg_path)
+            if os.path.islink(abs_cfg_path):
+                return False, "Errore salvataggio config: il percorso e un symlink"
+            parent = os.path.dirname(abs_cfg_path)
+            if parent:
+                os.makedirs(parent, mode=0o700, exist_ok=True)
+            tmp_path: str | None = None
+            try:
+                fd, tmp_path = tempfile.mkstemp(prefix=".cronlens.", suffix=".tmp", dir=parent)
+                try:
+                    os.chmod(fd, 0o600)
+                except OSError:
+                    pass
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(content)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                if os.path.islink(abs_cfg_path):
+                    raise OSError("il percorso di destinazione e un symlink")
+                os.replace(tmp_path, abs_cfg_path)
+                tmp_path = None
+            finally:
+                if tmp_path is not None:
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
+            display_path = cfg_path.replace(os.path.expanduser("~"), "~", 1)
+            return True, f"Preferenze salvate in {display_path}"
+        except OSError as exc:
+            return False, f"Errore salvataggio config: {exc}"
+
+
+# ---------------------------------------------------------------------------
+# Caricamento Sorgente Crontab (stdin / file / crontab -l)
+# ---------------------------------------------------------------------------
+
+
+class CrontabLoader:
+    """Legge le righe del crontab da stdin, da file locale o da `crontab -l`."""
+
+    TIMEOUT_SEC = 10
+    MAX_CRONTAB_BYTES = 10 * 1024 * 1024  # 10 MiB
+
+    @staticmethod
+    def find_crontab_binary() -> str | None:
+        """Preferisce i percorsi di sistema standard per 'crontab' prima del PATH utente."""
+        return shutil.which("crontab", path="/usr/bin:/bin") or shutil.which("crontab")
+
+    @classmethod
+    def load_lines(cls, source: str | None) -> list[str]:
+        if source == "-":
+            return cls._read_stdin()
+        if source:
+            return cls._read_file(source)
+        return cls._read_system_crontab()
+
+    @classmethod
+    def _read_stdin(cls) -> list[str]:
         if not sys.stdout.isatty():
-            _stderr("Errore: questo strumento richiede un terminale interattivo (TTY).")
+            TextSanitizer.stderr(
+                "Errore: questo strumento richiede un terminale interattivo (TTY)."
+            )
             sys.exit(1)
         tty_fd: int | None = None
         try:
             tty_fd = os.open("/dev/tty", os.O_RDONLY)
         except OSError as exc:
-            _stderr(f"Errore: impossibile aprire il terminale interattivo (/dev/tty): {exc}")
+            TextSanitizer.stderr(
+                f"Errore: impossibile aprire il terminale interattivo (/dev/tty): {exc}"
+            )
             sys.exit(1)
         try:
-            raw_bytes = _read_bounded_bytes(sys.stdin.buffer, MAX_CRONTAB_BYTES, "stdin")
-            data = split_cron_lines(raw_bytes.decode("utf-8", errors="replace"))
+            raw_bytes = BoundedReader.read_bytes(sys.stdin.buffer, cls.MAX_CRONTAB_BYTES, "stdin")
+            data = BoundedReader.split_cron_lines(raw_bytes.decode("utf-8", errors="replace"))
             os.dup2(tty_fd, 0)
         except ValueError as exc:
-            _stderr(f"Errore: {exc}")
+            TextSanitizer.stderr(f"Errore: {exc}")
             sys.exit(1)
         except OSError as exc:
-            _stderr(f"Errore: impossibile collegare stdin al terminale (/dev/tty): {exc}")
+            TextSanitizer.stderr(
+                f"Errore: impossibile collegare stdin al terminale (/dev/tty): {exc}"
+            )
             sys.exit(1)
         finally:
             if tty_fd is not None:
@@ -722,137 +501,217 @@ def read_lines(source: str | None) -> list[str]:
                     pass
         return data
 
-    if source:
+    @classmethod
+    def _read_file(cls, source: str) -> list[str]:
         try:
             with open(source, "rb") as fh:
-                raw_bytes = _read_bounded_bytes(fh, MAX_CRONTAB_BYTES, source)
-            return split_cron_lines(raw_bytes.decode("utf-8", errors="replace"))
+                raw_bytes = BoundedReader.read_bytes(fh, cls.MAX_CRONTAB_BYTES, source)
+            return BoundedReader.split_cron_lines(raw_bytes.decode("utf-8", errors="replace"))
         except FileNotFoundError:
-            _stderr(f"Errore: file non trovato: {source}")
+            TextSanitizer.stderr(f"Errore: file non trovato: {source}")
             sys.exit(1)
         except IsADirectoryError:
-            _stderr(f"Errore: il percorso indicato e una directory: {source}")
+            TextSanitizer.stderr(f"Errore: il percorso indicato e una directory: {source}")
             sys.exit(1)
         except PermissionError:
-            _stderr(f"Errore: permessi insufficienti per leggere: {source}")
+            TextSanitizer.stderr(f"Errore: permessi insufficienti per leggere: {source}")
             sys.exit(1)
         except ValueError as exc:
-            _stderr(f"Errore: {exc}")
+            TextSanitizer.stderr(f"Errore: {exc}")
             sys.exit(1)
         except OSError as exc:
-            _stderr(f"Errore leggendo '{source}': {exc}")
+            TextSanitizer.stderr(f"Errore leggendo '{source}': {exc}")
             sys.exit(1)
 
-    crontab_bin = _find_crontab_binary()
-    if not crontab_bin:
-        _stderr("Errore: comando 'crontab' non trovato nel PATH.")
-        sys.exit(1)
+    @classmethod
+    def _read_system_crontab(cls) -> list[str]:
+        crontab_bin = cls.find_crontab_binary()
+        if not crontab_bin:
+            TextSanitizer.stderr("Errore: comando 'crontab' non trovato nel PATH.")
+            sys.exit(1)
 
-    try:
-        res = subprocess.run(
-            [crontab_bin, "-l"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=CRONTAB_TIMEOUT_SEC,
-        )
-    except subprocess.TimeoutExpired:
-        _stderr(f"Errore: timeout ({CRONTAB_TIMEOUT_SEC}s) leggendo 'crontab -l'.")
-        sys.exit(1)
-    except FileNotFoundError:
-        _stderr("Errore: comando 'crontab' non trovato nel PATH.")
-        sys.exit(1)
-    except OSError as exc:
-        _stderr(f"Errore eseguendo 'crontab -l': {exc}")
-        sys.exit(1)
+        try:
+            res = subprocess.run(
+                [crontab_bin, "-l"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=cls.TIMEOUT_SEC,
+            )
+        except subprocess.TimeoutExpired:
+            TextSanitizer.stderr(
+                f"Errore: timeout ({cls.TIMEOUT_SEC}s) leggendo 'crontab -l'."
+            )
+            sys.exit(1)
+        except FileNotFoundError:
+            TextSanitizer.stderr("Errore: comando 'crontab' non trovato nel PATH.")
+            sys.exit(1)
+        except OSError as exc:
+            TextSanitizer.stderr(f"Errore eseguendo 'crontab -l': {exc}")
+            sys.exit(1)
 
-    if res.returncode != 0:
-        err_msg = res.stderr.strip() or f"codice uscita {res.returncode}"
-        _stderr(f"Errore leggendo crontab -l: {err_msg}")
-        sys.exit(1)
-    if len(res.stdout.encode("utf-8", errors="replace")) > MAX_CRONTAB_BYTES:
-        limit_mib = max(1, MAX_CRONTAB_BYTES // (1024 * 1024))
-        _stderr(f"Errore: output di 'crontab -l' supera il limite di {limit_mib} MiB.")
-        sys.exit(1)
-    return split_cron_lines(res.stdout)
-
-
-def split_executable_and_options(script_cmd: str) -> tuple[str, str]:
-    text = script_cmd.strip()
-    if not text:
-        return "-", "-"
-    try:
-        tokens = shlex.split(text)
-    except ValueError:
-        tokens = text.split()
-    if not tokens:
-        return "-", "-"
-    exe = tokens[0]
-    opts = " ".join(tokens[1:]) if len(tokens) > 1 else "-"
-    return exe, opts
+        if res.returncode != 0:
+            err_msg = res.stderr.strip() or f"codice uscita {res.returncode}"
+            TextSanitizer.stderr(f"Errore leggendo crontab -l: {err_msg}")
+            sys.exit(1)
+        if len(res.stdout.encode("utf-8", errors="replace")) > cls.MAX_CRONTAB_BYTES:
+            limit_mib = max(1, cls.MAX_CRONTAB_BYTES // (1024 * 1024))
+            TextSanitizer.stderr(
+                f"Errore: output di 'crontab -l' supera il limite di {limit_mib} MiB."
+            )
+            sys.exit(1)
+        return BoundedReader.split_cron_lines(res.stdout)
 
 
-def clean_command(cmd: str) -> tuple[str, str, str, str, str, str]:
-    working = cmd.strip()
-
-    profile = "-"
-    prof_match = PROFILE_RE.match(working)
-    if prof_match:
-        profile = prof_match.group(1).strip()
-        working = working[prof_match.end():].strip()
-
-    redirect = "-"
-    red_match = REDIRECT_RE.search(working)
-    if red_match:
-        redirect = red_match.group(1).strip()
-        working = working[:red_match.start()].strip()
-
-    directory = "-"
-    script = working
-    cd_match = CD_RE.match(working)
-    if cd_match:
-        directory = cd_match.group(1).strip()
-        script = cd_match.group(2).strip()
-
-    executable, options = split_executable_and_options(script)
-    return directory, script, executable, options, profile, redirect
+# ---------------------------------------------------------------------------
+# Parser Crontab e Pulizia Comandi
+# ---------------------------------------------------------------------------
 
 
-def parse_env_vars(lines: list[str]) -> list[str]:
-    """Estrae le direttive di ambiente (KEY=VALUE) definite nel crontab."""
-    env_vars: list[str] = []
-    for line in lines:
-        stripped = sanitize_text(line).strip()
-        if stripped and not stripped.startswith("#") and ENV_VAR_RE.match(stripped):
-            env_vars.append(stripped)
-    return env_vars
+class CronParser:
+    """Analizza le righe del crontab in CronEntry e variabili d'ambiente."""
 
+    ENV_VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+    SENSITIVE_ENV_VARS = frozenset(
+        {
+            "SHELL",
+            "PATH",
+            "LD_PRELOAD",
+            "LD_LIBRARY_PATH",
+            "BASH_ENV",
+            "ENV",
+            "PROMPT_COMMAND",
+            "PYTHONPATH",
+            "PERL5OPT",
+            "RUBYOPT",
+        }
+    )
+    CD_RE = re.compile(r"^cd\s+([^\s;&|`()<>]+)\s*(?:&&|;)\s*(.+)$")
+    PROFILE_RE = re.compile(r"^(\.\s+(?:\$HOME|~)/\.bash_profile)\s*;\s*")
+    REDIRECT_RE = re.compile(
+        r"(?:(?<=^)|(?<=\s))((?:1?>>?|2>>?|&>>?)\s*[^\s;&|`()<>]+(?:\s+2>&1)?|2>&1)$"
+    )
 
-def parse_entries(lines: list[str]) -> list[CronEntry]:
-    entries: list[CronEntry] = []
-    idx = 0
+    @classmethod
+    def is_sensitive_env(cls, env_line: str) -> bool:
+        var_name = env_line.split("=", 1)[0].strip()
+        return var_name in cls.SENSITIVE_ENV_VARS
 
-    for line in lines:
-        stripped = sanitize_text(line).strip()
-        if not stripped or stripped.startswith("#") or ENV_VAR_RE.match(stripped):
-            continue
+    @staticmethod
+    def split_executable_and_options(script_cmd: str) -> tuple[str, str]:
+        text = script_cmd.strip()
+        if not text:
+            return "-", "-"
+        try:
+            tokens = shlex.split(text)
+        except ValueError:
+            tokens = text.split()
+        if not tokens:
+            return "-", "-"
+        exe = tokens[0]
+        opts = " ".join(tokens[1:]) if len(tokens) > 1 else "-"
+        return exe, opts
 
-        if stripped.startswith("@"):
-            sched_parts = stripped.split(None, 1)
-            when = sched_parts[0]
-            cmd = sched_parts[1] if len(sched_parts) > 1 else ""
-            directory, script, exe, opts, profile, redirect = clean_command(cmd)
+    @classmethod
+    def clean_command(cls, cmd: str) -> tuple[str, str, str, str, str, str]:
+        working = cmd.strip()
+
+        profile = "-"
+        prof_match = cls.PROFILE_RE.match(working)
+        if prof_match:
+            profile = prof_match.group(1).strip()
+            working = working[prof_match.end():].strip()
+
+        redirect = "-"
+        red_match = cls.REDIRECT_RE.search(working)
+        if red_match:
+            redirect = red_match.group(1).strip()
+            working = working[:red_match.start()].strip()
+
+        directory = "-"
+        script = working
+        cd_match = cls.CD_RE.match(working)
+        if cd_match:
+            directory = cd_match.group(1).strip()
+            script = cd_match.group(2).strip()
+
+        executable, options = cls.split_executable_and_options(script)
+        return directory, script, executable, options, profile, redirect
+
+    @classmethod
+    def parse_env_vars(cls, lines: list[str]) -> list[str]:
+        """Estrae le direttive di ambiente (KEY=VALUE) definite nel crontab."""
+        env_vars: list[str] = []
+        for line in lines:
+            stripped = TextSanitizer.sanitize(line).strip()
+            if stripped and not stripped.startswith("#") and cls.ENV_VAR_RE.match(stripped):
+                env_vars.append(stripped)
+        return env_vars
+
+    @classmethod
+    def parse_entries(cls, lines: list[str]) -> list[CronEntry]:
+        entries: list[CronEntry] = []
+        idx = 0
+
+        for line in lines:
+            stripped = TextSanitizer.sanitize(line).strip()
+            if not stripped or stripped.startswith("#") or cls.ENV_VAR_RE.match(stripped):
+                continue
+
+            if stripped.startswith("@"):
+                sched_parts = stripped.split(None, 1)
+                when = sched_parts[0]
+                cmd = sched_parts[1] if len(sched_parts) > 1 else ""
+                directory, script, exe, opts, profile, redirect = cls.clean_command(cmd)
+                entries.append(
+                    CronEntry(
+                        index=idx,
+                        minute=when,
+                        hour="-",
+                        dom="-",
+                        month="-",
+                        dow="-",
+                        ora_label=when,
+                        freq_label="-",
+                        directory=directory,
+                        script=script,
+                        executable=exe,
+                        options=opts,
+                        profile=profile,
+                        redirect=redirect,
+                        raw_cmd=cmd,
+                        raw_line=stripped,
+                        sort_time=(99, 99, when),
+                    )
+                )
+                idx += 1
+                continue
+
+            parts = stripped.split(None, 5)
+            if len(parts) < 6:
+                continue
+
+            minute, hour, dom, month, dow, cmd = parts
+            directory, script, exe, opts, profile, redirect = cls.clean_command(cmd)
+
+            ora_label, sort_time = cls._format_schedule_time(minute, hour)
+            freq_label = (
+                "ogni giorno"
+                if (dom, month, dow) == ("*", "*", "*")
+                else f"{dom} {month} {dow}"
+            )
+
             entries.append(
                 CronEntry(
                     index=idx,
-                    minute=when,
-                    hour="-",
-                    dom="-",
-                    month="-",
-                    dow="-",
-                    ora_label=when,
-                    freq_label="-",
+                    minute=minute,
+                    hour=hour,
+                    dom=dom,
+                    month=month,
+                    dow=dow,
+                    ora_label=ora_label,
+                    freq_label=freq_label,
                     directory=directory,
                     script=script,
                     executable=exe,
@@ -861,19 +720,15 @@ def parse_entries(lines: list[str]) -> list[CronEntry]:
                     redirect=redirect,
                     raw_cmd=cmd,
                     raw_line=stripped,
-                    sort_time=(99, 99, when),
+                    sort_time=sort_time,
                 )
             )
             idx += 1
-            continue
 
-        parts = stripped.split(None, 5)
-        if len(parts) < 6:
-            continue
+        return entries
 
-        minute, hour, dom, month, dow, cmd = parts
-        directory, script, exe, opts, profile, redirect = clean_command(cmd)
-
+    @staticmethod
+    def _format_schedule_time(minute: str, hour: str) -> tuple[str, tuple[int, int, str]]:
         if (
             minute.isascii()
             and hour.isascii()
@@ -884,631 +739,1021 @@ def parse_entries(lines: list[str]) -> list[CronEntry]:
         ):
             h_num, m_num = int(hour), int(minute)
             if 0 <= h_num <= 23 and 0 <= m_num <= 59:
-                ora_label = f"{h_num:02d}:{m_num:02d}"
-                sort_time = (h_num, m_num, "")
-            else:
-                ora_label = f"{minute} {hour}"
-                sort_time = (98, 98, ora_label)
-        else:
-            ora_label = f"{minute} {hour}"
-            sort_time = (98, 98, ora_label)
-
-        freq_label = "ogni giorno" if (dom, month, dow) == ("*", "*", "*") else f"{dom} {month} {dow}"
-
-        entries.append(
-            CronEntry(
-                index=idx,
-                minute=minute,
-                hour=hour,
-                dom=dom,
-                month=month,
-                dow=dow,
-                ora_label=ora_label,
-                freq_label=freq_label,
-                directory=directory,
-                script=script,
-                executable=exe,
-                options=opts,
-                profile=profile,
-                redirect=redirect,
-                raw_cmd=cmd,
-                raw_line=stripped,
-                sort_time=sort_time,
-            )
-        )
-        idx += 1
-
-    return entries
+                return f"{h_num:02d}:{m_num:02d}", (h_num, m_num, "")
+        label = f"{minute} {hour}"
+        return label, (98, 98, label)
 
 
-def truncate(text: str, width: int) -> str:
-    if width <= 0:
-        return ""
-    if len(text) <= width:
-        return text
-    if width == 1:
-        return text[:1]
-    return text[: width - 1] + "…"
+# ---------------------------------------------------------------------------
+# Gestione Palette e Temi Curses
+# ---------------------------------------------------------------------------
 
 
-def safe_addnstr(win: curses.window, y: int, x: int, text: str, max_len: int, attr: int = 0) -> None:
-    if max_len <= 0:
-        return
-    clean = sanitize_text(text)
-    if not clean:
-        return
-    try:
-        win.addnstr(y, x, clean, max_len, attr)
-    except (curses.error, ValueError):
-        pass
+class ThemeManager:
+    """Gestisce il catalogo di palette, i color pair curses e la cache del tema attivo."""
 
+    WHITE_BACKGROUNDS = frozenset({curses.COLOR_WHITE, 15, 231, 255})
 
-def draw_box(win: curses.window, height: int, width: int, ascii_mode: bool, attr: int = 0) -> None:
-    if height < 2 or width < 2:
-        return
-    if ascii_mode:
-        tl, tr, bl, br, h_ch, v_ch = "+", "+", "+", "+", "-", "|"
-    else:
-        tl, tr, bl, br, h_ch, v_ch = "╭", "╮", "╰", "╯", "─", "│"
-
-    top_line = tl + (h_ch * (width - 2)) + tr
-    bot_line = bl + (h_ch * (width - 2))
-    safe_addnstr(win, 0, 0, top_line, width, attr)
-    for y in range(1, height - 1):
-        safe_addnstr(win, y, 0, v_ch, 1, attr)
-        safe_addnstr(win, y, width - 1, v_ch, 1, attr)
-    safe_addnstr(win, height - 1, 0, bot_line, width - 1, attr)
-    try:
-        win.insstr(height - 1, width - 1, br, attr)
-    except (curses.error, ValueError):
-        pass
-
-
-def row_cells(entry: CronEntry, full_cron: bool, raw_mode: bool) -> list[str]:
-    dir_val = "-" if raw_mode else entry.directory
-    cmd_val = entry.raw_cmd if raw_mode else entry.script
-    if full_cron:
-        return [entry.minute, entry.hour, entry.dom, entry.month, entry.dow, dir_val, cmd_val]
-    return [entry.ora_label, entry.freq_label, dir_val, cmd_val]
-
-
-def row_cell_attrs(full_cron: bool, theme: Theme) -> list[int]:
-    if full_cron:
-        return [
-            theme.time,
-            theme.time,
-            theme.freq,
-            theme.freq,
-            theme.freq,
-            theme.directory,
-            theme.command,
-        ]
-    return [theme.time, theme.freq, theme.directory, theme.command]
-
-
-def compute_widths(headers: list[str], rows: list[list[str]], total_width: int) -> list[int]:
-    cols = len(headers)
-    gaps = (cols - 1) * 2
-    usable = max(total_width - 2 - gaps, cols * 3)
-
-    natural = [max(len(h), *(len(r[i]) for r in rows)) if rows else len(h) for i, h in enumerate(headers)]
-    if sum(natural) <= usable:
-        natural[-1] += usable - sum(natural)
-        return natural
-
-    widths = natural[:]
-    fixed_sum = sum(widths[:-1])
-    min_cmd = 16
-    if fixed_sum + min_cmd <= usable:
-        widths[-1] = usable - fixed_sum
-        return widths
-
-    scale = usable / max(sum(widths), 1)
-    widths = [max(3, int(w * scale)) for w in widths]
-    diff = usable - sum(widths)
-    widths[-1] = max(3, widths[-1] + diff)
-    return widths
-
-
-def format_row(cells: list[str], widths: list[int]) -> str:
-    return "  ".join(f"{truncate(val, w):<{w}}" for val, w in zip(cells, widths))
-
-
-def draw_colored_row(
-    win: curses.window,
-    y: int,
-    cells: list[str],
-    widths: list[int],
-    attrs: list[int],
-    max_x: int,
-) -> None:
-    x = 1
-    for idx, (val, w, attr) in enumerate(zip(cells, widths, attrs)):
-        if x >= max_x:
-            break
-        text = f"{truncate(val, w):<{w}}"
-        safe_addnstr(win, y, x, text, min(w, max_x - x), attr)
-        x += w
-        if idx < len(cells) - 1:
-            x += 2
-
-
-def draw_detail_modal(
-    stdscr: curses.window,
-    entry: CronEntry,
-    pos_label: str,
-    ascii_mode: bool,
-    theme: Theme,
-) -> None:
-    max_y, max_x = stdscr.getmaxyx()
-    if max_y < 10 or max_x < 34:
-        return
-
-    cron_expr = (
-        entry.minute
-        if entry.minute.startswith("@")
-        else f"{entry.minute} {entry.hour} {entry.dom} {entry.month} {entry.dow}"
-    )
-    data_ora = (
-        f"{entry.ora_label}  ({entry.freq_label})"
-        if entry.freq_label != "-"
-        else entry.ora_label
-    )
-
-    fields: list[tuple[str, str, int]] = [
-        ("Data / Ora", data_ora, theme.time),
-        ("Espressione", cron_expr, theme.time),
-        ("Directory", entry.directory, theme.directory),
-        ("Comando", entry.executable, theme.command),
-        ("Opzioni", entry.options, theme.options),
-        ("Ambiente", entry.profile, theme.env),
-        ("Redirect", entry.redirect, theme.env),
-        ("Riga cron", entry.raw_line, theme.raw),
+    # Catalogo completo di palette: 12 combinazioni 8-colori universali + 6 palette 256-colori
+    PALETTES: list[ColorPalette] = [
+        ColorPalette(
+            name="Classico",
+            title_fg=curses.COLOR_CYAN,
+            accent_fg=curses.COLOR_YELLOW,
+            sel_fg=curses.COLOR_WHITE,
+            sel_bg=curses.COLOR_CYAN,
+            time_fg=curses.COLOR_CYAN,
+            freq_fg=curses.COLOR_MAGENTA,
+            dir_fg=curses.COLOR_YELLOW,
+            cmd_fg=curses.COLOR_GREEN,
+            opt_fg=curses.COLOR_MAGENTA,
+            env_fg=curses.COLOR_BLUE,
+        ),
+        ColorPalette(
+            name="Oceano",
+            title_fg=curses.COLOR_BLUE,
+            accent_fg=curses.COLOR_CYAN,
+            sel_fg=curses.COLOR_WHITE,
+            sel_bg=curses.COLOR_BLUE,
+            time_fg=curses.COLOR_CYAN,
+            freq_fg=curses.COLOR_BLUE,
+            dir_fg=curses.COLOR_WHITE,
+            cmd_fg=curses.COLOR_GREEN,
+            opt_fg=curses.COLOR_CYAN,
+            env_fg=curses.COLOR_MAGENTA,
+        ),
+        ColorPalette(
+            name="Foresta",
+            title_fg=curses.COLOR_GREEN,
+            accent_fg=curses.COLOR_YELLOW,
+            sel_fg=curses.COLOR_WHITE,
+            sel_bg=curses.COLOR_GREEN,
+            time_fg=curses.COLOR_YELLOW,
+            freq_fg=curses.COLOR_GREEN,
+            dir_fg=curses.COLOR_CYAN,
+            cmd_fg=curses.COLOR_WHITE,
+            opt_fg=curses.COLOR_YELLOW,
+            env_fg=curses.COLOR_GREEN,
+        ),
+        ColorPalette(
+            name="Tramonto",
+            title_fg=curses.COLOR_RED,
+            accent_fg=curses.COLOR_YELLOW,
+            sel_fg=curses.COLOR_WHITE,
+            sel_bg=curses.COLOR_YELLOW,
+            time_fg=curses.COLOR_YELLOW,
+            freq_fg=curses.COLOR_RED,
+            dir_fg=curses.COLOR_MAGENTA,
+            cmd_fg=curses.COLOR_WHITE,
+            opt_fg=curses.COLOR_RED,
+            env_fg=curses.COLOR_CYAN,
+        ),
+        ColorPalette(
+            name="Cyberpunk",
+            title_fg=curses.COLOR_MAGENTA,
+            accent_fg=curses.COLOR_CYAN,
+            sel_fg=curses.COLOR_WHITE,
+            sel_bg=curses.COLOR_MAGENTA,
+            time_fg=curses.COLOR_MAGENTA,
+            freq_fg=curses.COLOR_CYAN,
+            dir_fg=curses.COLOR_YELLOW,
+            cmd_fg=curses.COLOR_GREEN,
+            opt_fg=curses.COLOR_RED,
+            env_fg=curses.COLOR_BLUE,
+        ),
+        ColorPalette(
+            name="Matrix",
+            title_fg=curses.COLOR_GREEN,
+            accent_fg=curses.COLOR_GREEN,
+            sel_fg=curses.COLOR_WHITE,
+            sel_bg=curses.COLOR_GREEN,
+            time_fg=curses.COLOR_GREEN,
+            freq_fg=curses.COLOR_GREEN,
+            dir_fg=curses.COLOR_WHITE,
+            cmd_fg=curses.COLOR_GREEN,
+            opt_fg=curses.COLOR_CYAN,
+            env_fg=curses.COLOR_GREEN,
+            bold_sections=False,
+        ),
+        ColorPalette(
+            name="Ambra Retro",
+            title_fg=curses.COLOR_YELLOW,
+            accent_fg=curses.COLOR_RED,
+            sel_fg=curses.COLOR_WHITE,
+            sel_bg=curses.COLOR_YELLOW,
+            time_fg=curses.COLOR_YELLOW,
+            freq_fg=curses.COLOR_WHITE,
+            dir_fg=curses.COLOR_RED,
+            cmd_fg=curses.COLOR_YELLOW,
+            opt_fg=curses.COLOR_WHITE,
+            env_fg=curses.COLOR_RED,
+        ),
+        ColorPalette(
+            name="Fuoco",
+            title_fg=curses.COLOR_RED,
+            accent_fg=curses.COLOR_YELLOW,
+            sel_fg=curses.COLOR_WHITE,
+            sel_bg=curses.COLOR_RED,
+            time_fg=curses.COLOR_RED,
+            freq_fg=curses.COLOR_YELLOW,
+            dir_fg=curses.COLOR_YELLOW,
+            cmd_fg=curses.COLOR_RED,
+            opt_fg=curses.COLOR_MAGENTA,
+            env_fg=curses.COLOR_WHITE,
+        ),
+        ColorPalette(
+            name="Ghiaccio",
+            title_fg=curses.COLOR_CYAN,
+            accent_fg=curses.COLOR_WHITE,
+            sel_fg=curses.COLOR_BLACK,
+            sel_bg=curses.COLOR_WHITE,
+            time_fg=curses.COLOR_WHITE,
+            freq_fg=curses.COLOR_CYAN,
+            dir_fg=curses.COLOR_BLUE,
+            cmd_fg=curses.COLOR_CYAN,
+            opt_fg=curses.COLOR_WHITE,
+            env_fg=curses.COLOR_BLUE,
+        ),
+        ColorPalette(
+            name="Reale",
+            title_fg=curses.COLOR_MAGENTA,
+            accent_fg=curses.COLOR_YELLOW,
+            sel_fg=curses.COLOR_WHITE,
+            sel_bg=curses.COLOR_BLUE,
+            time_fg=curses.COLOR_YELLOW,
+            freq_fg=curses.COLOR_MAGENTA,
+            dir_fg=curses.COLOR_CYAN,
+            cmd_fg=curses.COLOR_WHITE,
+            opt_fg=curses.COLOR_MAGENTA,
+            env_fg=curses.COLOR_BLUE,
+        ),
+        ColorPalette(
+            name="Smeraldo",
+            title_fg=curses.COLOR_GREEN,
+            accent_fg=curses.COLOR_CYAN,
+            sel_fg=curses.COLOR_WHITE,
+            sel_bg=curses.COLOR_CYAN,
+            time_fg=curses.COLOR_CYAN,
+            freq_fg=curses.COLOR_WHITE,
+            dir_fg=curses.COLOR_GREEN,
+            cmd_fg=curses.COLOR_YELLOW,
+            opt_fg=curses.COLOR_CYAN,
+            env_fg=curses.COLOR_GREEN,
+        ),
+        ColorPalette(
+            name="Alto Contrasto",
+            title_fg=curses.COLOR_WHITE,
+            accent_fg=curses.COLOR_YELLOW,
+            sel_fg=curses.COLOR_BLACK,
+            sel_bg=curses.COLOR_WHITE,
+            time_fg=curses.COLOR_YELLOW,
+            freq_fg=curses.COLOR_CYAN,
+            dir_fg=curses.COLOR_GREEN,
+            cmd_fg=curses.COLOR_WHITE,
+            opt_fg=curses.COLOR_RED,
+            env_fg=curses.COLOR_MAGENTA,
+        ),
+        # Palette estese 256-colori (attivate automaticamente se curses.COLORS >= 256)
+        ColorPalette(
+            name="Nord",
+            title_fg=110,
+            accent_fg=179,
+            sel_fg=curses.COLOR_WHITE,
+            sel_bg=110,
+            time_fg=110,
+            freq_fg=139,
+            dir_fg=179,
+            cmd_fg=108,
+            opt_fg=174,
+            env_fg=67,
+            requires_256=True,
+        ),
+        ColorPalette(
+            name="Dracula",
+            title_fg=141,
+            accent_fg=212,
+            sel_fg=curses.COLOR_WHITE,
+            sel_bg=141,
+            time_fg=117,
+            freq_fg=212,
+            dir_fg=228,
+            cmd_fg=84,
+            opt_fg=215,
+            env_fg=141,
+            requires_256=True,
+        ),
+        ColorPalette(
+            name="Gruvbox",
+            title_fg=214,
+            accent_fg=167,
+            sel_fg=curses.COLOR_WHITE,
+            sel_bg=214,
+            time_fg=214,
+            freq_fg=175,
+            dir_fg=109,
+            cmd_fg=142,
+            opt_fg=208,
+            env_fg=167,
+            requires_256=True,
+        ),
+        ColorPalette(
+            name="Solarized",
+            title_fg=37,
+            accent_fg=136,
+            sel_fg=curses.COLOR_WHITE,
+            sel_bg=37,
+            time_fg=33,
+            freq_fg=125,
+            dir_fg=136,
+            cmd_fg=64,
+            opt_fg=166,
+            env_fg=61,
+            requires_256=True,
+        ),
+        ColorPalette(
+            name="Pastello",
+            title_fg=153,
+            accent_fg=222,
+            sel_fg=curses.COLOR_WHITE,
+            sel_bg=153,
+            time_fg=153,
+            freq_fg=183,
+            dir_fg=222,
+            cmd_fg=157,
+            opt_fg=217,
+            env_fg=111,
+            bold_sections=False,
+            requires_256=True,
+        ),
+        ColorPalette(
+            name="Synthwave",
+            title_fg=201,
+            accent_fg=51,
+            sel_fg=curses.COLOR_WHITE,
+            sel_bg=201,
+            time_fg=51,
+            freq_fg=201,
+            dir_fg=220,
+            cmd_fg=48,
+            opt_fg=197,
+            env_fg=99,
+            requires_256=True,
+        ),
     ]
 
-    label_w = max(len(lbl) for lbl, _, _ in fields)
-    modal_w = min(max(58, max_x - 8), 88, max_x - 2)
-    inner_w = modal_w - 4
-    val_w = max(12, inner_w - label_w - 3)
+    def __init__(self, initial_theme: str = "Classico", color_enabled: bool = True) -> None:
+        self._initial_theme = initial_theme
+        self.color_enabled = color_enabled
+        self.has_colors = False
+        self.default_bg = curses.COLOR_BLACK
+        self.palettes: list[ColorPalette] = self.available_palettes()
+        self.palette_idx = self.find_palette_index(self.palettes, initial_theme)
+        self._cached_key: tuple[bool, int] | None = None
+        self._cached_theme: Theme = Theme.monochrome()
 
-    rendered_lines: list[tuple[str, str, bool, int]] = []
-    for lbl, val, val_attr in fields:
-        wrapped = textwrap.wrap(val, width=val_w, break_long_words=True, break_on_hyphens=False) or ["-"]
-        for i, chunk in enumerate(wrapped):
-            rendered_lines.append((lbl if i == 0 else "", chunk, i == 0, val_attr))
-
-    desired_h = len(rendered_lines) + 6
-    modal_h = min(desired_h, max_y - 2)
-    start_y = max(0, (max_y - modal_h) // 2)
-    start_x = max(0, (max_x - modal_w) // 2)
-
-    try:
-        win = curses.newwin(modal_h, modal_w, start_y, start_x)
-    except curses.error:
-        return
-    try:
-        win.erase()
-        draw_box(win, modal_h, modal_w, ascii_mode=ascii_mode, attr=theme.dim)
-
-        title = f" Dettaglio Job {pos_label} [{theme.name}] "
-        safe_addnstr(win, 0, 2, truncate(title, modal_w - 4), modal_w - 4, theme.title)
-
-        max_content_rows = modal_h - 4
-        for idx_line, (lbl, chunk, is_first, val_attr) in enumerate(rendered_lines[:max_content_rows]):
-            y = 2 + idx_line
-            if is_first:
-                label_str = f"{lbl:<{label_w}} :"
-                safe_addnstr(win, y, 2, label_str, label_w + 2, val_attr or theme.accent)
-            effective_attr = theme.dim if chunk == "-" else val_attr
-            safe_addnstr(win, y, 2 + label_w + 3, chunk, val_w, effective_attr)
-
-        footer_y = modal_h - 2
-        footer_txt = "Esc/Invio/q: chiudi  ↑↓: job  b: B/N  c/C: tema  Ctrl+L: redraw"
-        safe_addnstr(win, footer_y, 2, truncate(footer_txt, inner_w), inner_w, theme.dim)
-        win.noutrefresh()
-    finally:
-        del win
-
-
-def draw_env_modal(
-    stdscr: curses.window,
-    env_vars: list[str],
-    ascii_mode: bool,
-    theme: Theme,
-) -> None:
-    max_y, max_x = stdscr.getmaxyx()
-    if max_y < 10 or max_x < 34:
-        return
-
-    modal_w = min(max(58, max_x - 8), 88, max_x - 2)
-    inner_w = modal_w - 4
-
-    rendered_lines: list[tuple[str, int]] = []
-    if not env_vars:
-        rendered_lines.append(("Nessuna variabile d'ambiente definita nel crontab.", theme.dim))
-    else:
-        for item in env_vars:
-            var_name = item.split("=", 1)[0].strip()
-            is_sensitive = var_name in SENSITIVE_ENV_VARS
-            prefix = "[!] " if is_sensitive else "    "
-            attr = theme.accent if is_sensitive else theme.env
-            wrapped = textwrap.wrap(
-                prefix + item,
-                width=inner_w,
-                break_long_words=True,
-                break_on_hyphens=False,
-            ) or [prefix + item]
-            for chunk in wrapped:
-                rendered_lines.append((chunk, attr))
-
-    desired_h = len(rendered_lines) + 6
-    modal_h = min(desired_h, max_y - 2)
-    start_y = max(0, (max_y - modal_h) // 2)
-    start_x = max(0, (max_x - modal_w) // 2)
-
-    try:
-        win = curses.newwin(modal_h, modal_w, start_y, start_x)
-    except curses.error:
-        return
-    try:
-        win.erase()
-        draw_box(win, modal_h, modal_w, ascii_mode=ascii_mode, attr=theme.dim)
-        title = f" Variabili Ambiente Crontab ({len(env_vars)}) "
-        safe_addnstr(win, 0, 2, truncate(title, modal_w - 4), modal_w - 4, theme.title)
-
-        max_content_rows = modal_h - 4
-        for idx_line, (chunk, attr) in enumerate(rendered_lines[:max_content_rows]):
-            safe_addnstr(win, 2 + idx_line, 2, chunk, inner_w, attr)
-
-        footer_y = modal_h - 2
-        footer_txt = "Esc/Invio/e/q: chiudi  ([!] = variabile sensibile per l'esecuzione)"
-        safe_addnstr(win, footer_y, 2, truncate(footer_txt, inner_w), inner_w, theme.dim)
-        win.noutrefresh()
-    finally:
-        del win
-
-
-def read_key(stdscr: curses.window) -> int | str:
-    """Legge un tasto supportando sia caratteri Unicode (get_wch) sia codici speciali."""
-    try:
-        ch = stdscr.get_wch()
-    except curses.error:
-        return -1
-    if isinstance(ch, str):
-        if len(ch) == 1 and ord(ch) < 32:
-            return ord(ch)
-        if ch == "\x7f":
-            return curses.KEY_BACKSPACE
-        return ch
-    return ch
-
-
-def find_palette_index(palettes: list[ColorPalette], theme_name: str) -> int:
-    target = theme_name.strip().lower()
-    if not target:
-        return 0
-    for idx, pal in enumerate(palettes):
-        if pal.name.lower() == target:
-            return idx
-    return 0
-
-
-def run_tui(
-    stdscr: curses.window,
-    entries: list[CronEntry],
-    initial_raw: bool,
-    initial_full: bool,
-    ascii_mode: bool,
-    initial_color: bool,
-    initial_theme: str = "Classico",
-    initial_sort: str = "original",
-    config_path: str = "",
-    borders_setting: str = "auto",
-    env_vars: list[str] | None = None,
-) -> None:
-    try:
-        curses.curs_set(0)
-    except curses.error:
-        pass
-    stdscr.keypad(True)
-
-    has_colors = False
-    default_bg = curses.COLOR_BLACK
-    if curses.has_colors():
-        try:
-            curses.start_color()
+    def init_curses_colors(self) -> None:
+        """Inizializza il sottosistema colori curses e aggiorna le palette disponibili."""
+        self.has_colors = False
+        self.default_bg = curses.COLOR_BLACK
+        if curses.has_colors():
             try:
-                curses.use_default_colors()
-                default_bg = -1
+                curses.start_color()
+                try:
+                    curses.use_default_colors()
+                    self.default_bg = -1
+                except curses.error:
+                    self.default_bg = curses.COLOR_BLACK
+                self.has_colors = True
             except curses.error:
-                default_bg = curses.COLOR_BLACK
-            has_colors = True
+                self.has_colors = False
+
+        self.palettes = self.available_palettes()
+        self.palette_idx = self.find_palette_index(self.palettes, self._initial_theme)
+        self.invalidate_cache()
+
+    @classmethod
+    def available_palettes(cls) -> list[ColorPalette]:
+        max_colors = getattr(curses, "COLORS", 8)
+        return [p for p in cls.PALETTES if (not p.requires_256) or max_colors >= 256]
+
+    @staticmethod
+    def find_palette_index(palettes: list[ColorPalette], theme_name: str) -> int:
+        target = theme_name.strip().lower()
+        if not target:
+            return 0
+        for idx, pal in enumerate(palettes):
+            if pal.name.lower() == target:
+                return idx
+        return 0
+
+    @property
+    def current_palette(self) -> ColorPalette:
+        return self.palettes[self.palette_idx]
+
+    @property
+    def current_theme(self) -> Theme:
+        key = (self.color_enabled, self.palette_idx)
+        if key != self._cached_key:
+            self._cached_theme = self.build_theme(
+                self.has_colors,
+                self.color_enabled,
+                self.current_palette,
+                self.default_bg,
+            )
+            self._cached_key = key
+        return self._cached_theme
+
+    @property
+    def header_tag(self) -> str:
+        theme = self.current_theme
+        if self.color_enabled and self.has_colors:
+            return f"tema: {theme.name} ({self.palette_idx + 1}/{len(self.palettes)})"
+        return f"tema: {theme.name}"
+
+    def toggle_color(self) -> None:
+        self.color_enabled = not self.color_enabled
+
+    def cycle_palette(self, step: int) -> None:
+        if not self.color_enabled:
+            self.color_enabled = True
+        else:
+            self.palette_idx = (self.palette_idx + step) % len(self.palettes)
+
+    def invalidate_cache(self) -> None:
+        self._cached_key = None
+
+    @classmethod
+    def build_theme(
+        cls,
+        has_colors: bool,
+        color_enabled: bool,
+        palette: ColorPalette,
+        default_bg: int,
+    ) -> Theme:
+        if not (has_colors and color_enabled):
+            return Theme.monochrome()
+
+        if getattr(curses, "COLOR_PAIRS", 10) < 10:
+            return Theme.monochrome()
+
+        try:
+            curses.init_pair(1, palette.title_fg, default_bg)
+            curses.init_pair(2, palette.accent_fg, default_bg)
+            sel_fg = (
+                curses.COLOR_BLACK
+                if palette.sel_bg in cls.WHITE_BACKGROUNDS
+                else curses.COLOR_WHITE
+            )
+            curses.init_pair(3, sel_fg, palette.sel_bg)
+            curses.init_pair(4, palette.time_fg, default_bg)
+            curses.init_pair(5, palette.freq_fg, default_bg)
+            curses.init_pair(6, palette.dir_fg, default_bg)
+            curses.init_pair(7, palette.cmd_fg, default_bg)
+            curses.init_pair(8, palette.opt_fg, default_bg)
+            curses.init_pair(9, palette.env_fg, default_bg)
         except curses.error:
-            has_colors = False
+            return Theme.monochrome()
 
-    palettes = available_palettes()
-    palette_idx = find_palette_index(palettes, initial_theme)
-    color_enabled = initial_color
-    full_cron = initial_full
-    raw_mode = initial_raw
-    sort_modes = ["originale", "orario", "directory"]
-    sort_init_map = {"original": 0, "originale": 0, "time": 1, "orario": 1, "directory": 2}
-    sort_idx = sort_init_map.get(initial_sort, 0)
-    filter_text = ""
-    filtering = False
-    show_modal = False
-    show_env_modal = False
-    env_list = env_vars or []
-    has_sensitive_env = any(v.split("=", 1)[0].strip() in SENSITIVE_ENV_VARS for v in env_list)
-    selected = 0
-    offset = 0
-    status_msg = ""
-    status_is_error = False
-    cached_theme_key: tuple[bool, int] | None = None
-    theme: Theme = build_theme(has_colors, color_enabled, palettes[palette_idx], default_bg)
+        sec_bold = curses.A_BOLD if palette.bold_sections else 0
+        return Theme(
+            name=palette.name,
+            title=curses.color_pair(1) | curses.A_BOLD,
+            accent=curses.color_pair(2) | curses.A_BOLD,
+            selected=curses.color_pair(3) | curses.A_BOLD,
+            dim=curses.A_DIM,
+            time=curses.color_pair(4) | sec_bold,
+            freq=curses.color_pair(5),
+            directory=curses.color_pair(6) | sec_bold,
+            command=curses.color_pair(7) | sec_bold,
+            options=curses.color_pair(8),
+            env=curses.color_pair(9) | sec_bold,
+            raw=curses.A_DIM,
+        )
 
-    while True:
-        theme_key = (color_enabled, palette_idx)
-        if theme_key != cached_theme_key:
-            theme = build_theme(has_colors, color_enabled, palettes[palette_idx], default_bg)
-            cached_theme_key = theme_key
 
-        q = filter_text.lower()
-        visible = [
-            e
-            for e in entries
-            if not q
-            or q in e.directory.lower()
-            or q in e.script.lower()
-            or q in e.raw_cmd.lower()
-            or q in e.ora_label.lower()
-            or q in e.freq_label.lower()
+# ---------------------------------------------------------------------------
+# Rendering Curses (Tabella, Cornici, Modali)
+# ---------------------------------------------------------------------------
+
+
+class CursesRenderer:
+    """Primitive di disegno curses per tabella, cornici e finestre modali."""
+
+    @staticmethod
+    def safe_addnstr(
+        win: curses.window,
+        y: int,
+        x: int,
+        text: str,
+        max_len: int,
+        attr: int = 0,
+    ) -> None:
+        if max_len <= 0:
+            return
+        clean = TextSanitizer.sanitize(text)
+        if not clean:
+            return
+        try:
+            win.addnstr(y, x, clean, max_len, attr)
+        except (curses.error, ValueError):
+            pass
+
+    @classmethod
+    def draw_box(
+        cls,
+        win: curses.window,
+        height: int,
+        width: int,
+        ascii_mode: bool,
+        attr: int = 0,
+    ) -> None:
+        if height < 2 or width < 2:
+            return
+        if ascii_mode:
+            tl, tr, bl, br, h_ch, v_ch = "+", "+", "+", "+", "-", "|"
+        else:
+            tl, tr, bl, br, h_ch, v_ch = "╭", "╮", "╰", "╯", "─", "│"
+
+        top_line = tl + (h_ch * (width - 2)) + tr
+        bot_line = bl + (h_ch * (width - 2))
+        cls.safe_addnstr(win, 0, 0, top_line, width, attr)
+        for y in range(1, height - 1):
+            cls.safe_addnstr(win, y, 0, v_ch, 1, attr)
+            cls.safe_addnstr(win, y, width - 1, v_ch, 1, attr)
+        cls.safe_addnstr(win, height - 1, 0, bot_line, width - 1, attr)
+        try:
+            win.insstr(height - 1, width - 1, br, attr)
+        except (curses.error, ValueError):
+            pass
+
+    @staticmethod
+    def compute_widths(headers: list[str], rows: list[list[str]], total_width: int) -> list[int]:
+        cols = len(headers)
+        gaps = (cols - 1) * 2
+        usable = max(total_width - 2 - gaps, cols * 3)
+
+        natural = [
+            max(len(h), *(len(r[i]) for r in rows)) if rows else len(h)
+            for i, h in enumerate(headers)
+        ]
+        if sum(natural) <= usable:
+            natural[-1] += usable - sum(natural)
+            return natural
+
+        widths = natural[:]
+        fixed_sum = sum(widths[:-1])
+        min_cmd = 16
+        if fixed_sum + min_cmd <= usable:
+            widths[-1] = usable - fixed_sum
+            return widths
+
+        scale = usable / max(sum(widths), 1)
+        widths = [max(3, int(w * scale)) for w in widths]
+        diff = usable - sum(widths)
+        widths[-1] = max(3, widths[-1] + diff)
+        return widths
+
+    @staticmethod
+    def format_row(cells: list[str], widths: list[int]) -> str:
+        return "  ".join(
+            f"{TextSanitizer.truncate(val, w):<{w}}" for val, w in zip(cells, widths)
+        )
+
+    @classmethod
+    def draw_colored_row(
+        cls,
+        win: curses.window,
+        y: int,
+        cells: list[str],
+        widths: list[int],
+        attrs: list[int],
+        max_x: int,
+    ) -> None:
+        x = 1
+        for idx, (val, w, attr) in enumerate(zip(cells, widths, attrs)):
+            if x >= max_x:
+                break
+            text = f"{TextSanitizer.truncate(val, w):<{w}}"
+            cls.safe_addnstr(win, y, x, text, min(w, max_x - x), attr)
+            x += w
+            if idx < len(cells) - 1:
+                x += 2
+
+    @classmethod
+    def draw_detail_modal(
+        cls,
+        stdscr: curses.window,
+        entry: CronEntry,
+        pos_label: str,
+        ascii_mode: bool,
+        theme: Theme,
+    ) -> None:
+        max_y, max_x = stdscr.getmaxyx()
+        if max_y < 10 or max_x < 34:
+            return
+
+        fields: list[tuple[str, str, int]] = [
+            ("Data / Ora", entry.schedule_summary, theme.time),
+            ("Espressione", entry.cron_expression, theme.time),
+            ("Directory", entry.directory, theme.directory),
+            ("Comando", entry.executable, theme.command),
+            ("Opzioni", entry.options, theme.options),
+            ("Ambiente", entry.profile, theme.env),
+            ("Redirect", entry.redirect, theme.env),
+            ("Riga cron", entry.raw_line, theme.raw),
         ]
 
-        sort_name = sort_modes[sort_idx]
+        label_w = max(len(lbl) for lbl, _, _ in fields)
+        modal_w = min(max(58, max_x - 8), 88, max_x - 2)
+        inner_w = modal_w - 4
+        val_w = max(12, inner_w - label_w - 3)
+
+        rendered_lines: list[tuple[str, str, bool, int]] = []
+        for lbl, val, val_attr in fields:
+            wrapped = (
+                textwrap.wrap(val, width=val_w, break_long_words=True, break_on_hyphens=False)
+                or ["-"]
+            )
+            for i, chunk in enumerate(wrapped):
+                rendered_lines.append((lbl if i == 0 else "", chunk, i == 0, val_attr))
+
+        desired_h = len(rendered_lines) + 6
+        modal_h = min(desired_h, max_y - 2)
+        start_y = max(0, (max_y - modal_h) // 2)
+        start_x = max(0, (max_x - modal_w) // 2)
+
+        try:
+            win = curses.newwin(modal_h, modal_w, start_y, start_x)
+        except curses.error:
+            return
+        try:
+            win.erase()
+            cls.draw_box(win, modal_h, modal_w, ascii_mode=ascii_mode, attr=theme.dim)
+
+            title = f" Dettaglio Job {pos_label} [{theme.name}] "
+            cls.safe_addnstr(
+                win, 0, 2, TextSanitizer.truncate(title, modal_w - 4), modal_w - 4, theme.title
+            )
+
+            max_content_rows = modal_h - 4
+            for idx_line, (lbl, chunk, is_first, val_attr) in enumerate(
+                rendered_lines[:max_content_rows]
+            ):
+                y = 2 + idx_line
+                if is_first:
+                    label_str = f"{lbl:<{label_w}} :"
+                    cls.safe_addnstr(win, y, 2, label_str, label_w + 2, val_attr or theme.accent)
+                effective_attr = theme.dim if chunk == "-" else val_attr
+                cls.safe_addnstr(win, y, 2 + label_w + 3, chunk, val_w, effective_attr)
+
+            footer_y = modal_h - 2
+            footer_txt = "Esc/Invio/q: chiudi  ↑↓: job  b: B/N  c/C: tema  Ctrl+L: redraw"
+            cls.safe_addnstr(
+                win, footer_y, 2, TextSanitizer.truncate(footer_txt, inner_w), inner_w, theme.dim
+            )
+            win.noutrefresh()
+        finally:
+            del win
+
+    @classmethod
+    def draw_env_modal(
+        cls,
+        stdscr: curses.window,
+        env_vars: list[str],
+        ascii_mode: bool,
+        theme: Theme,
+    ) -> None:
+        max_y, max_x = stdscr.getmaxyx()
+        if max_y < 10 or max_x < 34:
+            return
+
+        modal_w = min(max(58, max_x - 8), 88, max_x - 2)
+        inner_w = modal_w - 4
+
+        rendered_lines: list[tuple[str, int]] = []
+        if not env_vars:
+            rendered_lines.append(("Nessuna variabile d'ambiente definita nel crontab.", theme.dim))
+        else:
+            for item in env_vars:
+                is_sensitive = CronParser.is_sensitive_env(item)
+                prefix = "[!] " if is_sensitive else "    "
+                attr = theme.accent if is_sensitive else theme.env
+                wrapped = textwrap.wrap(
+                    prefix + item,
+                    width=inner_w,
+                    break_long_words=True,
+                    break_on_hyphens=False,
+                ) or [prefix + item]
+                for chunk in wrapped:
+                    rendered_lines.append((chunk, attr))
+
+        desired_h = len(rendered_lines) + 6
+        modal_h = min(desired_h, max_y - 2)
+        start_y = max(0, (max_y - modal_h) // 2)
+        start_x = max(0, (max_x - modal_w) // 2)
+
+        try:
+            win = curses.newwin(modal_h, modal_w, start_y, start_x)
+        except curses.error:
+            return
+        try:
+            win.erase()
+            cls.draw_box(win, modal_h, modal_w, ascii_mode=ascii_mode, attr=theme.dim)
+            title = f" Variabili Ambiente Crontab ({len(env_vars)}) "
+            cls.safe_addnstr(
+                win, 0, 2, TextSanitizer.truncate(title, modal_w - 4), modal_w - 4, theme.title
+            )
+
+            max_content_rows = modal_h - 4
+            for idx_line, (chunk, attr) in enumerate(rendered_lines[:max_content_rows]):
+                cls.safe_addnstr(win, 2 + idx_line, 2, chunk, inner_w, attr)
+
+            footer_y = modal_h - 2
+            footer_txt = "Esc/Invio/e/q: chiudi  ([!] = variabile sensibile per l'esecuzione)"
+            cls.safe_addnstr(
+                win, footer_y, 2, TextSanitizer.truncate(footer_txt, inner_w), inner_w, theme.dim
+            )
+            win.noutrefresh()
+        finally:
+            del win
+
+
+# ---------------------------------------------------------------------------
+# Controller Applicazione TUI
+# ---------------------------------------------------------------------------
+
+
+class CronLensApp:
+    """Controller principale della TUI: gestisce stato, input utente e ciclo di rendering."""
+
+    SORT_MODES = ("originale", "orario", "directory")
+    SORT_INIT_MAP = {
+        "original": 0,
+        "originale": 0,
+        "time": 1,
+        "orario": 1,
+        "directory": 2,
+    }
+
+    def __init__(
+        self,
+        entries: list[CronEntry],
+        env_vars: list[str],
+        config: AppConfig,
+        ascii_mode: bool,
+    ) -> None:
+        self.entries = entries
+        self.env_vars = env_vars
+        self.has_sensitive_env = any(CronParser.is_sensitive_env(v) for v in env_vars)
+        self.config_path = config.config_path
+        self.borders_setting = config.borders
+        self.ascii_mode = ascii_mode
+        self.full_cron = config.full_cron
+        self.raw_mode = config.raw
+        self.sort_idx = self.SORT_INIT_MAP.get(config.sort, 0)
+        self.theme_manager = ThemeManager(
+            initial_theme=config.theme,
+            color_enabled=config.color,
+        )
+
+        self.filter_text = ""
+        self.filtering = False
+        self.show_modal = False
+        self.show_env_modal = False
+        self.selected = 0
+        self.offset = 0
+        self.status_msg = ""
+        self.status_is_error = False
+
+    def run(self, stdscr: curses.window) -> None:
+        try:
+            curses.curs_set(0)
+        except curses.error:
+            pass
+        stdscr.keypad(True)
+        self.theme_manager.init_curses_colors()
+
+        while True:
+            visible = self._visible_entries()
+            if visible:
+                self.selected = max(0, min(self.selected, len(visible) - 1))
+            else:
+                self.selected = 0
+                self.show_modal = False
+
+            stdscr.erase()
+            max_y, max_x = stdscr.getmaxyx()
+
+            if max_y < 6 or max_x < 24:
+                if not self._render_too_small(stdscr, max_x):
+                    break
+                continue
+
+            list_height = self._render(stdscr, visible, max_y, max_x)
+            curses.doupdate()
+
+            key = self._read_key(stdscr)
+            self.status_msg = ""
+            self.status_is_error = False
+
+            if key in (-1, 3):
+                break
+            if key in (curses.KEY_RESIZE, 12, curses.KEY_F5):
+                self._handle_resize_or_redraw(stdscr, key)
+                continue
+            if self.show_env_modal:
+                self._handle_env_modal_key(key)
+                continue
+            if self.show_modal:
+                self._handle_detail_modal_key(key, len(visible))
+                continue
+            if self.filtering:
+                self._handle_filter_key(key)
+                continue
+            if not self._handle_main_key(key, len(visible), list_height):
+                break
+
+    def _visible_entries(self) -> list[CronEntry]:
+        q = self.filter_text.lower()
+        visible = [e for e in self.entries if e.matches_filter(q)]
+        sort_name = self.SORT_MODES[self.sort_idx]
         if sort_name == "orario":
             visible.sort(key=lambda e: (e.sort_time, e.index))
         elif sort_name == "directory":
             visible.sort(key=lambda e: (e.directory.lower(), e.sort_time, e.index))
         else:
             visible.sort(key=lambda e: e.index)
+        return visible
 
-        if visible:
-            selected = max(0, min(selected, len(visible) - 1))
-        else:
-            selected = 0
-            show_modal = False
+    def _render_too_small(self, stdscr: curses.window, max_x: int) -> bool:
+        CursesRenderer.safe_addnstr(stdscr, 0, 0, "Finestra troppo piccola", max_x)
+        stdscr.refresh()
+        key = self._read_key(stdscr)
+        if key in (-1, 3, "q", "Q", ord("q"), ord("Q")):
+            return False
+        if key in (curses.KEY_RESIZE, 12, curses.KEY_F5):
+            self._handle_resize_or_redraw(stdscr, key, force_clear=True)
+        return True
 
-        stdscr.erase()
-        max_y, max_x = stdscr.getmaxyx()
+    def _render(
+        self,
+        stdscr: curses.window,
+        visible: list[CronEntry],
+        max_y: int,
+        max_x: int,
+    ) -> int:
+        theme = self.theme_manager.current_theme
+        sort_name = self.SORT_MODES[self.sort_idx]
 
-        if max_y < 6 or max_x < 24:
-            safe_addnstr(stdscr, 0, 0, "Finestra troppo piccola", max_x)
-            stdscr.refresh()
-            key = read_key(stdscr)
-            if key in (-1, 3, "q", "Q", ord("q"), ord("Q")):
-                break
-            if key in (curses.KEY_RESIZE, 12, curses.KEY_F5):
-                if hasattr(curses, "update_lines_cols"):
-                    try:
-                        curses.update_lines_cols()
-                    except curses.error:
-                        pass
-                stdscr.clearok(True)
-                stdscr.clear()
-                cached_theme_key = None
-            continue
-
-        mode_tag = "5-campi" if full_cron else "compatto"
-        cmd_tag = "raw" if raw_mode else "pulito"
-        theme_tag = f"tema: {theme.name}" + (f" ({palette_idx + 1}/{len(palettes)})" if color_enabled and has_colors else "")
-        env_tag = f" | env: {len(env_list)}{'!' if has_sensitive_env else ''}" if env_list else ""
-        title_left = f" cronlens  ({len(visible)}/{len(entries)} job)"
-        title_right = f"[{mode_tag} | {cmd_tag} | ord: {sort_name} | {theme_tag}{env_tag}] "
-        safe_addnstr(stdscr, 0, 0, title_left, max_x, theme.title)
+        mode_tag = "5-campi" if self.full_cron else "compatto"
+        cmd_tag = "raw" if self.raw_mode else "pulito"
+        env_tag = (
+            f" | env: {len(self.env_vars)}{'!' if self.has_sensitive_env else ''}"
+            if self.env_vars
+            else ""
+        )
+        title_left = f" cronlens  ({len(visible)}/{len(self.entries)} job)"
+        title_right = (
+            f"[{mode_tag} | {cmd_tag} | ord: {sort_name} | {self.theme_manager.header_tag}{env_tag}] "
+        )
+        CursesRenderer.safe_addnstr(stdscr, 0, 0, title_left, max_x, theme.title)
         if len(title_left) + len(title_right) < max_x:
-            safe_addnstr(stdscr, 0, max_x - len(title_right), title_right, len(title_right), theme.dim)
+            CursesRenderer.safe_addnstr(
+                stdscr, 0, max_x - len(title_right), title_right, len(title_right), theme.dim
+            )
 
         table_top = 2
         footer_y = max_y - 1
         list_top = table_top + 2
         list_height = max(1, footer_y - list_top)
 
-        if selected < offset:
-            offset = selected
-        elif selected >= offset + list_height:
-            offset = selected - list_height + 1
+        if self.selected < self.offset:
+            self.offset = self.selected
+        elif self.selected >= self.offset + list_height:
+            self.offset = self.selected - list_height + 1
 
         headers = (
             ["MIN", "ORA", "GG", "MESE", "GSET", "DIR", "COMANDO"]
-            if full_cron
+            if self.full_cron
             else ["ORA", "FREQ", "DIRECTORY", "SCRIPT / COMANDO"]
         )
-        rows = [row_cells(e, full_cron=full_cron, raw_mode=raw_mode) for e in visible]
-        widths = compute_widths(headers, rows, max_x)
-        col_attrs = row_cell_attrs(full_cron=full_cron, theme=theme)
+        rows = [e.row_cells(full_cron=self.full_cron, raw_mode=self.raw_mode) for e in visible]
+        widths = CursesRenderer.compute_widths(headers, rows, max_x)
+        col_attrs = theme.cell_attrs(full_cron=self.full_cron)
 
-        header_line = " " + format_row(headers, widths)
-        sep_line = " " + "  ".join(("-" if ascii_mode else "─") * w for w in widths)
-        safe_addnstr(stdscr, table_top, 0, header_line, max_x, theme.title)
-        safe_addnstr(stdscr, table_top + 1, 0, sep_line, max_x, theme.dim)
+        header_line = " " + CursesRenderer.format_row(headers, widths)
+        sep_line = " " + "  ".join(("-" if self.ascii_mode else "─") * w for w in widths)
+        CursesRenderer.safe_addnstr(stdscr, table_top, 0, header_line, max_x, theme.title)
+        CursesRenderer.safe_addnstr(stdscr, table_top + 1, 0, sep_line, max_x, theme.dim)
 
         if not visible:
-            safe_addnstr(stdscr, list_top, 1, "Nessun job corrispondente.", max_x - 2, theme.dim)
+            CursesRenderer.safe_addnstr(
+                stdscr, list_top, 1, "Nessun job corrispondente.", max_x - 2, theme.dim
+            )
         else:
             for row_i in range(list_height):
-                idx_item = offset + row_i
+                idx_item = self.offset + row_i
                 if idx_item >= len(visible):
                     break
                 y = list_top + row_i
-                if idx_item == selected:
-                    line_str = " " + format_row(rows[idx_item], widths)
+                if idx_item == self.selected:
+                    line_str = " " + CursesRenderer.format_row(rows[idx_item], widths)
                     padded = line_str.ljust(max_x)
-                    safe_addnstr(stdscr, y, 0, padded, max_x, theme.selected)
+                    CursesRenderer.safe_addnstr(stdscr, y, 0, padded, max_x, theme.selected)
                 else:
-                    draw_colored_row(stdscr, y, rows[idx_item], widths, col_attrs, max_x)
+                    CursesRenderer.draw_colored_row(
+                        stdscr, y, rows[idx_item], widths, col_attrs, max_x
+                    )
 
-        if filtering:
-            prompt = f" Filtro: {filter_text}_  (Invio conferma, Esc azzera)"
-            safe_addnstr(stdscr, footer_y, 0, prompt, max_x, theme.accent)
-        elif status_msg:
-            msg_attr = theme.raw if status_is_error else theme.accent
-            safe_addnstr(stdscr, footer_y, 0, truncate(f" {status_msg}", max_x), max_x, msg_attr)
-        else:
-            filter_info = f"  [filtro: {filter_text}]" if filter_text else ""
-            env_hint = "  e: env" if env_list else ""
-            help_line = (
-                f" ↑↓/jk: muovi  /: filtra  s: ordina  f: vista  r: raw{env_hint}  b: B/N  c/C: tema  w: salva  Ctrl+L: redraw  Invio: dettaglio  q: esci{filter_info}"
-            )
-            safe_addnstr(stdscr, footer_y, 0, truncate(help_line, max_x), max_x, theme.dim)
-
+        self._render_footer(stdscr, footer_y, max_x, theme)
         stdscr.noutrefresh()
 
-        if show_env_modal:
-            draw_env_modal(
+        if self.show_env_modal:
+            CursesRenderer.draw_env_modal(
                 stdscr,
-                env_list,
-                ascii_mode=ascii_mode,
+                self.env_vars,
+                ascii_mode=self.ascii_mode,
                 theme=theme,
             )
-        elif show_modal and visible:
-            pos_label = f"({selected + 1}/{len(visible)})"
-            draw_detail_modal(
+        elif self.show_modal and visible:
+            pos_label = f"({self.selected + 1}/{len(visible)})"
+            CursesRenderer.draw_detail_modal(
                 stdscr,
-                visible[selected],
+                visible[self.selected],
                 pos_label,
-                ascii_mode=ascii_mode,
+                ascii_mode=self.ascii_mode,
                 theme=theme,
             )
 
-        curses.doupdate()
+        return list_height
 
-        key = read_key(stdscr)
-        status_msg = ""
-        status_is_error = False
-        if key in (-1, 3):
-            break
-        if key in (curses.KEY_RESIZE, 12, curses.KEY_F5):
-            if hasattr(curses, "update_lines_cols"):
-                try:
-                    curses.update_lines_cols()
-                except curses.error:
-                    pass
-            stdscr.clearok(True)
-            if key in (12, curses.KEY_F5):
-                # Redraw completo: pulisce lo schermo e forza la reinizializzazione dei colori
-                stdscr.clear()
-                cached_theme_key = None
-            continue
+    def _render_footer(
+        self,
+        stdscr: curses.window,
+        footer_y: int,
+        max_x: int,
+        theme: Theme,
+    ) -> None:
+        if self.filtering:
+            prompt = f" Filtro: {self.filter_text}_  (Invio conferma, Esc azzera)"
+            CursesRenderer.safe_addnstr(stdscr, footer_y, 0, prompt, max_x, theme.accent)
+        elif self.status_msg:
+            msg_attr = theme.raw if self.status_is_error else theme.accent
+            CursesRenderer.safe_addnstr(
+                stdscr,
+                footer_y,
+                0,
+                TextSanitizer.truncate(f" {self.status_msg}", max_x),
+                max_x,
+                msg_attr,
+            )
+        else:
+            filter_info = f"  [filtro: {self.filter_text}]" if self.filter_text else ""
+            env_hint = "  e: env" if self.env_vars else ""
+            help_line = (
+                f" ↑↓/jk: muovi  /: filtra  s: ordina  f: vista  r: raw{env_hint}  "
+                f"b: B/N  c/C: tema  w: salva  Ctrl+L: redraw  Invio: dettaglio  q: esci{filter_info}"
+            )
+            CursesRenderer.safe_addnstr(
+                stdscr, footer_y, 0, TextSanitizer.truncate(help_line, max_x), max_x, theme.dim
+            )
 
-        if show_env_modal:
-            if key in (27, 10, 13, curses.KEY_ENTER, " ", "e", "E", "q", "Q"):
-                show_env_modal = False
-            continue
+    @staticmethod
+    def _read_key(stdscr: curses.window) -> int | str:
+        """Legge un tasto supportando sia caratteri Unicode (get_wch) sia codici speciali."""
+        try:
+            ch = stdscr.get_wch()
+        except curses.error:
+            return -1
+        if isinstance(ch, str):
+            if len(ch) == 1 and ord(ch) < 32:
+                return ord(ch)
+            if ch == "\x7f":
+                return curses.KEY_BACKSPACE
+            return ch
+        return ch
 
-        if show_modal:
-            if key in (27, 10, 13, curses.KEY_ENTER, " ", "q", "Q"):
-                show_modal = False
-            elif key in (curses.KEY_DOWN, "j"):
-                if visible and selected < len(visible) - 1:
-                    selected += 1
-            elif key in (curses.KEY_UP, "k"):
-                if selected > 0:
-                    selected -= 1
-            elif key in ("b", "B"):
-                color_enabled = not color_enabled
-            elif key == "c":
-                if not color_enabled:
-                    color_enabled = True
-                else:
-                    palette_idx = (palette_idx + 1) % len(palettes)
-            elif key == "C":
-                if not color_enabled:
-                    color_enabled = True
-                else:
-                    palette_idx = (palette_idx - 1) % len(palettes)
-            continue
+    def _handle_resize_or_redraw(
+        self,
+        stdscr: curses.window,
+        key: int | str,
+        force_clear: bool = False,
+    ) -> None:
+        if hasattr(curses, "update_lines_cols"):
+            try:
+                curses.update_lines_cols()
+            except curses.error:
+                pass
+        stdscr.clearok(True)
+        if force_clear or key in (12, curses.KEY_F5):
+            stdscr.clear()
+            self.theme_manager.invalidate_cache()
 
-        if filtering:
-            if key == 27:
-                filter_text = ""
-                filtering = False
-                selected = 0
-                offset = 0
-            elif key in (10, 13, curses.KEY_ENTER):
-                filtering = False
-            elif key in (curses.KEY_BACKSPACE, 127, 8):
-                filter_text = filter_text[:-1]
-                selected = 0
-                offset = 0
-            elif isinstance(key, str) and key.isprintable():
-                filter_text += key
-                selected = 0
-                offset = 0
-            elif isinstance(key, int) and 32 <= key <= 126:
-                filter_text += chr(key)
-                selected = 0
-                offset = 0
-            continue
+    def _handle_env_modal_key(self, key: int | str) -> None:
+        if key in (27, 10, 13, curses.KEY_ENTER, " ", "e", "E", "q", "Q"):
+            self.show_env_modal = False
 
-        if key in ("q", "Q"):
-            break
+    def _handle_detail_modal_key(self, key: int | str, visible_count: int) -> None:
+        if key in (27, 10, 13, curses.KEY_ENTER, " ", "q", "Q"):
+            self.show_modal = False
         elif key in (curses.KEY_DOWN, "j"):
-            if visible and selected < len(visible) - 1:
-                selected += 1
+            if visible_count and self.selected < visible_count - 1:
+                self.selected += 1
         elif key in (curses.KEY_UP, "k"):
-            if selected > 0:
-                selected -= 1
-        elif key == curses.KEY_NPAGE:
-            if visible:
-                selected = min(len(visible) - 1, selected + list_height)
-        elif key == curses.KEY_PPAGE:
-            selected = max(0, selected - list_height)
-        elif key == "g":
-            selected = 0
-        elif key == "G":
-            if visible:
-                selected = len(visible) - 1
-        elif key == "/":
-            filtering = True
-        elif key == "f":
-            full_cron = not full_cron
-        elif key == "r":
-            raw_mode = not raw_mode
-        elif key in ("e", "E"):
-            show_env_modal = True
+            if self.selected > 0:
+                self.selected -= 1
         elif key in ("b", "B"):
-            color_enabled = not color_enabled
+            self.theme_manager.toggle_color()
         elif key == "c":
-            if not color_enabled:
-                color_enabled = True
-            else:
-                palette_idx = (palette_idx + 1) % len(palettes)
+            self.theme_manager.cycle_palette(1)
         elif key == "C":
-            if not color_enabled:
-                color_enabled = True
-            else:
-                palette_idx = (palette_idx - 1) % len(palettes)
+            self.theme_manager.cycle_palette(-1)
+
+    def _handle_filter_key(self, key: int | str) -> None:
+        if key == 27:
+            self.filter_text = ""
+            self.filtering = False
+            self.selected = 0
+            self.offset = 0
+        elif key in (10, 13, curses.KEY_ENTER):
+            self.filtering = False
+        elif key in (curses.KEY_BACKSPACE, 127, 8):
+            self.filter_text = self.filter_text[:-1]
+            self.selected = 0
+            self.offset = 0
+        elif isinstance(key, str) and key.isprintable():
+            self.filter_text += key
+            self.selected = 0
+            self.offset = 0
+        elif isinstance(key, int) and 32 <= key <= 126:
+            self.filter_text += chr(key)
+            self.selected = 0
+            self.offset = 0
+
+    def _handle_main_key(self, key: int | str, visible_count: int, list_height: int) -> bool:
+        if key in ("q", "Q"):
+            return False
+        if key in (curses.KEY_DOWN, "j"):
+            if visible_count and self.selected < visible_count - 1:
+                self.selected += 1
+        elif key in (curses.KEY_UP, "k"):
+            if self.selected > 0:
+                self.selected -= 1
+        elif key == curses.KEY_NPAGE:
+            if visible_count:
+                self.selected = min(visible_count - 1, self.selected + list_height)
+        elif key == curses.KEY_PPAGE:
+            self.selected = max(0, self.selected - list_height)
+        elif key == "g":
+            self.selected = 0
+        elif key == "G":
+            if visible_count:
+                self.selected = visible_count - 1
+        elif key == "/":
+            self.filtering = True
+        elif key == "f":
+            self.full_cron = not self.full_cron
+        elif key == "r":
+            self.raw_mode = not self.raw_mode
+        elif key in ("e", "E"):
+            self.show_env_modal = True
+        elif key in ("b", "B"):
+            self.theme_manager.toggle_color()
+        elif key == "c":
+            self.theme_manager.cycle_palette(1)
+        elif key == "C":
+            self.theme_manager.cycle_palette(-1)
         elif key == "s":
-            sort_idx = (sort_idx + 1) % len(sort_modes)
-            selected = 0
-            offset = 0
+            self.sort_idx = (self.sort_idx + 1) % len(self.SORT_MODES)
+            self.selected = 0
+            self.offset = 0
         elif key in ("w", "W"):
-            if config_path:
-                ok, msg = save_config(
-                    cfg_path=config_path,
-                    theme_name=palettes[palette_idx].name,
-                    color_enabled=color_enabled,
-                    borders_mode=borders_setting,
-                    full_cron=full_cron,
-                    raw_mode=raw_mode,
-                    sort_name=sort_modes[sort_idx],
-                )
-                status_msg = msg
-                status_is_error = not ok
+            self._save_preferences()
         elif key in (10, 13, curses.KEY_ENTER, " "):
-            if visible:
-                show_modal = True
+            if visible_count:
+                self.show_modal = True
+        return True
+
+    def _save_preferences(self) -> None:
+        if not self.config_path:
+            return
+        cfg = AppConfig(
+            theme=self.theme_manager.current_palette.name,
+            color=self.theme_manager.color_enabled,
+            borders=self.borders_setting,
+            full_cron=self.full_cron,
+            raw=self.raw_mode,
+            sort=self.SORT_MODES[self.sort_idx],
+            config_path=self.config_path,
+        )
+        ok, msg = ConfigStore.save(cfg)
+        self.status_msg = msg
+        self.status_is_error = not ok
+
+
+# ---------------------------------------------------------------------------
+# Entry Point CLI
+# ---------------------------------------------------------------------------
 
 
 def main() -> None:
@@ -1518,16 +1763,25 @@ def main() -> None:
         pass
 
     parser = argparse.ArgumentParser(description="Visualizzatore curses minimale per crontab.")
-    parser.add_argument("source", nargs="?", help="File crontab oppure '-' per stdin (default: crontab -l)")
-    parser.add_argument("--config", help="Percorso del file di configurazione INI (default: ~/.config/cronlens/config.ini)")
-    parser.add_argument("--theme", help="Nome del tema colore iniziale (es. Classico, Nord, Dracula)")
+    parser.add_argument(
+        "source", nargs="?", help="File crontab oppure '-' per stdin (default: crontab -l)"
+    )
+    parser.add_argument(
+        "--config",
+        help="Percorso del file di configurazione INI (default: ~/.config/cronlens/config.ini)",
+    )
+    parser.add_argument(
+        "--theme", help="Nome del tema colore iniziale (es. Classico, Nord, Dracula)"
+    )
     parser.add_argument("--raw", action="store_true", help="Non rimuovere .bash_profile e redirect")
     parser.add_argument("--full-cron", action="store_true", help="Mostra i 5 campi cron separati")
-    parser.add_argument("--ascii", action="store_true", help="Usa bordi ASCII (+-|) invece di Unicode")
+    parser.add_argument(
+        "--ascii", action="store_true", help="Usa bordi ASCII (+-|) invece di Unicode"
+    )
     parser.add_argument("--no-color", action="store_true", help="Avvia in modalita Bianco e Nero")
     args = parser.parse_args()
 
-    cfg = load_config(args.config)
+    cfg = ConfigStore.load(args.config)
 
     try:
         c_enc = locale.nl_langinfo(locale.CODESET)
@@ -1542,21 +1796,33 @@ def main() -> None:
     else:
         ascii_mode = "utf" not in c_enc.lower()
 
-    effective_raw = args.raw or cfg.raw
-    effective_full = args.full_cron or cfg.full_cron
-    effective_color = False if args.no_color else cfg.color
-    effective_theme = args.theme if args.theme else cfg.theme
+    effective_cfg = AppConfig(
+        theme=args.theme if args.theme else cfg.theme,
+        color=False if args.no_color else cfg.color,
+        borders=effective_borders,
+        full_cron=args.full_cron or cfg.full_cron,
+        raw=args.raw or cfg.raw,
+        sort=cfg.sort,
+        config_path=cfg.config_path,
+    )
 
-    lines = read_lines(args.source)
-    env_vars = parse_env_vars(lines)
-    entries = parse_entries(lines)
+    lines = CrontabLoader.load_lines(args.source)
+    env_vars = CronParser.parse_env_vars(lines)
+    entries = CronParser.parse_entries(lines)
     if not entries:
         print("Nessun job attivo trovato nel crontab.")
         return
 
     if not sys.stdout.isatty():
-        _stderr("Errore: questo strumento richiede un terminale interattivo (TTY).")
+        TextSanitizer.stderr("Errore: questo strumento richiede un terminale interattivo (TTY).")
         sys.exit(1)
+
+    app = CronLensApp(
+        entries=entries,
+        env_vars=env_vars,
+        config=effective_cfg,
+        ascii_mode=ascii_mode,
+    )
 
     def _handle_signal(signum: int, _frame: object) -> None:
         raise _SignalExit(signum)
@@ -1571,23 +1837,11 @@ def main() -> None:
                 pass
 
     try:
-        curses.wrapper(
-            run_tui,
-            entries,
-            effective_raw,
-            effective_full,
-            ascii_mode,
-            effective_color,
-            effective_theme,
-            cfg.sort,
-            cfg.config_path,
-            effective_borders,
-            env_vars,
-        )
+        curses.wrapper(app.run)
     except (KeyboardInterrupt, _SignalExit):
         pass
     except curses.error as exc:
-        _stderr(f"Errore inizializzando il terminale curses: {exc}")
+        TextSanitizer.stderr(f"Errore inizializzando il terminale curses: {exc}")
         sys.exit(1)
     finally:
         for sig, prev in prev_handlers.items():
