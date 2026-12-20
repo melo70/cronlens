@@ -7,10 +7,21 @@ All notable changes to **cronlens** (formerly `cron_pretty_curses`) are document
 ### Added
 - **INI Configuration File (`config.ini`)**: Added zero-dependency support (`configparser`) for persistent user preferences at `~/.config/cronlens/config.ini` (respecting `$XDG_CONFIG_HOME`, with fallback to `~/.cronlens.ini`).
 - **Save Preferences Key (`w`)**: Press `w` inside the TUI to write the active theme, color mode, border style, table layout, raw/cleaned toggle, and sort order directly to `config.ini` with a footer confirmation message.
+- **Crontab Environment Variables Modal (`e`)**: Extracts `KEY=VALUE` environment directives (`SHELL`, `PATH`, `MAILTO`, `LD_PRELOAD`, `BASH_ENV`, etc.), shows an `env: N` indicator in the header (`env: N!` when execution-sensitive variables are present), and opens a centered modal to inspect them.
 - **New CLI Flags**:
   - `--config <path>` to load/save a custom INI configuration file.
   - `--theme <name>` to select the starting color theme from the command line.
 - **Precedence Rule**: Settings follow `defaults < config.ini < CLI flags`.
+- **Automated Test Suite (`test_cronlens.py`)**: Added zero-dependency `unittest` regression and security tests.
+
+### Security
+- **Strict LF line splitting**: Split crontab inputs strictly on `\n` (matching `cron` behavior) instead of `str.splitlines()`, preventing non-LF separators (`\r`, `\v`, `\f`, Unicode line breaks) from splitting entries and hiding trailing commands.
+- **Hardened command cleanup & ReDoS fix**: Rewrote `REDIRECT_RE` and `CD_RE` to run in linear time (`O(n)`) and exclude shell control/substitution metacharacters (`;`, `&`, `|`, `` ` ``, `()`, `<>`), preventing command hiding in the cleaned view and polynomial backtracking.
+- **Extended terminal & `stderr` sanitization**: Stripped C0 controls (including `\n`), C1 controls (`\x80-\x9f`), Unicode BiDi override characters, and zero-width characters in both `curses` rendering and `stderr` output.
+- **Hardened config persistence**: Enforced absolute-path validation on `XDG_CONFIG_HOME`, rejected symlink targets on save, applied restrictive permissions (`0700` directory / `0600` file), and switched `save_config()` to atomic temp-file writes (`fsync` + `os.replace`).
+- **Bounded input reads**: Enforced safe memory limits (`10 MiB` for crontab input via file, `stdin`, or `crontab -l`; `1 MiB` for `config.ini`) to prevent OOM hangs on oversized inputs or special devices (e.g. `/dev/zero`).
+- **Safe numeric schedule parsing**: Validated ASCII digits, length, and valid cron ranges (`0–23` / `0–59`) before `int()` conversion to avoid unhandled `ValueError` crashes on non-ASCII Unicode digits or oversized numeric tokens.
+- **Trusted `crontab` binary lookup**: Preferred standard system paths (`/usr/bin:/bin`) before falling back to user `PATH`.
 
 ## [cronlens] - 2026-12-20
 

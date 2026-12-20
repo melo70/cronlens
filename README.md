@@ -25,10 +25,15 @@ Raw `crontab -l` output quickly becomes hard to scan when every line is packed w
 * **Smart command cleanup**: Automatically separates `.bash_profile` sourcing, `cd <dir> &&` working directories, executables, options/flags, and output redirects (toggleable anytime with `r`).
 * **Compact & 5-field cron views**: Switch between a human-friendly `HH:MM` + frequency view and the classic 5-field (`MIN HOUR DOM MON DOW`) layout (`f`).
 * **Centered detail modal**: Press `Enter` or `Space` to inspect a job's full breakdown (schedule, expression, directory, executable, options, environment, redirect, and original raw line) with automatic word wrapping.
+* **Crontab environment inspector (`e`)**: Surfaces `KEY=VALUE` directives (`SHELL`, `PATH`, `MAILTO`, `LD_PRELOAD`, `BASH_ENV`, etc.) with an `env: N` header badge and a dedicated modal that flags execution-sensitive variables.
 * **18 built-in color themes + B&W mode**: Cycle through 12 universal 8-color palettes and 6 extended 256-color palettes (`c` / `C`), or toggle instant Black & White (`b`), with automatic high-contrast text on the highlighted row.
 * **Interactive UTF-8 filtering & sorting**: Filter live across directory, command, time, or frequency (`/`), and cycle sort order between original, schedule time, and directory (`s`).
-* **Production-hardened**:
-  * 10-second timeout on `crontab -l` to prevent hangs on PAM/NIS stalls.
+* **Production & security hardened**:
+  * 10-second timeout on `crontab -l` (preferring system paths `/usr/bin:/bin`) to prevent hangs on PAM/NIS stalls.
+  * Strict LF (`\n`) line splitting and shell-safe command cleanup so hidden or chained commands cannot be masked in the cleaned view.
+  * Full C0/C1/BiDi/zero-width terminal sanitization across both the TUI and `stderr` output.
+  * Bounded input reads (`10 MiB` crontab / `1 MiB` config) to prevent OOM on oversized files or special devices.
+  * Atomic, symlink-safe `config.ini` saves with restrictive permissions (`0700` dir / `0600` file) and strict absolute `XDG_CONFIG_HOME` validation.
   * Clean terminal restoration on `SIGINT`, `SIGTERM`, and `SIGHUP`.
   * Early TTY checks when piping via `stdin` (`-`).
   * Full screen redraw and color-pair reinitialization (`Ctrl+L` or `F5`), useful when switching terminal profiles in SSH clients like SecureCRT.
@@ -122,11 +127,22 @@ sort = time
 | `s` | Cycle sort order (`original` → `time` → `directory`) |
 | `f` | Toggle compact view / 5-field cron view |
 | `r` | Toggle cleaned command / raw command |
+| `e` | Inspect crontab environment variables (`SHELL`, `PATH`, etc.) |
 | `b` | Toggle Black & White mode |
 | `c` / `C` | Cycle color theme forward / backward |
 | `w` | Save current preferences to `config.ini` |
 | `Ctrl+L` / `F5` | Force full screen redraw and color reinitialization |
 | `q` | Quit |
+
+---
+
+## Testing
+
+Run the zero-dependency `unittest` regression and security test suite:
+
+```bash
+python3 -m unittest -v test_cronlens.py
+```
 
 ---
 

@@ -31,6 +31,7 @@ Keyboard shortcuts:
   r               Toggle cleaned command / raw command (--raw)
   b               Toggle Black & White mode
   c / C           Cycle color theme forward / backward (also in detail modal)
+  e               Show crontab environment variables (if any)
   w               Save current preferences to config.ini
   Enter / Space   Open centered detail modal
   Ctrl+L / F5     Force full screen redraw and color reinitialization
@@ -46,18 +47,40 @@ import locale
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import textwrap
 from dataclasses import dataclass
 
 ENV_VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-CD_RE = re.compile(r"^cd\s+([^\s;&]+)\s*(?:&&|;)\s*(.+)$")
+SENSITIVE_ENV_VARS = frozenset(
+    {
+        "SHELL",
+        "PATH",
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "BASH_ENV",
+        "ENV",
+        "PROMPT_COMMAND",
+        "PYTHONPATH",
+        "PERL5OPT",
+        "RUBYOPT",
+    }
+)
+CD_RE = re.compile(r"^cd\s+([^\s;&|`()<>]+)\s*(?:&&|;)\s*(.+)$")
 PROFILE_RE = re.compile(r"^(\.\s+(?:\$HOME|~)/\.bash_profile)\s*;\s*")
-REDIRECT_RE = re.compile(r"\s*((?:>>?|2>>?|&>)\s*\S+(?:\s+2>&1)?|2>&1)\s*$")
-CTRL_CHARS_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+REDIRECT_RE = re.compile(
+    r"(?:(?<=^)|(?<=\s))((?:1?>>?|2>>?|&>>?)\s*[^\s;&|`()<>]+(?:\s+2>&1)?|2>&1)$"
+)
+CTRL_CHARS_RE = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]"
+)
 CRONTAB_TIMEOUT_SEC = 10
+MAX_CRONTAB_BYTES = 10 * 1024 * 1024  # 10 MiB
+MAX_CONFIG_BYTES = 1 * 1024 * 1024    # 1 MiB
 
 
 class _SignalExit(BaseException):
@@ -101,7 +124,12 @@ class AppConfig:
 
 def default_config_paths() -> tuple[str, str]:
     xdg_home = os.environ.get("XDG_CONFIG_HOME", "").strip()
-    base_dir = os.path.expanduser(xdg_home) if xdg_home else os.path.join(os.path.expanduser("~"), ".config")
+    default_base = os.path.join(os.path.expanduser("~"), ".config")
+    if xdg_home:
+        expanded_xdg = os.path.expanduser(xdg_home)
+        base_dir = expanded_xdg if os.path.isabs(expanded_xdg) else default_base
+    else:
+        base_dir = default_base
     xdg_path = os.path.join(base_dir, "cronlens", "config.ini")
     legacy_path = os.path.join(os.path.expanduser("~"), ".cronlens.ini")
     return xdg_path, legacy_path
@@ -120,20 +148,62 @@ def resolve_config_path(explicit_path: str | None) -> tuple[str, bool]:
     return xdg_path, False
 
 
+def _stderr(msg: str) -> None:
+    """Stampa un messaggio sanitizzato su stderr evitando caratteri di controllo."""
+    print(sanitize_text(msg), file=sys.stderr)
+
+
+def _read_bounded_bytes(stream: object, max_bytes: int, label: str) -> bytes:
+    """Legge da uno stream binario imponendo un limite massimo di byte (anti-OOM)."""
+    chunks: list[bytes] = []
+    total = 0
+    chunk_size = 65536
+    while True:
+        remaining = (max_bytes + 1) - total
+        data = stream.read(min(chunk_size, remaining))  # type: ignore[attr-defined]
+        if not data:
+            break
+        chunks.append(data)
+        total += len(data)
+        if total > max_bytes:
+            limit_mib = max(1, max_bytes // (1024 * 1024))
+            raise ValueError(
+                f"Input troppo grande ({label}): supera il limite di {limit_mib} MiB."
+            )
+    return b"".join(chunks)
+
+
+def split_cron_lines(text: str) -> list[str]:
+    """Divide le righe rigorosamente su LF ('\\n'), come fa cron, rimuovendo solo un CR finale."""
+    if not text:
+        return []
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return [line[:-1] if line.endswith("\r") else line for line in lines]
+
+
+def _find_crontab_binary() -> str | None:
+    """Preferisce i percorsi di sistema standard per 'crontab' prima del PATH utente."""
+    return shutil.which("crontab", path="/usr/bin:/bin") or shutil.which("crontab")
+
+
 def load_config(explicit_path: str | None) -> AppConfig:
     cfg_path, exists = resolve_config_path(explicit_path)
     cfg = AppConfig(config_path=cfg_path)
     if explicit_path and not exists:
-        print(f"Errore: file di configurazione non trovato: {cfg_path}", file=sys.stderr)
+        _stderr(f"Errore: file di configurazione non trovato: {cfg_path}")
         sys.exit(1)
     if not exists:
         return cfg
 
     parser = configparser.ConfigParser(interpolation=None)
     try:
-        parser.read(cfg_path, encoding="utf-8")
-    except (configparser.Error, OSError) as exc:
-        print(f"Avviso: configurazione non valida in {cfg_path}: {exc}", file=sys.stderr)
+        with open(cfg_path, "rb") as fh:
+            raw_cfg = _read_bounded_bytes(fh, MAX_CONFIG_BYTES, cfg_path)
+        parser.read_string(raw_cfg.decode("utf-8", errors="replace"), source=cfg_path)
+    except (configparser.Error, OSError, ValueError) as exc:
+        _stderr(f"Avviso: configurazione non valida in {cfg_path}: {exc}")
         return cfg
 
     if not parser.has_section("ui"):
@@ -213,11 +283,33 @@ def save_config(
         f"sort = {sort_out}\n"
     )
     try:
-        parent = os.path.dirname(os.path.abspath(cfg_path))
+        abs_cfg_path = os.path.abspath(cfg_path)
+        if os.path.islink(abs_cfg_path):
+            return False, "Errore salvataggio config: il percorso e un symlink"
+        parent = os.path.dirname(abs_cfg_path)
         if parent:
-            os.makedirs(parent, exist_ok=True)
-        with open(cfg_path, "w", encoding="utf-8") as fh:
-            fh.write(content)
+            os.makedirs(parent, mode=0o700, exist_ok=True)
+        tmp_path: str | None = None
+        try:
+            fd, tmp_path = tempfile.mkstemp(prefix=".cronlens.", suffix=".tmp", dir=parent)
+            try:
+                os.chmod(fd, 0o600)
+            except OSError:
+                pass
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(content)
+                fh.flush()
+                os.fsync(fh.fileno())
+            if os.path.islink(abs_cfg_path):
+                raise OSError("il percorso di destinazione e un symlink")
+            os.replace(tmp_path, abs_cfg_path)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
         display_path = cfg_path.replace(os.path.expanduser("~"), "~", 1)
         return True, f"Preferenze salvate in {display_path}"
     except OSError as exc:
@@ -506,10 +598,10 @@ PALETTES: list[ColorPalette] = [
 
 
 def sanitize_text(text: str) -> str:
-    """Rimuove byte nulli/caratteri di controllo ed espande le tabulazioni per curses."""
+    """Rimuove caratteri di controllo (C0/C1), BiDi override e zero-width; espande le tabulazioni."""
     if not text:
         return ""
-    cleaned = text.replace("\x00", "").replace("\t", " ")
+    cleaned = text.replace("\t", " ")
     return CTRL_CHARS_RE.sub("", cleaned)
 
 
@@ -604,26 +696,23 @@ def build_theme(
 def read_lines(source: str | None) -> list[str]:
     if source == "-":
         if not sys.stdout.isatty():
-            print("Errore: questo strumento richiede un terminale interattivo (TTY).", file=sys.stderr)
+            _stderr("Errore: questo strumento richiede un terminale interattivo (TTY).")
             sys.exit(1)
         tty_fd: int | None = None
         try:
             tty_fd = os.open("/dev/tty", os.O_RDONLY)
         except OSError as exc:
-            print(
-                f"Errore: impossibile aprire il terminale interattivo (/dev/tty): {exc}",
-                file=sys.stderr,
-            )
+            _stderr(f"Errore: impossibile aprire il terminale interattivo (/dev/tty): {exc}")
             sys.exit(1)
         try:
-            raw_bytes = sys.stdin.buffer.read()
-            data = raw_bytes.decode("utf-8", errors="replace").splitlines()
+            raw_bytes = _read_bounded_bytes(sys.stdin.buffer, MAX_CRONTAB_BYTES, "stdin")
+            data = split_cron_lines(raw_bytes.decode("utf-8", errors="replace"))
             os.dup2(tty_fd, 0)
+        except ValueError as exc:
+            _stderr(f"Errore: {exc}")
+            sys.exit(1)
         except OSError as exc:
-            print(
-                f"Errore: impossibile collegare stdin al terminale (/dev/tty): {exc}",
-                file=sys.stderr,
-            )
+            _stderr(f"Errore: impossibile collegare stdin al terminale (/dev/tty): {exc}")
             sys.exit(1)
         finally:
             if tty_fd is not None:
@@ -635,24 +724,33 @@ def read_lines(source: str | None) -> list[str]:
 
     if source:
         try:
-            with open(source, "r", encoding="utf-8", errors="replace") as fh:
-                return fh.read().splitlines()
+            with open(source, "rb") as fh:
+                raw_bytes = _read_bounded_bytes(fh, MAX_CRONTAB_BYTES, source)
+            return split_cron_lines(raw_bytes.decode("utf-8", errors="replace"))
         except FileNotFoundError:
-            print(f"Errore: file non trovato: {source}", file=sys.stderr)
+            _stderr(f"Errore: file non trovato: {source}")
             sys.exit(1)
         except IsADirectoryError:
-            print(f"Errore: il percorso indicato e una directory: {source}", file=sys.stderr)
+            _stderr(f"Errore: il percorso indicato e una directory: {source}")
             sys.exit(1)
         except PermissionError:
-            print(f"Errore: permessi insufficienti per leggere: {source}", file=sys.stderr)
+            _stderr(f"Errore: permessi insufficienti per leggere: {source}")
+            sys.exit(1)
+        except ValueError as exc:
+            _stderr(f"Errore: {exc}")
             sys.exit(1)
         except OSError as exc:
-            print(f"Errore leggendo '{source}': {exc}", file=sys.stderr)
+            _stderr(f"Errore leggendo '{source}': {exc}")
             sys.exit(1)
+
+    crontab_bin = _find_crontab_binary()
+    if not crontab_bin:
+        _stderr("Errore: comando 'crontab' non trovato nel PATH.")
+        sys.exit(1)
 
     try:
         res = subprocess.run(
-            ["crontab", "-l"],
+            [crontab_bin, "-l"],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -660,23 +758,24 @@ def read_lines(source: str | None) -> list[str]:
             timeout=CRONTAB_TIMEOUT_SEC,
         )
     except subprocess.TimeoutExpired:
-        print(
-            f"Errore: timeout ({CRONTAB_TIMEOUT_SEC}s) leggendo 'crontab -l'.",
-            file=sys.stderr,
-        )
+        _stderr(f"Errore: timeout ({CRONTAB_TIMEOUT_SEC}s) leggendo 'crontab -l'.")
         sys.exit(1)
     except FileNotFoundError:
-        print("Errore: comando 'crontab' non trovato nel PATH.", file=sys.stderr)
+        _stderr("Errore: comando 'crontab' non trovato nel PATH.")
         sys.exit(1)
     except OSError as exc:
-        print(f"Errore eseguendo 'crontab -l': {exc}", file=sys.stderr)
+        _stderr(f"Errore eseguendo 'crontab -l': {exc}")
         sys.exit(1)
 
     if res.returncode != 0:
         err_msg = res.stderr.strip() or f"codice uscita {res.returncode}"
-        print(f"Errore leggendo crontab -l: {err_msg}", file=sys.stderr)
+        _stderr(f"Errore leggendo crontab -l: {err_msg}")
         sys.exit(1)
-    return res.stdout.splitlines()
+    if len(res.stdout.encode("utf-8", errors="replace")) > MAX_CRONTAB_BYTES:
+        limit_mib = max(1, MAX_CRONTAB_BYTES // (1024 * 1024))
+        _stderr(f"Errore: output di 'crontab -l' supera il limite di {limit_mib} MiB.")
+        sys.exit(1)
+    return split_cron_lines(res.stdout)
 
 
 def split_executable_and_options(script_cmd: str) -> tuple[str, str]:
@@ -718,6 +817,16 @@ def clean_command(cmd: str) -> tuple[str, str, str, str, str, str]:
 
     executable, options = split_executable_and_options(script)
     return directory, script, executable, options, profile, redirect
+
+
+def parse_env_vars(lines: list[str]) -> list[str]:
+    """Estrae le direttive di ambiente (KEY=VALUE) definite nel crontab."""
+    env_vars: list[str] = []
+    for line in lines:
+        stripped = sanitize_text(line).strip()
+        if stripped and not stripped.startswith("#") and ENV_VAR_RE.match(stripped):
+            env_vars.append(stripped)
+    return env_vars
 
 
 def parse_entries(lines: list[str]) -> list[CronEntry]:
@@ -765,10 +874,21 @@ def parse_entries(lines: list[str]) -> list[CronEntry]:
         minute, hour, dom, month, dow, cmd = parts
         directory, script, exe, opts, profile, redirect = clean_command(cmd)
 
-        if minute.isdigit() and hour.isdigit():
+        if (
+            minute.isascii()
+            and hour.isascii()
+            and minute.isdigit()
+            and hour.isdigit()
+            and len(minute) <= 2
+            and len(hour) <= 2
+        ):
             h_num, m_num = int(hour), int(minute)
-            ora_label = f"{h_num:02d}:{m_num:02d}"
-            sort_time = (h_num, m_num, "")
+            if 0 <= h_num <= 23 and 0 <= m_num <= 59:
+                ora_label = f"{h_num:02d}:{m_num:02d}"
+                sort_time = (h_num, m_num, "")
+            else:
+                ora_label = f"{minute} {hour}"
+                sort_time = (98, 98, ora_label)
         else:
             ora_label = f"{minute} {hour}"
             sort_time = (98, 98, ora_label)
@@ -962,7 +1082,10 @@ def draw_detail_modal(
     start_y = max(0, (max_y - modal_h) // 2)
     start_x = max(0, (max_x - modal_w) // 2)
 
-    win = curses.newwin(modal_h, modal_w, start_y, start_x)
+    try:
+        win = curses.newwin(modal_h, modal_w, start_y, start_x)
+    except curses.error:
+        return
     try:
         win.erase()
         draw_box(win, modal_h, modal_w, ascii_mode=ascii_mode, attr=theme.dim)
@@ -981,6 +1104,64 @@ def draw_detail_modal(
 
         footer_y = modal_h - 2
         footer_txt = "Esc/Invio/q: chiudi  ↑↓: job  b: B/N  c/C: tema  Ctrl+L: redraw"
+        safe_addnstr(win, footer_y, 2, truncate(footer_txt, inner_w), inner_w, theme.dim)
+        win.noutrefresh()
+    finally:
+        del win
+
+
+def draw_env_modal(
+    stdscr: curses.window,
+    env_vars: list[str],
+    ascii_mode: bool,
+    theme: Theme,
+) -> None:
+    max_y, max_x = stdscr.getmaxyx()
+    if max_y < 10 or max_x < 34:
+        return
+
+    modal_w = min(max(58, max_x - 8), 88, max_x - 2)
+    inner_w = modal_w - 4
+
+    rendered_lines: list[tuple[str, int]] = []
+    if not env_vars:
+        rendered_lines.append(("Nessuna variabile d'ambiente definita nel crontab.", theme.dim))
+    else:
+        for item in env_vars:
+            var_name = item.split("=", 1)[0].strip()
+            is_sensitive = var_name in SENSITIVE_ENV_VARS
+            prefix = "[!] " if is_sensitive else "    "
+            attr = theme.accent if is_sensitive else theme.env
+            wrapped = textwrap.wrap(
+                prefix + item,
+                width=inner_w,
+                break_long_words=True,
+                break_on_hyphens=False,
+            ) or [prefix + item]
+            for chunk in wrapped:
+                rendered_lines.append((chunk, attr))
+
+    desired_h = len(rendered_lines) + 6
+    modal_h = min(desired_h, max_y - 2)
+    start_y = max(0, (max_y - modal_h) // 2)
+    start_x = max(0, (max_x - modal_w) // 2)
+
+    try:
+        win = curses.newwin(modal_h, modal_w, start_y, start_x)
+    except curses.error:
+        return
+    try:
+        win.erase()
+        draw_box(win, modal_h, modal_w, ascii_mode=ascii_mode, attr=theme.dim)
+        title = f" Variabili Ambiente Crontab ({len(env_vars)}) "
+        safe_addnstr(win, 0, 2, truncate(title, modal_w - 4), modal_w - 4, theme.title)
+
+        max_content_rows = modal_h - 4
+        for idx_line, (chunk, attr) in enumerate(rendered_lines[:max_content_rows]):
+            safe_addnstr(win, 2 + idx_line, 2, chunk, inner_w, attr)
+
+        footer_y = modal_h - 2
+        footer_txt = "Esc/Invio/e/q: chiudi  ([!] = variabile sensibile per l'esecuzione)"
         safe_addnstr(win, footer_y, 2, truncate(footer_txt, inner_w), inner_w, theme.dim)
         win.noutrefresh()
     finally:
@@ -1023,6 +1204,7 @@ def run_tui(
     initial_sort: str = "original",
     config_path: str = "",
     borders_setting: str = "auto",
+    env_vars: list[str] | None = None,
 ) -> None:
     try:
         curses.curs_set(0)
@@ -1055,6 +1237,9 @@ def run_tui(
     filter_text = ""
     filtering = False
     show_modal = False
+    show_env_modal = False
+    env_list = env_vars or []
+    has_sensitive_env = any(v.split("=", 1)[0].strip() in SENSITIVE_ENV_VARS for v in env_list)
     selected = 0
     offset = 0
     status_msg = ""
@@ -1117,8 +1302,9 @@ def run_tui(
         mode_tag = "5-campi" if full_cron else "compatto"
         cmd_tag = "raw" if raw_mode else "pulito"
         theme_tag = f"tema: {theme.name}" + (f" ({palette_idx + 1}/{len(palettes)})" if color_enabled and has_colors else "")
+        env_tag = f" | env: {len(env_list)}{'!' if has_sensitive_env else ''}" if env_list else ""
         title_left = f" cronlens  ({len(visible)}/{len(entries)} job)"
-        title_right = f"[{mode_tag} | {cmd_tag} | ord: {sort_name} | {theme_tag}] "
+        title_right = f"[{mode_tag} | {cmd_tag} | ord: {sort_name} | {theme_tag}{env_tag}] "
         safe_addnstr(stdscr, 0, 0, title_left, max_x, theme.title)
         if len(title_left) + len(title_right) < max_x:
             safe_addnstr(stdscr, 0, max_x - len(title_right), title_right, len(title_right), theme.dim)
@@ -1170,14 +1356,22 @@ def run_tui(
             safe_addnstr(stdscr, footer_y, 0, truncate(f" {status_msg}", max_x), max_x, msg_attr)
         else:
             filter_info = f"  [filtro: {filter_text}]" if filter_text else ""
+            env_hint = "  e: env" if env_list else ""
             help_line = (
-                f" ↑↓/jk: muovi  /: filtra  s: ordina  f: vista  r: raw  b: B/N  c/C: tema  w: salva  Ctrl+L: redraw  Invio: dettaglio  q: esci{filter_info}"
+                f" ↑↓/jk: muovi  /: filtra  s: ordina  f: vista  r: raw{env_hint}  b: B/N  c/C: tema  w: salva  Ctrl+L: redraw  Invio: dettaglio  q: esci{filter_info}"
             )
             safe_addnstr(stdscr, footer_y, 0, truncate(help_line, max_x), max_x, theme.dim)
 
         stdscr.noutrefresh()
 
-        if show_modal and visible:
+        if show_env_modal:
+            draw_env_modal(
+                stdscr,
+                env_list,
+                ascii_mode=ascii_mode,
+                theme=theme,
+            )
+        elif show_modal and visible:
             pos_label = f"({selected + 1}/{len(visible)})"
             draw_detail_modal(
                 stdscr,
@@ -1205,6 +1399,11 @@ def run_tui(
                 # Redraw completo: pulisce lo schermo e forza la reinizializzazione dei colori
                 stdscr.clear()
                 cached_theme_key = None
+            continue
+
+        if show_env_modal:
+            if key in (27, 10, 13, curses.KEY_ENTER, " ", "e", "E", "q", "Q"):
+                show_env_modal = False
             continue
 
         if show_modal:
@@ -1276,6 +1475,8 @@ def run_tui(
             full_cron = not full_cron
         elif key == "r":
             raw_mode = not raw_mode
+        elif key in ("e", "E"):
+            show_env_modal = True
         elif key in ("b", "B"):
             color_enabled = not color_enabled
         elif key == "c":
@@ -1347,13 +1548,14 @@ def main() -> None:
     effective_theme = args.theme if args.theme else cfg.theme
 
     lines = read_lines(args.source)
+    env_vars = parse_env_vars(lines)
     entries = parse_entries(lines)
     if not entries:
         print("Nessun job attivo trovato nel crontab.")
         return
 
     if not sys.stdout.isatty():
-        print("Errore: questo strumento richiede un terminale interattivo (TTY).", file=sys.stderr)
+        _stderr("Errore: questo strumento richiede un terminale interattivo (TTY).")
         sys.exit(1)
 
     def _handle_signal(signum: int, _frame: object) -> None:
@@ -1380,11 +1582,12 @@ def main() -> None:
             cfg.sort,
             cfg.config_path,
             effective_borders,
+            env_vars,
         )
     except (KeyboardInterrupt, _SignalExit):
         pass
     except curses.error as exc:
-        print(f"Errore inizializzando il terminale curses: {exc}", file=sys.stderr)
+        _stderr(f"Errore inizializzando il terminale curses: {exc}")
         sys.exit(1)
     finally:
         for sig, prev in prev_handlers.items():
