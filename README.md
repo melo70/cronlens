@@ -153,6 +153,11 @@ For a line-by-line walkthrough of the architecture, `curses` rendering, signal h
 * **English**: [Code Guide (`code-guide-cronlens.md`)](./code-guide-cronlens.md)
 * **Italiano**: [Guida al codice (`guida-al-codice-cronlens.md`)](./guida-al-codice-cronlens.md)
 
+For the static security audit report, severity breakdown, and applied remediations:
+
+* **English**: [Security Audit (`SECURITY_AUDIT.md`)](./SECURITY_AUDIT.md)
+* **Italiano**: [Security Audit (`SECURITY_AUDIT.it.md`)](./SECURITY_AUDIT.it.md)
+
 ---
 
 ## Changelog
