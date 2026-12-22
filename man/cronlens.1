@@ -1,0 +1,295 @@
+.TH CRONLENS 1 "December 2026" "cronlens 1.1" "User Commands"
+.SH NAME
+cronlens \- minimal, read-only curses TUI viewer for crontab
+.SH SYNOPSIS
+.B cronlens
+.RI [ OPTIONS ]
+.RI [ SOURCE ]
+.SH DESCRIPTION
+.B cronlens
+is a zero-dependency, strictly read-only terminal user interface
+.RB ( curses )
+for inspecting, filtering, sorting, and auditing
+.BR crontab (5)
+jobs.
+.PP
+By default,
+.B cronlens
+reads the current user's crontab via
+.BR "crontab \-l" ,
+strips repetitive boilerplate such as
+.I .bash_profile
+sourcing, leading
+.BI cd " dir" " &&"
+clauses, and trailing output redirects into structured columns, and displays
+each active job in a clean table with a centered detail modal.
+.PP
+Environment variable directives
+.RI ( KEY=VALUE )
+defined in the crontab are extracted and can be inspected in a dedicated modal
+that flags execution-sensitive variables such as
+.BR SHELL ,
+.BR PATH ,
+.BR LD_PRELOAD ,
+and
+.BR BASH_ENV .
+.SH ARGUMENTS
+.TP
+.I SOURCE
+Optional crontab input source:
+.RS
+.TP
+.I (omitted)
+Execute
+.B crontab \-l
+(preferring standard system paths
+.I /usr/bin:/bin
+with a 10-second timeout).
+.TP
+.I FILE
+Read crontab entries from a local file.
+.TP
+.B \-
+Read crontab entries from standard input (requires an interactive
+.I /dev/tty
+for keyboard control).
+.RE
+.SH OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Show a summary of command-line options and exit.
+.TP
+.BI \-\-config " PATH"
+Load and save preferences using the specified INI configuration file instead
+of the default XDG or legacy path.
+.TP
+.BI \-\-theme " NAME"
+Start with the named color palette (case-insensitive).
+Available 8-color palettes:
+.IR Classic ,
+.IR Ocean ,
+.IR Forest ,
+.IR Sunset ,
+.IR Cyberpunk ,
+.IR Matrix ,
+.IR "Retro Amber" ,
+.IR Fire ,
+.IR Ice ,
+.IR Royal ,
+.IR Emerald ,
+.IR "High Contrast" .
+Available 256-color palettes (when supported by the terminal):
+.IR Nord ,
+.IR Dracula ,
+.IR Gruvbox ,
+.IR Solarized ,
+.IR Pastel ,
+.IR Synthwave .
+.TP
+.B \-\-raw
+Display uncleaned commands without stripping
+.IR .bash_profile ,
+.BR cd ,
+or output redirects.
+.TP
+.B \-\-full\-cron
+Start in 5-field cron layout
+.RB ( MIN ,
+.BR HOUR ,
+.BR DOM ,
+.BR MON ,
+.BR DOW ,
+.BR DIR ,
+.BR COMMAND )
+instead of the compact layout.
+.TP
+.B \-\-ascii
+Use ASCII box-drawing characters
+.RB ( +\-| )
+instead of Unicode borders.
+.TP
+.B \-\-no\-color
+Start in Black & White mode.
+.SH KEYBINDINGS
+.TP
+.BR Up / Down ", " j / k
+Move the selection up or down (also works inside the Job Details modal).
+.TP
+.BR PgUp / PgDn
+Scroll one page up or down.
+.TP
+.BR g " / " G
+Jump to the first or last visible job.
+.TP
+.BR Enter " / " Space
+Open the centered Job Details modal (press
+.BR Esc ,
+.BR Enter ,
+.BR Space ,
+or
+.B q
+to close).
+.TP
+.B /
+Enter interactive UTF-8 filter mode across directory, command, time, and
+frequency (press
+.B Enter
+to keep the filter,
+.B Esc
+to clear it).
+.TP
+.B s
+Cycle sort order:
+.BR original " -> " time " -> " directory .
+.TP
+.B f
+Toggle between compact view and 5-field cron view.
+.TP
+.B r
+Toggle between cleaned command view and raw command view.
+.TP
+.BR e " / " E
+Open the Crontab Environment Variables modal, flagging execution-sensitive
+variables with
+.BR [!] .
+.TP
+.BR b " / " B
+Toggle Black & White mode (also works inside the Job Details modal).
+.TP
+.BR c " / " C
+Cycle color themes forward or backward (also works inside the Job Details
+modal).
+.TP
+.BR w " / " W
+Atomically save current UI preferences to
+.I config.ini
+(with
+.B 0600
+permissions; symlink targets are rejected).
+.TP
+.BR Ctrl+L " / " F5
+Force a full screen redraw and color-pair reinitialization (useful after
+changing SSH terminal profiles).
+.TP
+.BR q " / " Q ", " Ctrl+C
+Quit
+.BR cronlens .
+.SH CONFIGURATION
+Preferences are stored in an INI file under the
+.B [ui]
+section.
+Precedence order is:
+.IR "defaults < config.ini < CLI flags" .
+.PP
+.RS
+.nf
+[ui]
+theme = Nord
+color = true
+borders = auto
+view = compact
+raw = false
+sort = time
+.fi
+.RE
+.PP
+Supported keys:
+.TP
+.B theme
+Color palette name (default:
+.IR Classic ).
+.TP
+.B color
+Boolean
+.RB ( true " / " false ).
+.TP
+.B borders
+One of
+.BR auto ,
+.BR ascii ,
+or
+.BR unicode .
+.TP
+.B view
+One of
+.BR compact ,
+.BR full ,
+.BR full\-cron ,
+or
+.BR 5\-fields .
+.TP
+.B raw
+Boolean
+.RB ( true " / " false ).
+.TP
+.B sort
+One of
+.BR original ,
+.BR time ,
+.BR directory ,
+or
+.BR dir .
+.SH ENVIRONMENT
+.TP
+.B XDG_CONFIG_HOME
+Base directory for user configuration.
+Must be an absolute path; relative values are ignored per the XDG Base
+Directory Specification.
+.TP
+.B TERM
+Determines terminal capabilities, including 256-color palette availability.
+.TP
+.BR LC_ALL ", " LANG
+Used to detect UTF-8 support for automatic Unicode vs.\& ASCII border selection.
+.SH FILES
+.TP
+.I ~/.config/cronlens/config.ini
+Default configuration file (or
+.IR $XDG_CONFIG_HOME/cronlens/config.ini ).
+.TP
+.I ~/.cronlens.ini
+Legacy fallback configuration path if the XDG file does not exist.
+.SH EXAMPLES
+Inspect the current user's crontab:
+.PP
+.RS
+.nf
+cronlens
+.fi
+.RE
+.PP
+Inspect a crontab file with the Nord theme in 5-field layout:
+.PP
+.RS
+.nf
+cronlens \-\-theme Nord \-\-full\-cron sample_crontab.txt
+.fi
+.RE
+.PP
+Pipe crontab output through standard input:
+.PP
+.RS
+.nf
+crontab \-l | cronlens \-
+.fi
+.RE
+.SH EXIT STATUS
+.TP
+.B 0
+Normal exit, or no active jobs found in the crontab.
+.TP
+.B 1
+An error occurred (missing file or explicit config, non-TTY standard output,
+input size limit exceeded,
+.B crontab \-l
+failure or timeout, or
+.B curses
+initialization error).
+.SH AUTHOR
+Written by Carmelo Gargano (melo70).
+.SH LICENSE
+Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).
+.SH SEE ALSO
+.BR crontab (1),
+.BR crontab (5),
+.BR cron (8)

@@ -12,6 +12,7 @@ All notable changes to **cronlens** (formerly `cron_pretty_curses`) are document
   - `--config <path>` to load/save a custom INI configuration file.
   - `--theme <name>` to select the starting color theme from the command line.
 - **Precedence Rule**: Settings follow `defaults < config.ini < CLI flags`.
+- **Unix Manual Page (`man/cronlens.1`)**: Added a standard section-1 man page covering options, keybindings, configuration, environment variables, files, examples, and exit codes.
 - **Automated Test Suite (`test_cronlens.py`)**: Added zero-dependency `unittest` regression and security tests.
 
 ### Changed

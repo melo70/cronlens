@@ -59,6 +59,24 @@ chmod +x cronlens.py
 mv cronlens.py ~/.local/bin/cronlens
 ```
 
+*(Optional)* Install the Unix manual page (`man cronlens`):
+
+```bash
+# User-local install (no sudo required)
+mkdir -p ~/.local/share/man/man1
+cp man/cronlens.1 ~/.local/share/man/man1/cronlens.1
+
+# Or system-wide install
+sudo install -D -m 644 man/cronlens.1 /usr/local/share/man/man1/cronlens.1
+sudo mandb
+```
+
+You can also preview the man page directly without installing:
+
+```bash
+man ./man/cronlens.1
+```
+
 ---
 
 ## Usage
@@ -157,6 +175,10 @@ For the static security audit report, severity breakdown, and applied remediatio
 
 * **English**: [Security Audit (`SECURITY_AUDIT.md`)](./SECURITY_AUDIT.md)
 * **Italiano**: [Security Audit (`SECURITY_AUDIT.it.md`)](./SECURITY_AUDIT.it.md)
+
+For offline Unix/Linux reference:
+
+* **Manual page**: [`man/cronlens.1`](./man/cronlens.1) (`man ./man/cronlens.1`)
 
 ---
 
