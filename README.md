@@ -44,37 +44,56 @@ Raw `crontab -l` output quickly becomes hard to scan when every line is packed w
 ## Requirements & Installation
 
 * **OS**: Linux / macOS / Unix with `curses` support
-* **Python**: `3.7` or newer
+* **Python**: `3.7` or newer (works with system Python or any user-installed `python3` in `PATH`, zero external packages)
 
-Download `cronlens.py` and make it executable:
+### User-Level Installation (No `root` / No `sudo` — Recommended for Production)
+
+In restricted production environments where system-wide software installation is blocked or requires change approval, `cronlens` can be installed entirely inside a personal or application user's `$HOME` — with no `root` privileges, no `pip`, and no internet access required on the target host.
+
+1. Transfer `cronlens.py` (and optionally `man/cronlens.1`) to the server via `scp`/`sftp`, or download them directly if internet access is available:
 
 ```bash
 curl -O https://raw.githubusercontent.com/melo70/cronlens/main/cronlens.py
-chmod +x cronlens.py
+curl -O https://raw.githubusercontent.com/melo70/cronlens/main/man/cronlens.1
 ```
 
-*(Optional)* Move it to a directory in your `PATH`:
+2. Install the executable and manual page in the user's home directory:
 
 ```bash
-mv cronlens.py ~/.local/bin/cronlens
+mkdir -p ~/.local/bin ~/.local/share/man/man1
+cp cronlens.py ~/.local/bin/cronlens
+chmod 700 ~/.local/bin/cronlens
+cp cronlens.1 ~/.local/share/man/man1/cronlens.1
 ```
 
-*(Optional)* Install the Unix manual page (`man cronlens`):
+3. Ensure `~/.local/bin` and `~/.local/share/man` are in your shell startup file (`~/.bash_profile`, `~/.bashrc`, or `~/.profile`):
 
 ```bash
-# User-local install (no sudo required)
-mkdir -p ~/.local/share/man/man1
-cp man/cronlens.1 ~/.local/share/man/man1/cronlens.1
+export PATH="$HOME/.local/bin:$PATH"
+export MANPATH="$HOME/.local/share/man:"
+```
 
-# Or system-wide install
+> **Note on `MANPATH`:** keep the trailing colon (`:`) so `man` searches `~/.local/share/man` first while preserving all system man paths.
+>
+> **Note on user-installed Python:** `cronlens` uses `#!/usr/bin/env python3`, so it automatically picks up a user-level `python3` (e.g., under `~/bin`, `~/.local/bin`, or `pyenv`) as long as its directory appears earlier in `PATH`. You can also invoke it explicitly with `/path/to/python3 ~/.local/bin/cronlens`.
+
+After reloading your shell (`source ~/.bash_profile`), both `cronlens` and `man cronlens` work without `sudo`.
+
+### Zero-Install (Drop-In Usage)
+
+If you do not want to modify `PATH` or `MANPATH` at all, copy `cronlens.py` anywhere in `$HOME` and run it directly:
+
+```bash
+python3 ~/cronlens.py
+man ./man/cronlens.1   # preview manual page without installing
+```
+
+### System-Wide Installation (Optional, Requires `sudo`)
+
+```bash
+sudo install -D -m 755 cronlens.py /usr/local/bin/cronlens
 sudo install -D -m 644 man/cronlens.1 /usr/local/share/man/man1/cronlens.1
 sudo mandb
-```
-
-You can also preview the man page directly without installing:
-
-```bash
-man ./man/cronlens.1
 ```
 
 ---
