@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./assets/logo.png" alt="cronlens — Read-Only Crontab TUI" width="640" />
+  <img src="https://raw.githubusercontent.com/melo70/cronlens/main/assets/logo.png" alt="cronlens — Read-Only Crontab TUI" width="640" />
 </p>
 
 <p align="center">
@@ -11,11 +11,12 @@
   <img src="https://img.shields.io/badge/dependencies-zero-a6e3a1?style=flat-square&labelColor=1e1e2e" alt="Zero Dependencies" />
   <img src="https://img.shields.io/badge/mode-read--only-89dceb?style=flat-square&labelColor=1e1e2e" alt="Read-Only" />
   <img src="https://img.shields.io/badge/license-GPL--3.0-f9e2af?style=flat-square&labelColor=1e1e2e" alt="License GPL-3.0" />
+  <a href="https://pypi.org/project/cronlens/"><img src="https://img.shields.io/pypi/v/cronlens?style=flat-square&color=fabd2f&labelColor=1e1e2e" alt="PyPI Version" /></a>
   <a href="https://github.com/melo70/cronlens/releases"><img src="https://img.shields.io/github/v/release/melo70/cronlens?style=flat-square&color=89b4fa&labelColor=1e1e2e" alt="Latest Release" /></a>
 </p>
 
 <p align="center">
-  <img src="./assets/demo.gif" alt="Interactive demo of cronlens showing navigation, detail modal, filtering, sorting, and theme cycling" width="800" />
+  <img src="https://raw.githubusercontent.com/melo70/cronlens/main/assets/demo.gif" alt="Interactive demo of cronlens showing navigation, detail modal, filtering, sorting, and theme cycling" width="800" />
 </p>
 
 ---
@@ -197,23 +198,23 @@ python3 -m unittest -v test_cronlens.py
 
 For a line-by-line walkthrough of the architecture, `curses` rendering, signal handling, and customization recipes:
 
-* **English**: [Code Guide (`code-guide-cronlens.md`)](./code-guide-cronlens.md)
-* **Italiano**: [Guida al codice (`guida-al-codice-cronlens.md`)](./guida-al-codice-cronlens.md)
+* **English**: [Code Guide (`code-guide-cronlens.md`)](https://github.com/melo70/cronlens/blob/main/code-guide-cronlens.md)
+* **Italiano**: [Guida al codice (`guida-al-codice-cronlens.md`)](https://github.com/melo70/cronlens/blob/main/guida-al-codice-cronlens.md)
 
 For the static security audit report, severity breakdown, and applied remediations:
 
-* **English**: [Security Audit (`SECURITY_AUDIT.md`)](./SECURITY_AUDIT.md)
-* **Italiano**: [Security Audit (`SECURITY_AUDIT.it.md`)](./SECURITY_AUDIT.it.md)
+* **English**: [Security Audit (`SECURITY_AUDIT.md`)](https://github.com/melo70/cronlens/blob/main/SECURITY_AUDIT.md)
+* **Italiano**: [Security Audit (`SECURITY_AUDIT.it.md`)](https://github.com/melo70/cronlens/blob/main/SECURITY_AUDIT.it.md)
 
 For offline Unix/Linux reference:
 
-* **Manual page**: [`man/cronlens.1`](./man/cronlens.1) (`man ./man/cronlens.1`)
+* **Manual page**: [`man/cronlens.1`](https://github.com/melo70/cronlens/blob/main/man/cronlens.1) (`man ./man/cronlens.1`)
 
 ---
 
 ## Changelog
 
-See [CHANGELOG.md](./CHANGELOG.md) for the full version history.
+See [CHANGELOG.md](https://github.com/melo70/cronlens/blob/main/CHANGELOG.md) for the full version history.
 
 ---
 
@@ -221,7 +222,7 @@ See [CHANGELOG.md](./CHANGELOG.md) for the full version history.
 
 Created by **Carmelo Gargano** (`melo70`).
 
-This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see the [LICENSE](./LICENSE) file for details.
+This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see the [LICENSE](https://github.com/melo70/cronlens/blob/main/LICENSE) file for details.
 
 ---
 
