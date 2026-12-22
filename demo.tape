@@ -55,7 +55,13 @@ Sleep 700ms
 Escape
 Sleep 700ms
 
-# 4. Toggle 5-field cron view (f) and raw command view (r)
+# 4. Inspect crontab environment variables modal (e)
+Type "e"
+Sleep 1.8s
+Escape
+Sleep 600ms
+
+# 5. Toggle 5-field cron view (f) and raw command view (r)
 Type "f"
 Sleep 1.3s
 Type "r"
@@ -65,7 +71,7 @@ Sleep 600ms
 Type "f"
 Sleep 700ms
 
-# 5. Cycle sort order (s: original -> time -> directory)
+# 6. Cycle sort order (s: original -> time -> directory)
 Type "s"
 Sleep 1.1s
 Type "s"
@@ -73,7 +79,7 @@ Sleep 1.1s
 Type "s"
 Sleep 700ms
 
-# 6. Interactive filter (/)
+# 7. Interactive filter (/)
 Type "/"
 Sleep 300ms
 Type "ksh"

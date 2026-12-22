@@ -28,3 +28,8 @@ Thumbs.db
 # Local temporary / runtime config files
 .cronlens.*.tmp
 .cronlens.ini
+
+# Python packaging & distribution builds
+build/
+dist/
+*.egg-info/

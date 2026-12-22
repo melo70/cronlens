@@ -1,0 +1,61 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cronlens"
+version = "1.1.0"
+description = "Minimal, zero-dependency, read-only curses TUI viewer for crontab."
+readme = "README.md"
+requires-python = ">=3.7"
+license = { text = "GPL-3.0-or-later" }
+authors = [
+    { name = "Carmelo Gargano" },
+]
+keywords = [
+    "crontab",
+    "cron",
+    "tui",
+    "curses",
+    "cli",
+    "linux",
+    "sysadmin",
+    "terminal",
+    "zero-dependencies",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console :: Curses",
+    "Intended Audience :: System Administrators",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Operating System :: Unix",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.7",
+    "Programming Language :: Python :: 3.8",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: System :: Systems Administration",
+    "Topic :: Utilities",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/melo70/cronlens"
+Repository = "https://github.com/melo70/cronlens"
+Issues = "https://github.com/melo70/cronlens/issues"
+Changelog = "https://github.com/melo70/cronlens/blob/main/CHANGELOG.md"
+
+[project.scripts]
+cronlens = "cronlens:main"
+
+[tool.setuptools]
+py-modules = ["cronlens"]
+
+[tool.setuptools.data-files]
+"share/man/man1" = ["man/cronlens.1"]
