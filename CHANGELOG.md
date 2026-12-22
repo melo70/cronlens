@@ -2,7 +2,7 @@
 
 All notable changes to **cronlens** (formerly `cron_pretty_curses`) are documented in this file.
 
-## [Unreleased / v1.1] - 2026-12-20
+## [v1.1.0] - 2026-12-22
 
 ### Added
 - **INI Configuration File (`config.ini`)**: Added zero-dependency support (`configparser`) for persistent user preferences at `~/.config/cronlens/config.ini` (respecting `$XDG_CONFIG_HOME`, with fallback to `~/.cronlens.ini`).

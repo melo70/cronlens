@@ -1,8 +1,18 @@
-# cronlens
+<p align="center">
+  <img src="./assets/logo.png" alt="cronlens — Read-Only Crontab TUI" width="640" />
+</p>
 
-A zero-dependency, read-only terminal UI (`curses`) to inspect, filter, sort, and explore `crontab` jobs cleanly.
+<p align="center">
+  <strong>A zero-dependency, read-only terminal UI (<code>curses</code>) to inspect, filter, sort, and audit <code>crontab</code> jobs cleanly.</strong>
+</p>
 
-`crontab` · `cron` · `tui` · `curses` · `python` · `cli` · `linux` · `sysadmin` · `terminal` · `zero-dependencies`
+<p align="center">
+  <img src="https://img.shields.io/badge/python-3.7%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.7+" />
+  <img src="https://img.shields.io/badge/dependencies-zero-a6e3a1?style=flat-square&labelColor=1e1e2e" alt="Zero Dependencies" />
+  <img src="https://img.shields.io/badge/mode-read--only-89dceb?style=flat-square&labelColor=1e1e2e" alt="Read-Only" />
+  <img src="https://img.shields.io/badge/license-GPL--3.0-f9e2af?style=flat-square&labelColor=1e1e2e" alt="License GPL-3.0" />
+  <a href="https://github.com/melo70/cronlens/releases"><img src="https://img.shields.io/github/v/release/melo70/cronlens?style=flat-square&color=89b4fa&labelColor=1e1e2e" alt="Latest Release" /></a>
+</p>
 
 <p align="center">
   <img src="./assets/demo.gif" alt="Interactive demo of cronlens showing navigation, detail modal, filtering, sorting, and theme cycling" width="800" />
