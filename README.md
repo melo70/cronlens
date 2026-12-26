@@ -198,13 +198,18 @@ python3 -m unittest -v test_cronlens.py
 
 For a line-by-line walkthrough of the architecture, `curses` rendering, signal handling, and customization recipes:
 
-* **English**: [Code Guide (`code-guide-cronlens.md`)](https://github.com/melo70/cronlens/blob/main/code-guide-cronlens.md)
-* **Italiano**: [Guida al codice (`guida-al-codice-cronlens.md`)](https://github.com/melo70/cronlens/blob/main/guida-al-codice-cronlens.md)
+* **English**: [Code Guide (`docs/code-guide-cronlens.md`)](https://github.com/melo70/cronlens/blob/main/docs/code-guide-cronlens.md)
+* **Italiano**: [Guida al codice (`docs/guida-al-codice-cronlens.md`)](https://github.com/melo70/cronlens/blob/main/docs/guida-al-codice-cronlens.md)
 
 For the static security audit report, severity breakdown, and applied remediations:
 
-* **English**: [Security Audit (`SECURITY_AUDIT.md`)](https://github.com/melo70/cronlens/blob/main/SECURITY_AUDIT.md)
-* **Italiano**: [Security Audit (`SECURITY_AUDIT.it.md`)](https://github.com/melo70/cronlens/blob/main/SECURITY_AUDIT.it.md)
+* **English**: [Security Audit (`docs/SECURITY_AUDIT.md`)](https://github.com/melo70/cronlens/blob/main/docs/SECURITY_AUDIT.md)
+* **Italiano**: [Security Audit (`docs/SECURITY_AUDIT.it.md`)](https://github.com/melo70/cronlens/blob/main/docs/SECURITY_AUDIT.it.md)
+
+For the post-`v1.1.0` code review, open findings, and prioritized improvement plan:
+
+* **English**: [Code Review (`docs/CODE_REVIEW.md`)](https://github.com/melo70/cronlens/blob/main/docs/CODE_REVIEW.md)
+* **Italiano**: [Code Review (`docs/CODE_REVIEW.it.md`)](https://github.com/melo70/cronlens/blob/main/docs/CODE_REVIEW.it.md)
 
 For offline Unix/Linux reference:
 
@@ -214,7 +219,7 @@ For offline Unix/Linux reference:
 
 ## Changelog
 
-See [CHANGELOG.md](https://github.com/melo70/cronlens/blob/main/CHANGELOG.md) for the full version history.
+See [docs/CHANGELOG.md](https://github.com/melo70/cronlens/blob/main/docs/CHANGELOG.md) for the full version history.
 
 ---
 

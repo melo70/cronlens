@@ -9,7 +9,7 @@
 # the Free Software Foundation, either version 3 of the License, or
 # (at your option) any later version.
 #
-# See LICENSE for the full license text and CHANGELOG.md for version history.
+# See LICENSE for the full license text and docs/CHANGELOG.md for version history.
 """
 cronlens.py - Minimal, zero-dependency curses TUI viewer for crontab.
 

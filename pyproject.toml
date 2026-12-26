@@ -49,7 +49,7 @@ dependencies = []
 Homepage = "https://github.com/melo70/cronlens"
 Repository = "https://github.com/melo70/cronlens"
 Issues = "https://github.com/melo70/cronlens/issues"
-Changelog = "https://github.com/melo70/cronlens/blob/main/CHANGELOG.md"
+Changelog = "https://github.com/melo70/cronlens/blob/main/docs/CHANGELOG.md"
 
 [project.scripts]
 cronlens = "cronlens:main"
