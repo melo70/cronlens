@@ -337,10 +337,18 @@ colore (utile dopo il cambio profilo su client SSH).
 Esce da
 .BR cronlens .
 .SH CONFIGURAZIONE
-Le preferenze vengono salvate in un file INI nella sezione
-.BR [ui] .
+Le preferenze vengono salvate in un file INI articolato in tre sezioni:
+.BR [ui] ,
+.BR [backup]
+e
+.BR [audit] .
 L'ordine di precedenza è:
 .IR "default < config.ini < flag CLI" .
+Vedere
+.BR cronlens (5)
+e
+.I sample_config.ini
+per il riferimento completo di tutte le chiavi.
 .PP
 .RS
 .nf
@@ -351,6 +359,17 @@ borders = auto
 view = compact
 raw = false
 sort = time
+mouse = true
+
+[backup]
+# dir = ~/.local/state/cronlens/backups
+keep = 50
+
+[audit]
+# log_file = ~/.local/state/cronlens/audit.log
+enabled = true
+max_bytes = 5242880
+verbose = false
 .fi
 .RE
 .PP
@@ -390,6 +409,19 @@ Uno tra
 .BR directory
 o
 .BR dir .
+.TP
+.B mouse
+Booleano
+.RB ( true " / " false ).
+.PP
+Per
+.B [backup]
+.RI ( dir ", " keep )
+e
+.B [audit]
+.RI ( log_file ", " enabled ", " max_bytes ", " verbose ),
+vedere
+.BR cronlens (5).
 .SH AMBIENTE
 .TP
 .B XDG_CONFIG_HOME
@@ -471,6 +503,7 @@ Scritto da Carmelo Gargano (melo70).
 Rilasciato sotto licenza GNU General Public License v3.0 o successiva
 (GPL-3.0-or-later).
 .SH VEDERE ANCHE
+.BR cronlens (5),
 .BR crontab (1),
 .BR crontab (5),
 .BR cron (8)

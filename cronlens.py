@@ -571,11 +571,25 @@ class ConfigStore:
         borders_out = config.borders if config.borders in cls.VALID_BORDERS else "auto"
         mouse_out = "true" if config.mouse else "false"
 
-        base = (
+        backup_dir_line = (
+            f"dir = {config.backup_dir}"
+            if config.backup_dir
+            else "# dir = ~/.local/state/cronlens/backups"
+        )
+        audit_log_line = (
+            f"log_file = {config.audit_log_file}"
+            if config.audit_log_file
+            else "# log_file = ~/.local/state/cronlens/audit.log"
+        )
+        audit_enabled_out = "true" if config.audit_enabled else "false"
+        audit_verbose_out = "true" if config.audit_verbose else "false"
+
+        return (
             "# cronlens configuration file\n"
-            "# Priority: defaults < config.ini < CLI flags\n\n"
+            "# Priority: defaults < config.ini < CLI flags\n"
+            "# Full reference: man 5 cronlens\n\n"
             "[ui]\n"
-            "# Color theme name (e.g. Classic, Ocean, Nord, Dracula, Gruvbox, Solarized)\n"
+            "# Color theme name (run 'cronlens --list-themes' to see all 18 palettes)\n"
             f"theme = {config.theme}\n\n"
             "# Enable colors on startup (true / false)\n"
             f"color = {color_out}\n\n"
@@ -588,26 +602,22 @@ class ConfigStore:
             "# Initial sort order: original | time | directory\n"
             f"sort = {sort_out}\n\n"
             "# Enable mouse click & wheel support in TUI (true / false)\n"
-            f"mouse = {mouse_out}\n"
+            f"mouse = {mouse_out}\n\n"
+            "[backup]\n"
+            "# Directory for Git-free SHA-256 crontab snapshots (default: $XDG_STATE_HOME/cronlens/backups)\n"
+            f"{backup_dir_line}\n\n"
+            "# Maximum snapshots to retain (0 = unlimited, default: 50)\n"
+            f"keep = {max(0, config.backup_keep)}\n\n"
+            "[audit]\n"
+            "# Path to persistent append-only audit log (default: $XDG_STATE_HOME/cronlens/audit.log)\n"
+            f"{audit_log_line}\n\n"
+            "# Enable audit logging (true / false)\n"
+            f"enabled = {audit_enabled_out}\n\n"
+            "# Rotate audit log when file size reaches max_bytes (0 = no rotation, default: 5 MiB)\n"
+            f"max_bytes = {max(0, config.audit_max_bytes)}\n\n"
+            "# Also record interactive UI toggles (view/raw) in the audit log (true / false)\n"
+            f"verbose = {audit_verbose_out}\n"
         )
-        if config.backup_dir or config.backup_keep != 50:
-            base += "\n[backup]\n"
-            if config.backup_dir:
-                base += f"dir = {config.backup_dir}\n"
-            base += f"keep = {max(0, config.backup_keep)}\n"
-        if (
-            config.audit_log_file
-            or not config.audit_enabled
-            or config.audit_max_bytes != 5 * 1024 * 1024
-            or config.audit_verbose
-        ):
-            base += "\n[audit]\n"
-            if config.audit_log_file:
-                base += f"log_file = {config.audit_log_file}\n"
-            base += f"enabled = {'true' if config.audit_enabled else 'false'}\n"
-            base += f"max_bytes = {max(0, config.audit_max_bytes)}\n"
-            base += f"verbose = {'true' if config.audit_verbose else 'false'}\n"
-        return base
 
     @classmethod
     def save(cls, config: AppConfig) -> tuple[bool, str]:

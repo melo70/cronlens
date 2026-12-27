@@ -147,11 +147,11 @@ python3 cronlens.py --version             # Print version and exit
 
 You can save your preferred startup settings in `~/.config/cronlens/config.ini` (respects `$XDG_CONFIG_HOME`, or falls back to `~/.cronlens.ini`).
 
-The easiest way to create it is to adjust your view, sort order, and theme inside `cronlens` and press **`w`** to save your current preferences automatically. You can also edit it manually:
+The easiest way to create it is to adjust your view, sort order, and theme inside `cronlens` and press **`w`** to save your current preferences automatically. You can also copy [`sample_config.ini`](https://github.com/melo70/cronlens/blob/main/sample_config.ini) and edit it manually (full reference in `man 5 cronlens`):
 
 ```ini
 [ui]
-# Color theme name (e.g. Classic, Ocean, Nord, Dracula, Gruvbox, Solarized)
+# Color theme name (run 'cronlens --list-themes' to see all 18 palettes)
 theme = Nord
 
 # Enable colors on startup (true / false)
@@ -168,6 +168,21 @@ raw = false
 
 # Initial sort order: original | time | directory
 sort = time
+
+# Enable mouse click & wheel support in TUI (true / false)
+mouse = true
+
+[backup]
+# Directory for Git-free SHA-256 crontab snapshots (default: ~/.local/state/cronlens/backups)
+# dir = ~/.local/state/cronlens/backups
+keep = 50
+
+[audit]
+# Path to persistent append-only audit log (default: ~/.local/state/cronlens/audit.log)
+# log_file = ~/.local/state/cronlens/audit.log
+enabled = true
+max_bytes = 5242880
+verbose = false
 ```
 
 **Precedence**: `defaults < config.ini < CLI flags` (CLI options always override the config file for one-off runs).
@@ -235,8 +250,9 @@ For the incremental improvement checklist and planned features:
 
 For offline Unix/Linux reference:
 
-* **English**: [`man/cronlens.1`](https://github.com/melo70/cronlens/blob/main/man/cronlens.1) (`man ./man/cronlens.1`)
-* **Italiano**: [`man/it/cronlens.1`](https://github.com/melo70/cronlens/blob/main/man/it/cronlens.1) (`man ./man/it/cronlens.1`)
+* **English (`cronlens(1)` & `cronlens(5)`)**: [`man/cronlens.1`](https://github.com/melo70/cronlens/blob/main/man/cronlens.1) · [`man/cronlens.5`](https://github.com/melo70/cronlens/blob/main/man/cronlens.5) (`man ./man/cronlens.1`, `man ./man/cronlens.5`)
+* **Italiano (`cronlens(1)` & `cronlens(5)`)**: [`man/it/cronlens.1`](https://github.com/melo70/cronlens/blob/main/man/it/cronlens.1) · [`man/it/cronlens.5`](https://github.com/melo70/cronlens/blob/main/man/it/cronlens.5) (`man ./man/it/cronlens.1`, `man ./man/it/cronlens.5`)
+* **Sample configuration**: [`sample_config.ini`](https://github.com/melo70/cronlens/blob/main/sample_config.ini)
 
 ---
 

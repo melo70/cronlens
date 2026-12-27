@@ -1938,6 +1938,41 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
             app._handle_mouse_event(0, 0, b1_click, 1, 10)
             self.assertFalse(app.show_backup_modal)
 
+    def test_sample_config_ini_and_full_section_serialization(self) -> None:
+        sample_ini = os.path.join(os.path.dirname(__file__), "sample_config.ini")
+        err_buf = io.StringIO()
+        with mock.patch.object(sys, "stderr", err_buf):
+            cfg = ConfigStore.load(sample_ini)
+        self.assertEqual(err_buf.getvalue(), "")
+        self.assertEqual(cfg.theme, "Nord")
+        self.assertTrue(cfg.color)
+        self.assertEqual(cfg.borders, "auto")
+        self.assertFalse(cfg.full_cron)
+        self.assertFalse(cfg.raw)
+        self.assertEqual(cfg.sort, "original")
+        self.assertTrue(cfg.mouse)
+        self.assertEqual(cfg.backup_dir, "")
+        self.assertEqual(cfg.backup_keep, 50)
+        self.assertEqual(cfg.audit_log_file, "")
+        self.assertTrue(cfg.audit_enabled)
+        self.assertEqual(cfg.audit_max_bytes, 5 * 1024 * 1024)
+        self.assertFalse(cfg.audit_verbose)
+
+        # Saving default AppConfig always includes [ui], [backup], and [audit]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out_ini = os.path.join(tmpdir, "generated.ini")
+            ok, _ = ConfigStore.save(AppConfig(config_path=out_ini))
+            self.assertTrue(ok)
+            with open(out_ini, "r", encoding="utf-8") as fh:
+                raw = fh.read()
+            self.assertIn("[ui]", raw)
+            self.assertIn("[backup]", raw)
+            self.assertIn("[audit]", raw)
+            self.assertIn("mouse = true", raw)
+            reloaded = ConfigStore.load(out_ini)
+            self.assertEqual(reloaded.backup_dir, "")
+            self.assertEqual(reloaded.audit_log_file, "")
+
 
 if __name__ == "__main__":
     unittest.main()

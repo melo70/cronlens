@@ -338,11 +338,18 @@ changing SSH terminal profiles).
 Quit
 .BR cronlens .
 .SH CONFIGURATION
-Preferences are stored in an INI file under the
-.B [ui]
-section.
+Preferences are stored in an INI file with three sections:
+.BR [ui] ,
+.BR [backup] ,
+and
+.BR [audit] .
 Precedence order is:
 .IR "defaults < config.ini < CLI flags" .
+See
+.BR cronlens (5)
+and
+.I sample_config.ini
+for the complete specification of every key.
 .PP
 .RS
 .nf
@@ -353,6 +360,17 @@ borders = auto
 view = compact
 raw = false
 sort = time
+mouse = true
+
+[backup]
+# dir = ~/.local/state/cronlens/backups
+keep = 50
+
+[audit]
+# log_file = ~/.local/state/cronlens/audit.log
+enabled = true
+max_bytes = 5242880
+verbose = false
 .fi
 .RE
 .PP
@@ -392,6 +410,19 @@ One of
 .BR directory ,
 or
 .BR dir .
+.TP
+.B mouse
+Boolean
+.RB ( true " / " false ).
+.PP
+For
+.B [backup]
+.RI ( dir ", " keep )
+and
+.B [audit]
+.RI ( log_file ", " enabled ", " max_bytes ", " verbose ),
+see
+.BR cronlens (5).
 .SH ENVIRONMENT
 .TP
 .B XDG_CONFIG_HOME
@@ -462,6 +493,7 @@ Written by Carmelo Gargano (melo70).
 .SH LICENSE
 Licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later).
 .SH SEE ALSO
+.BR cronlens (5),
 .BR crontab (1),
 .BR crontab (5),
 .BR cron (8)

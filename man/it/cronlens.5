@@ -1,0 +1,268 @@
+.TH CRONLENS 5 "Dicembre 2026" "cronlens 1.8.0" "Formati di File"
+.SH NOME
+cronlens \- formato del file di configurazione di cronlens (config.ini)
+.SH SINOSSI
+.I ~/.config/cronlens/config.ini
+.br
+.I $XDG_CONFIG_HOME/cronlens/config.ini
+.br
+.I ~/.cronlens.ini
+.SH DESCRIZIONE
+.BR cronlens (1)
+legge le preferenze utente persistenti, le impostazioni dell'archivio backup e
+le opzioni di audit logging da un file INI standard analizzato con
+.B configparser
+.RB ( interpolation=None ).
+.PP
+È possibile generare automaticamente un file di configurazione completo e
+commentato regolando le preferenze dentro
+.B cronlens
+e premendo
+.BR w ,
+oppure copiando
+.I sample_config.ini
+dal repository in
+.IR ~/.config/cronlens/config.ini .
+.SH RISOLUZIONE PERCORSI E PRECEDENZA
+Il percorso del file di configurazione viene risolto in questo ordine:
+.IP 1. 4
+Percorso esplicito passato con
+.BI \-\-config " PERCORSO"
+(esce con codice 1 se il file non esiste).
+.IP 2. 4
+.I $XDG_CONFIG_HOME/cronlens/config.ini
+quando
+.B XDG_CONFIG_HOME
+è impostata su un percorso
+.I assoluto
+(i percorsi relativi sono ignorati secondo la specifica XDG Base Directory).
+.IP 3. 4
+.I ~/.config/cronlens/config.ini
+(posizione XDG predefinita).
+.IP 4. 4
+.I ~/.cronlens.ini
+(fallback legacy se il file XDG non esiste).
+.PP
+Le impostazioni seguono la regola di precedenza:
+.PP
+.RS
+.I default integrati < config.ini < flag CLI
+.RE
+.PP
+Ogni preferenza salvata in
+.I config.ini
+può essere sovrascritta per una singola esecuzione tramite il flag CLI
+corrispondente (inclusi i flag inversi
+.BR \-\-compact ,
+.BR \-\-clean ,
+.BR \-\-color ,
+.BR \-\-unicode
+e
+.BR \-\-no\-mouse ).
+.SH SEZIONI
+.SS [ui]
+Controlla aspetto, layout, ordinamento e supporto mouse della TUI.
+.TP
+.BI theme " = NOME"
+Nome della palette colori iniziale (case-insensitive, predefinito:
+.IR Classic ).
+Eseguire
+.B "cronlens \-\-list\-themes"
+per visualizzare l'anteprima di tutte le 18 palette (12 universali a 8 colori
+e 6 estese a 256 colori).
+Override CLI:
+.BI \-\-theme " NOME" .
+.TP
+.BI color " = true | false"
+Abilita o disabilita i colori all'avvio (predefinito:
+.BR true ).
+Override CLI:
+.BR \-\-color " / " \-\-no\-color .
+.TP
+.BI borders " = auto | ascii | unicode"
+Stile dei bordi (predefinito:
+.BR auto ).
+.B auto
+seleziona Unicode sui locale UTF-8 e puro ASCII
+.RB ( +\-| ,
+.BR Up/Dn ,
+.BR ... )
+sui locale C/POSIX/legacy.
+Override CLI:
+.BR \-\-ascii " / " \-\-unicode .
+.TP
+.BI view " = compact | full"
+Layout iniziale della tabella (predefinito:
+.BR compact ).
+Alias accettati per
+.BR full :
+.BR full\-cron ,
+.BR 5\-fields .
+Override CLI:
+.BR \-\-compact " / " \-\-full\-cron .
+.TP
+.BI raw " = true | false"
+Con
+.B false
+(predefinito) separa
+.IR .bash_profile ,
+.B cd
+e redirect in colonne strutturate.
+Con
+.B true
+mostra i comandi cron grezzi.
+Override CLI:
+.BR \-\-raw " / " \-\-clean .
+.TP
+.BI sort " = original | time | directory"
+Ordine iniziale dei job (predefinito:
+.BR original ;
+accetta anche l'alias
+.B dir
+per
+.BR directory ).
+Override CLI:
+.BI \-\-sort " MODO" .
+.TP
+.BI mouse " = true | false"
+Abilita o disabilita la cattura di click e rotellina nella TUI (predefinito:
+.BR true ).
+Impostare
+.B false
+se si preferisce la selezione testo nativa del terminale via SSH senza premere
+.BR Shift .
+Override CLI:
+.BR \-\-mouse " / " \-\-no\-mouse .
+.SS [backup]
+Controlla l'archivio locale di snapshot della crontab (senza Git, verificato
+con SHA-256).
+.TP
+.BI dir " = PERCORSO"
+Directory in cui salvare gli snapshot immutabili
+.I <id>.cron
+e
+.IR <id>.json .
+Predefinito se omesso:
+.I $XDG_STATE_HOME/cronlens/backups
+(oppure
+.IR ~/.local/state/cronlens/backups ).
+Override CLI:
+.BI \-\-backup\-dir " PERCORSO" .
+.TP
+.BI keep " = N"
+Numero massimo di snapshot da conservare (predefinito:
+.BR 50 ).
+Gli snapshot più vecchi oltre
+.I N
+vengono rimossi automaticamente alla creazione di un nuovo backup.
+Impostare
+.B 0
+per conservazione illimitata.
+Override CLI:
+.BI \-\-backup\-keep " N" .
+.SS [audit]
+Controlla l'audit logging persistente in sola aggiunta delle operazioni utente,
+backup, diff e recovery.
+.TP
+.BI log_file " = PERCORSO"
+Percorso del file di audit log.
+Predefinito se omesso:
+.I $XDG_STATE_HOME/cronlens/audit.log
+(oppure
+.IR ~/.local/state/cronlens/audit.log ).
+Override CLI:
+.BI \-\-log\-file " PERCORSO" .
+.TP
+.BI enabled " = true | false"
+Abilita o disabilita l'audit logging persistente (predefinito:
+.BR true ).
+Override CLI:
+.BR \-\-no\-log .
+.TP
+.BI max_bytes " = N"
+Ruota automaticamente il file di log al raggiungimento di
+.I N
+byte (predefinito:
+.BR 5242880 ,
+cioè 5 MiB; conserva fino a 3 file ruotati:
+.IR .1 ", " .2 ", " .3 ).
+Impostare
+.B 0
+per disabilitare la rotazione.
+.TP
+.BI verbose " = true | false"
+Con
+.B true
+(predefinito:
+.BR false )
+registra nel log anche i cambi interattivi vista/raw in TUI oltre a backup,
+diff, restore, export JSON, salvataggio configurazione e sessioni.
+.SH SICUREZZA E PERMESSI
+.IP \(bu 3
+I file di configurazione oltre
+.B 1 MiB
+vengono rifiutati per evitare esaurimento di memoria (OOM).
+.IP \(bu 3
+Il salvataggio con
+.B w
+crea le directory padre con permessi
+.B 0700
+e scrive atomicamente tramite file temporaneo
+.B 0600
+.RB ( fsync " + " os.replace ).
+.IP \(bu 3
+I percorsi symlink vengono rifiutati esplicitamente per
+.IR config.ini ,
+gli snapshot di backup e
+.IR audit.log .
+.IP \(bu 3
+Valori non validi o malformati ripiegano in sicurezza sui default integrati
+emettendo un avviso sanitizzato su
+.IR stderr .
+.SH ESEMPI
+File di configurazione completo di esempio:
+.PP
+.RS
+.nf
+[ui]
+theme = Nord
+color = true
+borders = auto
+view = compact
+raw = false
+sort = time
+mouse = true
+
+[backup]
+# dir = ~/.local/state/cronlens/backups
+keep = 50
+
+[audit]
+# log_file = ~/.local/state/cronlens/audit.log
+enabled = true
+max_bytes = 5242880
+verbose = false
+.fi
+.RE
+.PP
+Provare una configurazione personalizzata senza sovrascrivere quella
+predefinita:
+.PP
+.RS
+.nf
+cronlens \-\-config ./sample_config.ini sample_crontab.txt
+.fi
+.RE
+.SH AMBIENTE
+.TP
+.B XDG_CONFIG_HOME
+Directory base assoluta per
+.IR config.ini .
+.TP
+.B XDG_STATE_HOME
+Directory base assoluta per gli snapshot di backup e
+.IR audit.log .
+.SH VEDERE ANCHE
+.BR cronlens (1),
+.BR crontab (1),
+.BR crontab (5)

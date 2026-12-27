@@ -1,0 +1,267 @@
+.TH CRONLENS 5 "December 2026" "cronlens 1.8.0" "File Formats"
+.SH NAME
+cronlens \- configuration file format for cronlens (config.ini)
+.SH SYNOPSIS
+.I ~/.config/cronlens/config.ini
+.br
+.I $XDG_CONFIG_HOME/cronlens/config.ini
+.br
+.I ~/.cronlens.ini
+.SH DESCRIPTION
+.BR cronlens (1)
+reads persistent user preferences, backup storage settings, and audit logging
+options from a standard INI file parsed with Python's
+.B configparser
+.RB ( interpolation=None ).
+.PP
+You can generate a well-commented configuration file automatically by
+adjusting your preferences inside
+.B cronlens
+and pressing
+.BR w ,
+or by copying
+.I sample_config.ini
+from the repository into
+.IR ~/.config/cronlens/config.ini .
+.SH FILE RESOLUTION AND PRECEDENCE
+Configuration paths are resolved in the following order:
+.IP 1. 4
+Explicit path passed via
+.BI \-\-config " PATH"
+(exits with status 1 if the file does not exist).
+.IP 2. 4
+.I $XDG_CONFIG_HOME/cronlens/config.ini
+when
+.B XDG_CONFIG_HOME
+is set to an
+.I absolute
+path (relative values are ignored per the XDG Base Directory Specification).
+.IP 3. 4
+.I ~/.config/cronlens/config.ini
+(default XDG location).
+.IP 4. 4
+.I ~/.cronlens.ini
+(legacy fallback if the XDG file does not exist).
+.PP
+Settings are merged with the strict precedence rule:
+.PP
+.RS
+.I built\-in defaults < config.ini < CLI flags
+.RE
+.PP
+Any preference stored in
+.I config.ini
+can be overridden for a single run via its matching CLI flag (including
+inverse flags such as
+.BR \-\-compact ,
+.BR \-\-clean ,
+.BR \-\-color ,
+.BR \-\-unicode ,
+and
+.BR \-\-no\-mouse ).
+.SH SECTIONS
+.SS [ui]
+Controls the interactive TUI appearance, layout, sorting, and mouse input.
+.TP
+.BI theme " = NAME"
+Startup color palette name (case-insensitive, default:
+.IR Classic ).
+Run
+.B "cronlens \-\-list\-themes"
+to preview all 18 built-in palettes (12 universal 8-color themes and 6
+extended 256-color themes).
+CLI override:
+.BI \-\-theme " NAME" .
+.TP
+.BI color " = true | false"
+Enable or disable terminal colors on startup (default:
+.BR true ).
+CLI override:
+.BR \-\-color " / " \-\-no\-color .
+.TP
+.BI borders " = auto | ascii | unicode"
+Box-drawing style (default:
+.BR auto ).
+.B auto
+selects Unicode on UTF-8 locales and pure ASCII
+.RB ( +\-| ,
+.BR Up/Dn ,
+.BR ... )
+on C/POSIX/legacy locales.
+CLI override:
+.BR \-\-ascii " / " \-\-unicode .
+.TP
+.BI view " = compact | full"
+Initial table layout (default:
+.BR compact ).
+Aliases accepted for
+.BR full :
+.BR full\-cron ,
+.BR 5\-fields .
+CLI override:
+.BR \-\-compact " / " \-\-full\-cron .
+.TP
+.BI raw " = true | false"
+When
+.BR false
+(default), strips leading
+.IR .bash_profile ,
+.BR cd ,
+and trailing output redirects into structured columns.
+When
+.BR true ,
+shows uncleaned cron commands.
+CLI override:
+.BR \-\-raw " / " \-\-clean .
+.TP
+.BI sort " = original | time | directory"
+Initial sort order (default:
+.BR original ;
+alias
+.B dir
+accepted for
+.BR directory ).
+CLI override:
+.BI \-\-sort " MODE" .
+.TP
+.BI mouse " = true | false"
+Enable or disable TUI mouse click and wheel capture (default:
+.BR true ).
+Set to
+.B false
+if you prefer native terminal text selection over SSH without holding
+.BR Shift .
+CLI override:
+.BR \-\-mouse " / " \-\-no\-mouse .
+.SS [backup]
+Controls the local, Git-free SHA-256 crontab snapshot store.
+.TP
+.BI dir " = PATH"
+Directory where immutable
+.I <id>.cron
+and
+.I <id>.json
+snapshots are saved.
+Default when omitted:
+.I $XDG_STATE_HOME/cronlens/backups
+(or
+.IR ~/.local/state/cronlens/backups ).
+CLI override:
+.BI \-\-backup\-dir " PATH" .
+.TP
+.BI keep " = N"
+Maximum number of snapshots to retain (default:
+.BR 50 ).
+Oldest snapshots beyond
+.I N
+are pruned automatically after creating a new backup.
+Set to
+.B 0
+for unlimited retention.
+CLI override:
+.BI \-\-backup\-keep " N" .
+.SS [audit]
+Controls persistent append-only audit logging of user, backup, diff, and
+recovery operations.
+.TP
+.BI log_file " = PATH"
+Path to the audit log file.
+Default when omitted:
+.I $XDG_STATE_HOME/cronlens/audit.log
+(or
+.IR ~/.local/state/cronlens/audit.log ).
+CLI override:
+.BI \-\-log\-file " PATH" .
+.TP
+.BI enabled " = true | false"
+Enable or disable persistent audit logging (default:
+.BR true ).
+CLI override:
+.BR \-\-no\-log .
+.TP
+.BI max_bytes " = N"
+Rotate the audit log automatically when file size reaches
+.I N
+bytes (default:
+.BR 5242880 ,
+i.e. 5 MiB; keeps up to 3 rotated files:
+.IR .1 ", " .2 ", " .3 ).
+Set to
+.B 0
+to disable rotation.
+.TP
+.BI verbose " = true | false"
+When
+.B true
+(default:
+.BR false ),
+also logs interactive TUI view/raw toggles in addition to backup, diff,
+restore, JSON export, config save, and session events.
+.SH SECURITY AND PERMISSIONS
+.IP \(bu 3
+Configuration files larger than
+.B 1 MiB
+are rejected to prevent OOM on malformed inputs.
+.IP \(bu 3
+Saving with
+.B w
+creates parent directories with mode
+.B 0700
+and writes atomically via a temporary file with mode
+.B 0600
+.RB ( fsync " + " os.replace ).
+.IP \(bu 3
+Symlink targets are explicitly rejected for
+.IR config.ini ,
+backup snapshots, and
+.IR audit.log .
+.IP \(bu 3
+Invalid or malformed values fall back safely to built-in defaults with a
+sanitized warning on
+.IR stderr .
+.SH EXAMPLES
+Full example configuration file:
+.PP
+.RS
+.nf
+[ui]
+theme = Nord
+color = true
+borders = auto
+view = compact
+raw = false
+sort = time
+mouse = true
+
+[backup]
+# dir = ~/.local/state/cronlens/backups
+keep = 50
+
+[audit]
+# log_file = ~/.local/state/cronlens/audit.log
+enabled = true
+max_bytes = 5242880
+verbose = false
+.fi
+.RE
+.PP
+Test a custom configuration file without overwriting the default:
+.PP
+.RS
+.nf
+cronlens \-\-config ./sample_config.ini sample_crontab.txt
+.fi
+.RE
+.SH ENVIRONMENT
+.TP
+.B XDG_CONFIG_HOME
+Absolute base directory for
+.IR config.ini .
+.TP
+.B XDG_STATE_HOME
+Absolute base directory for default backup snapshots and
+.IR audit.log .
+.SH SEE ALSO
+.BR cronlens (1),
+.BR crontab (1),
+.BR crontab (5)
