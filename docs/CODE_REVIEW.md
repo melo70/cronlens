@@ -34,7 +34,7 @@ This review identifies **1 High-priority bug**, **2 Medium-priority issues**, **
 | REV-09 | Live filter does not search `cron_expression` in `5-fields` view | **Info** | UX | `CronEntry.matches_filter` | Resolved |
 | REV-10 | Known parser limitations (`shlex`, cron `%`, `.bash_profile`, `/etc/crontab`) | **Info** | Parsing | `CronParser` | Resolved |
 | REV-11 | Full filter/sort/width recomputation on every keypress | **Info** | Performance | `CronLensApp.run`, `_visible_entries` | Resolved |
-| REV-12 | Asymmetric CLI flags, silent `--theme` fallback, and bottom-right cell write | **Info** | CLI / Rendering | `main`, `_render_footer` | Partial |
+| REV-12 | Asymmetric CLI flags, silent `--theme` fallback, and bottom-right cell write | **Info** | CLI / Rendering | `main`, `_render_footer` | Resolved |
 
 ---
 

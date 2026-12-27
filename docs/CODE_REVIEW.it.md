@@ -34,7 +34,7 @@ Questa revisione individua **1 bug di priorità Alta**, **2 criticità di priori
 | REV-09 | Filtro live non include `cron_expression` in vista `5-fields` | **Info** | UX | `CronEntry.matches_filter` | Risolto |
 | REV-10 | Limiti noti del parser (`shlex`, `%` cron, `.bash_profile`, `/etc/crontab`) | **Info** | Parsing | `CronParser` | Risolto |
 | REV-11 | Ricalcolo completo di filtro/sort/larghezze a ogni tasto premuto | **Info** | Prestazioni | `CronLensApp.run`, `_visible_entries` | Risolto |
-| REV-12 | Flag CLI asimmetrici, fallback silenzioso `--theme` e scrittura bottom-right | **Info** | CLI / Rendering | `main`, `_render_footer` | Parziale |
+| REV-12 | Flag CLI asimmetrici, fallback silenzioso `--theme` e scrittura bottom-right | **Info** | CLI / Rendering | `main`, `_render_footer` | Risolto |
 
 ---
 

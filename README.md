@@ -123,10 +123,14 @@ crontab -l | python3 cronlens.py -
 
 # CLI options
 python3 cronlens.py --theme Nord          # Start with a specific color theme
-python3 cronlens.py --full-cron           # Start in 5-field cron view
-python3 cronlens.py --raw                 # Show uncleaned commands
-python3 cronlens.py --no-color            # Start in Black & White mode
-python3 cronlens.py --ascii               # Force ASCII borders (+-|)
+python3 cronlens.py --list-themes         # List all themes with live ANSI color preview
+python3 cronlens.py --full-cron           # Start in 5-field cron view (--compact to override)
+python3 cronlens.py --raw                 # Show uncleaned commands (--clean to override)
+python3 cronlens.py --no-color            # Start in Black & White mode (--color to override)
+python3 cronlens.py --ascii               # Force ASCII borders (--unicode to override)
+python3 cronlens.py --sort time           # Set initial sort (original | time | directory)
+python3 cronlens.py --json                # Export crontab as JSON (no TTY required)
+python3 cronlens.py --system /etc/crontab # Inspect 6-field system crontabs (USER column)
 python3 cronlens.py --config ./my.ini     # Use a custom config file
 python3 cronlens.py --version             # Print version and exit
 ```

@@ -18,8 +18,11 @@ Usage:
   python3 cronlens.py my_crontab.txt    # read from file
   crontab -l | python3 cronlens.py -    # read from stdin
   python3 cronlens.py --theme Nord      # start with a specific color theme
+  python3 cronlens.py --list-themes     # list themes with ANSI color preview
   python3 cronlens.py --no-color        # start in Black & White mode
   python3 cronlens.py --ascii           # use ASCII borders (+-|)
+  python3 cronlens.py --json            # export crontab as JSON (no TTY needed)
+  python3 cronlens.py --system /etc/crontab  # view 6-field system crontab
   python3 cronlens.py --config my.ini   # load/save a custom config file
   python3 cronlens.py --version         # print version and exit
 
@@ -47,6 +50,7 @@ from __future__ import annotations
 import argparse
 import configparser
 import curses
+import json
 import locale
 import os
 import re
@@ -60,7 +64,7 @@ import textwrap
 import threading
 from dataclasses import dataclass
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 
 # ---------------------------------------------------------------------------
@@ -98,6 +102,7 @@ class CronEntry:
     raw_line: str
     sort_time: tuple[int, int, str]
     comment: str = "-"
+    user: str = "-"
 
     @property
     def cron_expression(self) -> str:
@@ -122,14 +127,66 @@ class CronEntry:
             or query_lower in self.freq_label.lower()
             or query_lower in self.cron_expression.lower()
             or (self.comment != "-" and query_lower in self.comment.lower())
+            or (self.user != "-" and query_lower in self.user.lower())
         )
 
-    def row_cells(self, full_cron: bool, raw_mode: bool) -> list[str]:
+    def row_cells(
+        self, full_cron: bool, raw_mode: bool, show_user: bool = False
+    ) -> list[str]:
         dir_val = "-" if raw_mode else self.directory
         cmd_val = self.raw_cmd if raw_mode else self.script
         if full_cron:
+            if show_user:
+                return [
+                    self.minute,
+                    self.hour,
+                    self.dom,
+                    self.month,
+                    self.dow,
+                    self.user,
+                    dir_val,
+                    cmd_val,
+                ]
             return [self.minute, self.hour, self.dom, self.month, self.dow, dir_val, cmd_val]
+        if show_user:
+            return [self.ora_label, self.freq_label, self.user, dir_val, cmd_val]
         return [self.ora_label, self.freq_label, dir_val, cmd_val]
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "index": self.index,
+            "schedule": {
+                "expression": self.cron_expression,
+                "minute": self.minute,
+                "hour": self.hour,
+                "dom": self.dom,
+                "month": self.month,
+                "dow": self.dow,
+                "time_label": self.ora_label,
+                "frequency": self.freq_label,
+            },
+            "user": None if self.user == "-" else self.user,
+            "directory": None if self.directory == "-" else self.directory,
+            "script": self.script,
+            "executable": None if self.executable == "-" else self.executable,
+            "options": None if self.options == "-" else self.options,
+            "profile": None if self.profile == "-" else self.profile,
+            "redirect": None if self.redirect == "-" else self.redirect,
+            "comment": None if self.comment == "-" else self.comment,
+            "raw_cmd": self.raw_cmd,
+            "raw_line": self.raw_line,
+        }
+
+    @staticmethod
+    def sort_entries(entries: list[CronEntry], sort_mode: str) -> list[CronEntry]:
+        ordered = list(entries)
+        if sort_mode == "time":
+            ordered.sort(key=lambda e: (e.sort_time, e.index))
+        elif sort_mode == "directory":
+            ordered.sort(key=lambda e: (e.directory.lower(), e.sort_time, e.index))
+        else:
+            ordered.sort(key=lambda e: e.index)
+        return ordered
 
 
 @dataclass
@@ -198,8 +255,19 @@ class Theme:
             raw=curses.A_DIM,
         )
 
-    def cell_attrs(self, full_cron: bool) -> list[int]:
+    def cell_attrs(self, full_cron: bool, show_user: bool = False) -> list[int]:
         if full_cron:
+            if show_user:
+                return [
+                    self.time,
+                    self.time,
+                    self.freq,
+                    self.freq,
+                    self.freq,
+                    self.accent,
+                    self.directory,
+                    self.command,
+                ]
             return [
                 self.time,
                 self.time,
@@ -209,6 +277,8 @@ class Theme:
                 self.directory,
                 self.command,
             ]
+        if show_user:
+            return [self.time, self.freq, self.accent, self.directory, self.command]
         return [self.time, self.freq, self.directory, self.command]
 
 
@@ -474,32 +544,34 @@ class CrontabLoader:
         return shutil.which("crontab", path="/usr/bin:/bin") or shutil.which("crontab")
 
     @classmethod
-    def load_lines(cls, source: str | None) -> list[str]:
+    def load_lines(cls, source: str | None, require_tty: bool = True) -> list[str]:
         if source == "-":
-            return cls._read_stdin()
+            return cls._read_stdin(require_tty=require_tty)
         if source:
             return cls._read_file(source)
         return cls._read_system_crontab()
 
     @classmethod
-    def _read_stdin(cls) -> list[str]:
-        if not sys.stdout.isatty():
-            TextSanitizer.stderr(
-                "Error: this tool requires an interactive terminal (TTY)."
-            )
-            sys.exit(1)
+    def _read_stdin(cls, require_tty: bool = True) -> list[str]:
         tty_fd: int | None = None
-        try:
-            tty_fd = os.open("/dev/tty", os.O_RDONLY)
-        except OSError as exc:
-            TextSanitizer.stderr(
-                f"Error: unable to open interactive terminal (/dev/tty): {exc}"
-            )
-            sys.exit(1)
+        if require_tty:
+            if not sys.stdout.isatty():
+                TextSanitizer.stderr(
+                    "Error: this tool requires an interactive terminal (TTY)."
+                )
+                sys.exit(1)
+            try:
+                tty_fd = os.open("/dev/tty", os.O_RDONLY)
+            except OSError as exc:
+                TextSanitizer.stderr(
+                    f"Error: unable to open interactive terminal (/dev/tty): {exc}"
+                )
+                sys.exit(1)
         try:
             raw_bytes = BoundedReader.read_bytes(sys.stdin.buffer, cls.MAX_CRONTAB_BYTES, "stdin")
             data = BoundedReader.split_cron_lines(raw_bytes.decode("utf-8", errors="replace"))
-            os.dup2(tty_fd, 0)
+            if tty_fd is not None:
+                os.dup2(tty_fd, 0)
         except ValueError as exc:
             TextSanitizer.stderr(f"Error: {exc}")
             sys.exit(1)
@@ -801,24 +873,28 @@ class CronParser:
         return text
 
     @classmethod
-    def parse_skipped_lines(cls, lines: list[str]) -> list[tuple[int, str]]:
+    def parse_skipped_lines(
+        cls, lines: list[str], system_crontab: bool = False
+    ) -> list[tuple[int, str]]:
         """Returns (1-based line_number, text) for non-comment, non-env malformed lines."""
         skipped: list[tuple[int, str]] = []
+        min_parts = 7 if system_crontab else 6
         for lineno, line in enumerate(lines, start=1):
             stripped = TextSanitizer.sanitize(line).strip()
-            if (
-                not stripped
-                or stripped.startswith("#")
-                or cls.ENV_VAR_RE.match(stripped)
-                or stripped.startswith("@")
-            ):
+            if not stripped or stripped.startswith("#") or cls.ENV_VAR_RE.match(stripped):
                 continue
-            if len(stripped.split(None, 5)) < 6:
+            if stripped.startswith("@"):
+                if system_crontab and len(stripped.split(None, 2)) < 3:
+                    skipped.append((lineno, stripped))
+                continue
+            if len(stripped.split(None, min_parts - 1)) < min_parts:
                 skipped.append((lineno, stripped))
         return skipped
 
     @classmethod
-    def parse_entries(cls, lines: list[str]) -> list[CronEntry]:
+    def parse_entries(
+        cls, lines: list[str], system_crontab: bool = False
+    ) -> list[CronEntry]:
         entries: list[CronEntry] = []
         pending_comments: list[str] = []
         idx = 0
@@ -835,9 +911,17 @@ class CronParser:
                 continue
 
             if stripped.startswith("@"):
-                sched_parts = stripped.split(None, 1)
-                when = sched_parts[0]
-                cmd = sched_parts[1] if len(sched_parts) > 1 else ""
+                if system_crontab:
+                    sched_parts = stripped.split(None, 2)
+                    if len(sched_parts) < 3:
+                        pending_comments.clear()
+                        continue
+                    when, user_val, cmd = sched_parts
+                else:
+                    sched_parts = stripped.split(None, 1)
+                    when = sched_parts[0]
+                    user_val = "-"
+                    cmd = sched_parts[1] if len(sched_parts) > 1 else ""
                 directory, script, exe, opts, profile, redirect = cls.clean_command(cmd)
                 comment_val = "\n".join(pending_comments) if pending_comments else "-"
                 pending_comments.clear()
@@ -861,17 +945,26 @@ class CronParser:
                         raw_line=stripped,
                         sort_time=(99, 99, when),
                         comment=comment_val,
+                        user=user_val,
                     )
                 )
                 idx += 1
                 continue
 
-            parts = stripped.split(None, 5)
-            if len(parts) < 6:
-                pending_comments.clear()
-                continue
+            if system_crontab:
+                parts = stripped.split(None, 6)
+                if len(parts) < 7:
+                    pending_comments.clear()
+                    continue
+                minute, hour, dom, month, dow, user_val, cmd = parts
+            else:
+                parts = stripped.split(None, 5)
+                if len(parts) < 6:
+                    pending_comments.clear()
+                    continue
+                minute, hour, dom, month, dow, cmd = parts
+                user_val = "-"
 
-            minute, hour, dom, month, dow, cmd = parts
             directory, script, exe, opts, profile, redirect = cls.clean_command(cmd)
             comment_val = "\n".join(pending_comments) if pending_comments else "-"
             pending_comments.clear()
@@ -903,6 +996,7 @@ class CronParser:
                     raw_line=stripped,
                     sort_time=sort_time,
                     comment=comment_val,
+                    user=user_val,
                 )
             )
             idx += 1
@@ -1264,6 +1358,53 @@ class ThemeManager:
     def invalidate_cache(self) -> None:
         self._cached_key = None
 
+    @staticmethod
+    def _ansi_fg(color: int, is_256: bool, bold: bool = False) -> str:
+        prefix = "1;" if bold else ""
+        if is_256 or color >= 8:
+            return f"\x1b[{prefix}38;5;{color}m"
+        return f"\x1b[{prefix}{30 + color}m"
+
+    @staticmethod
+    def _ansi_pair(fg: int, bg: int, is_256: bool, bold: bool = True) -> str:
+        prefix = "1;" if bold else ""
+        fg_code = f"38;5;{fg}" if (is_256 or fg >= 8) else str(30 + fg)
+        bg_code = f"48;5;{bg}" if (is_256 or bg >= 8) else str(40 + bg)
+        return f"\x1b[{prefix}{fg_code};{bg_code}m"
+
+    @classmethod
+    def format_theme_list(cls, active_theme: str = "Classic", use_ansi: bool = True) -> str:
+        """Formats all palettes for --list-themes with optional live ANSI color preview."""
+        reset = "\x1b[0m"
+        target = active_theme.strip().lower()
+        name_w = max(len(p.name) for p in cls.PALETTES)
+        lines: list[str] = [f"Available cronlens themes ({len(cls.PALETTES)}):"]
+        for pal in cls.PALETTES:
+            marker = "*" if pal.name.lower() == target else " "
+            kind = "[256-color]" if pal.requires_256 else "[8-color]  "
+            sel_fg = (
+                curses.COLOR_BLACK
+                if pal.sel_bg in cls.WHITE_BACKGROUNDS
+                else pal.sel_fg
+            )
+            if use_ansi:
+                t_c = cls._ansi_fg(pal.time_fg, pal.requires_256, pal.bold_sections)
+                f_c = cls._ansi_fg(pal.freq_fg, pal.requires_256, False)
+                d_c = cls._ansi_fg(pal.dir_fg, pal.requires_256, pal.bold_sections)
+                c_c = cls._ansi_fg(pal.cmd_fg, pal.requires_256, pal.bold_sections)
+                s_c = cls._ansi_pair(sel_fg, pal.sel_bg, pal.requires_256, True)
+                preview = (
+                    f"{t_c}05:30{reset}  "
+                    f"{f_c}daily{reset}  "
+                    f"{d_c}BACKUP{reset}  "
+                    f"{c_c}./run.sh{reset}  "
+                    f"{s_c} SELECTED {reset}"
+                )
+            else:
+                preview = "05:30  daily  BACKUP  ./run.sh  [SELECTED]"
+            lines.append(f" {marker} {pal.name:<{name_w}}  {kind}  {preview}")
+        return "\n".join(lines)
+
     @classmethod
     def build_theme(
         cls,
@@ -1483,14 +1624,20 @@ class CursesRenderer:
         fields: list[tuple[str, str, int]] = [
             ("Schedule", entry.schedule_summary, theme.time),
             ("Expression", entry.cron_expression, theme.time),
-            ("Directory", entry.directory, theme.directory),
-            ("Command", entry.executable, theme.command),
-            ("Options", entry.options, theme.options),
-            ("Environment", entry.profile, theme.env),
-            ("Redirect", entry.redirect, theme.env),
-            ("Comment", entry.comment, theme.accent),
-            ("Cron line", entry.raw_line, theme.raw),
         ]
+        if entry.user != "-":
+            fields.append(("User", entry.user, theme.accent))
+        fields.extend(
+            [
+                ("Directory", entry.directory, theme.directory),
+                ("Command", entry.executable, theme.command),
+                ("Options", entry.options, theme.options),
+                ("Environment", entry.profile, theme.env),
+                ("Redirect", entry.redirect, theme.env),
+                ("Comment", entry.comment, theme.accent),
+                ("Cron line", entry.raw_line, theme.raw),
+            ]
+        )
 
         label_w = max(len(lbl) for lbl, _, _ in fields)
         modal_w = min(max(58, max_x - 8), 88, max_x - 2)
@@ -1902,10 +2049,12 @@ class CronLensApp:
         config: AppConfig,
         ascii_mode: bool,
         skipped_lines: list[tuple[int, str]] | None = None,
+        system_crontab: bool = False,
     ) -> None:
         self.entries = entries
         self.env_vars = env_vars
         self.skipped_lines: list[tuple[int, str]] = list(skipped_lines) if skipped_lines else []
+        self.system_crontab = system_crontab
         self.has_sensitive_env = any(CronParser.is_sensitive_env(v) for v in env_vars)
         self.config_path = config.config_path
         self.borders_setting = config.borders
@@ -2011,14 +2160,8 @@ class CronLensApp:
         if cache_key == self._visible_cache_key:
             return self._visible_cache
         q = self.filter_text.lower()
-        visible = [e for e in self.entries if e.matches_filter(q)]
-        sort_name = self.SORT_MODES[self.sort_idx]
-        if sort_name == "time":
-            visible.sort(key=lambda e: (e.sort_time, e.index))
-        elif sort_name == "directory":
-            visible.sort(key=lambda e: (e.directory.lower(), e.sort_time, e.index))
-        else:
-            visible.sort(key=lambda e: e.index)
+        filtered = [e for e in self.entries if e.matches_filter(q)]
+        visible = CronEntry.sort_entries(filtered, self.SORT_MODES[self.sort_idx])
         self._visible_cache_key = cache_key
         self._visible_cache = visible
         return visible
@@ -2031,12 +2174,26 @@ class CronLensApp:
         layout_key = (self.filter_text, self.sort_idx, self.full_cron, self.raw_mode, max_x)
         if layout_key == self._layout_cache_key:
             return self._layout_cache
-        headers = (
-            ["MIN", "HOUR", "DOM", "MON", "DOW", "DIR", "COMMAND"]
-            if self.full_cron
-            else ["TIME", "FREQ", "DIRECTORY", "SCRIPT / COMMAND"]
-        )
-        rows = [e.row_cells(full_cron=self.full_cron, raw_mode=self.raw_mode) for e in visible]
+        if self.full_cron:
+            headers = (
+                ["MIN", "HOUR", "DOM", "MON", "DOW", "USER", "DIR", "COMMAND"]
+                if self.system_crontab
+                else ["MIN", "HOUR", "DOM", "MON", "DOW", "DIR", "COMMAND"]
+            )
+        else:
+            headers = (
+                ["TIME", "FREQ", "USER", "DIRECTORY", "SCRIPT / COMMAND"]
+                if self.system_crontab
+                else ["TIME", "FREQ", "DIRECTORY", "SCRIPT / COMMAND"]
+            )
+        rows = [
+            e.row_cells(
+                full_cron=self.full_cron,
+                raw_mode=self.raw_mode,
+                show_user=self.system_crontab,
+            )
+            for e in visible
+        ]
         col_gap = CursesRenderer.column_gap(len(headers), max_x)
         widths = CursesRenderer.compute_widths(headers, rows, max_x, gap=col_gap)
         self._layout_cache_key = layout_key
@@ -2073,10 +2230,11 @@ class CronLensApp:
         skipped_tag = (
             f" | skipped: {len(self.skipped_lines)}!" if self.skipped_lines else ""
         )
+        sys_tag = " | system" if self.system_crontab else ""
         title_left = f" cronlens  ({len(visible)}/{len(self.entries)} jobs)"
         title_right = (
             f"[{mode_tag} | {cmd_tag} | sort: {sort_name} | "
-            f"{self.theme_manager.header_tag}{env_tag}{skipped_tag}] "
+            f"{self.theme_manager.header_tag}{sys_tag}{env_tag}{skipped_tag}] "
         )
         CursesRenderer.safe_addnstr(stdscr, 0, 0, title_left, max_x, theme.title)
         if len(title_left) + len(title_right) < max_x:
@@ -2095,7 +2253,9 @@ class CronLensApp:
             self.offset = self.selected - list_height + 1
 
         headers, rows, col_gap, widths = self._table_layout(visible, max_x)
-        col_attrs = theme.cell_attrs(full_cron=self.full_cron)
+        col_attrs = theme.cell_attrs(
+            full_cron=self.full_cron, show_user=self.system_crontab
+        )
 
         header_line = " " + CursesRenderer.format_row(
             headers, widths, ascii_mode=self.ascii_mode, gap=col_gap
@@ -2461,6 +2621,32 @@ class CronLensApp:
 # ---------------------------------------------------------------------------
 
 
+def format_json_export(
+    entries: list[CronEntry],
+    env_vars: list[str],
+    skipped_lines: list[tuple[int, str]],
+    source_label: str,
+    system_crontab: bool,
+    sort_mode: str,
+) -> str:
+    """Serializes parsed crontab data into structured JSON for non-interactive pipelines."""
+    ordered = CronEntry.sort_entries(entries, sort_mode)
+    payload = {
+        "version": __version__,
+        "source": source_label,
+        "system_crontab": system_crontab,
+        "env_vars": [
+            {"raw": item, "sensitive": CronParser.is_sensitive_env(item)}
+            for item in env_vars
+        ],
+        "skipped_lines": [
+            {"line": lineno, "text": text} for lineno, text in skipped_lines
+        ],
+        "jobs": [entry.to_dict() for entry in ordered],
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
 def main() -> None:
     try:
         locale.setlocale(locale.LC_ALL, "")
@@ -2479,15 +2665,89 @@ def main() -> None:
         "--theme", help="Initial color theme name (e.g. Classic, Nord, Dracula)"
     )
     parser.add_argument(
-        "--raw", action="store_true", help="Do not strip .bash_profile and redirects"
+        "--list-themes",
+        action="store_true",
+        help="List all built-in color themes with ANSI color preview and exit",
+    )
+
+    raw_group = parser.add_mutually_exclusive_group()
+    raw_group.add_argument(
+        "--raw",
+        dest="raw",
+        action="store_true",
+        default=None,
+        help="Do not strip .bash_profile and redirects",
+    )
+    raw_group.add_argument(
+        "--clean",
+        dest="raw",
+        action="store_false",
+        help="Force cleaned command view (overrides raw = true in config.ini)",
+    )
+
+    view_group = parser.add_mutually_exclusive_group()
+    view_group.add_argument(
+        "--full-cron",
+        dest="full_cron",
+        action="store_true",
+        default=None,
+        help="Show the 5 cron schedule fields separately",
+    )
+    view_group.add_argument(
+        "--compact",
+        dest="full_cron",
+        action="store_false",
+        help="Force compact table view (overrides view = full in config.ini)",
+    )
+
+    borders_group = parser.add_mutually_exclusive_group()
+    borders_group.add_argument(
+        "--ascii",
+        dest="borders",
+        action="store_const",
+        const="ascii",
+        default=None,
+        help="Use ASCII borders (+-|) instead of Unicode",
+    )
+    borders_group.add_argument(
+        "--unicode",
+        dest="borders",
+        action="store_const",
+        const="unicode",
+        help="Force Unicode borders (overrides borders = ascii in config.ini)",
+    )
+
+    color_group = parser.add_mutually_exclusive_group()
+    color_group.add_argument(
+        "--no-color",
+        dest="color",
+        action="store_false",
+        default=None,
+        help="Start in Black & White mode (or disable ANSI preview in --list-themes)",
+    )
+    color_group.add_argument(
+        "--color",
+        dest="color",
+        action="store_true",
+        help="Force color mode on (overrides color = false in config.ini)",
+    )
+
+    parser.add_argument(
+        "--sort",
+        choices=("original", "time", "directory", "dir"),
+        default=None,
+        help="Initial sort order (overrides sort in config.ini)",
     )
     parser.add_argument(
-        "--full-cron", action="store_true", help="Show the 5 cron schedule fields separately"
+        "--json",
+        action="store_true",
+        help="Export parsed crontab jobs and environment variables as JSON (no TTY required)",
     )
     parser.add_argument(
-        "--ascii", action="store_true", help="Use ASCII borders (+-|) instead of Unicode"
+        "--system",
+        action="store_true",
+        help="Parse 6-field system crontabs (/etc/crontab, /etc/cron.d/*) with a USER column",
     )
-    parser.add_argument("--no-color", action="store_true", help="Start in Black & White mode")
     parser.add_argument(
         "-v",
         "-V",
@@ -2500,12 +2760,24 @@ def main() -> None:
 
     cfg = ConfigStore.load(args.config)
 
+    if args.list_themes:
+        active_theme = args.theme if args.theme else cfg.theme
+        no_color_env = bool(os.environ.get("NO_COLOR", ""))
+        if args.color is True:
+            use_ansi = True
+        elif args.color is False or no_color_env:
+            use_ansi = False
+        else:
+            use_ansi = cfg.color and sys.stdout.isatty()
+        print(ThemeManager.format_theme_list(active_theme=active_theme, use_ansi=use_ansi))
+        return
+
     try:
         c_enc = locale.nl_langinfo(locale.CODESET)
     except (AttributeError, locale.Error):
         c_enc = sys.stdout.encoding or locale.getpreferredencoding(False) or ""
 
-    effective_borders = "ascii" if args.ascii else cfg.borders
+    effective_borders = args.borders if args.borders is not None else cfg.borders
     if effective_borders == "ascii":
         ascii_mode = True
     elif effective_borders == "unicode":
@@ -2520,20 +2792,38 @@ def main() -> None:
             f"Warning: unknown theme '{args.theme}', falling back to Classic."
         )
 
+    effective_sort = (
+        ConfigStore.SORT_ALIASES[args.sort] if args.sort is not None else cfg.sort
+    )
     effective_cfg = AppConfig(
         theme=args.theme if args.theme else cfg.theme,
-        color=False if args.no_color else cfg.color,
+        color=cfg.color if args.color is None else args.color,
         borders=effective_borders,
-        full_cron=args.full_cron or cfg.full_cron,
-        raw=args.raw or cfg.raw,
-        sort=cfg.sort,
+        full_cron=cfg.full_cron if args.full_cron is None else args.full_cron,
+        raw=cfg.raw if args.raw is None else args.raw,
+        sort=effective_sort,
         config_path=cfg.config_path,
     )
 
-    lines = CrontabLoader.load_lines(args.source)
+    lines = CrontabLoader.load_lines(args.source, require_tty=not args.json)
     env_vars = CronParser.parse_env_vars(lines)
-    entries = CronParser.parse_entries(lines)
-    skipped_lines = CronParser.parse_skipped_lines(lines)
+    entries = CronParser.parse_entries(lines, system_crontab=args.system)
+    skipped_lines = CronParser.parse_skipped_lines(lines, system_crontab=args.system)
+
+    if args.json:
+        source_label = "stdin" if args.source == "-" else (args.source or "crontab -l")
+        print(
+            format_json_export(
+                entries=entries,
+                env_vars=env_vars,
+                skipped_lines=skipped_lines,
+                source_label=source_label,
+                system_crontab=args.system,
+                sort_mode=effective_cfg.sort,
+            )
+        )
+        return
+
     if not entries:
         if skipped_lines:
             print(
@@ -2554,6 +2844,7 @@ def main() -> None:
         config=effective_cfg,
         ascii_mode=ascii_mode,
         skipped_lines=skipped_lines,
+        system_crontab=args.system,
     )
 
     def _handle_signal(signum: int, _frame: object) -> None:

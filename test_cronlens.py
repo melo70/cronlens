@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -939,6 +940,164 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
         rendered = "\n".join(created[-1].lines)
         self.assertIn("Keyboard Shortcuts", rendered)
         self.assertIn("Up/Dn", rendered)
+
+    def test_v140_list_themes_ansi_and_plain_output(self) -> None:
+        ansi_out = ThemeManager.format_theme_list(active_theme="Nord", use_ansi=True)
+        self.assertIn("\x1b[", ansi_out)
+        self.assertIn("\x1b[1;38;5;", ansi_out)
+        self.assertIn("* Nord", ansi_out)
+        self.assertIn("[8-color]", ansi_out)
+        self.assertIn("[256-color]", ansi_out)
+
+        plain_out = ThemeManager.format_theme_list(active_theme="Nord", use_ansi=False)
+        self.assertNotIn("\x1b[", plain_out)
+        self.assertIn("* Nord", plain_out)
+        self.assertIn("[SELECTED]", plain_out)
+
+        buf = io.StringIO()
+        with mock.patch.object(sys, "argv", ["cronlens", "--list-themes", "--no-color"]), \
+             mock.patch.object(sys, "stdout", buf):
+            cronlens.main()
+        self.assertNotIn("\x1b[", buf.getvalue())
+        self.assertIn("Available cronlens themes", buf.getvalue())
+
+        buf_ansi = io.StringIO()
+        with mock.patch.object(sys, "argv", ["cronlens", "--list-themes", "--color"]), \
+             mock.patch.object(sys, "stdout", buf_ansi):
+            cronlens.main()
+        self.assertIn("\x1b[", buf_ansi.getvalue())
+
+    def test_v140_json_export_and_stdin_without_tty(self) -> None:
+        import json
+
+        sample_path = os.path.join(os.path.dirname(__file__), "sample_crontab.txt")
+        buf = io.StringIO()
+        with mock.patch.object(
+            sys, "argv", ["cronlens", "--json", "--sort", "time", sample_path]
+        ), mock.patch.object(sys, "stdout", buf):
+            cronlens.main()
+        data = json.loads(buf.getvalue())
+        self.assertEqual(data["version"], cronlens.__version__)
+        self.assertFalse(data["system_crontab"])
+        self.assertEqual(len(data["jobs"]), 15)
+        self.assertEqual(len(data["env_vars"]), 3)
+        self.assertEqual(data["skipped_lines"], [])
+        # Earliest fixed-time job in sample_crontab.txt is 00:00
+        self.assertEqual(data["jobs"][0]["schedule"]["time_label"], "00:00")
+
+        # Stdin pipe with --json works without requiring a TTY or /dev/tty
+        fake_stdin = types.SimpleNamespace(
+            buffer=io.BytesIO(b"# Backup\n30 04 * * * /usr/bin/backup.sh\nbad_line\n")
+        )
+        buf_stdin = io.StringIO()
+        with mock.patch.object(sys, "argv", ["cronlens", "--json", "-"]), \
+             mock.patch.object(sys, "stdin", fake_stdin), \
+             mock.patch.object(sys, "stdout", buf_stdin):
+            cronlens.main()
+        stdin_data = json.loads(buf_stdin.getvalue())
+        self.assertEqual(stdin_data["source"], "stdin")
+        self.assertEqual(len(stdin_data["jobs"]), 1)
+        self.assertEqual(stdin_data["jobs"][0]["comment"], "Backup")
+        self.assertEqual(stdin_data["skipped_lines"], [{"line": 3, "text": "bad_line"}])
+
+    def test_v140_system_crontab_parsing_table_and_json(self) -> None:
+        import json
+
+        lines = [
+            "SHELL=/bin/sh",
+            "# System hourly run-parts",
+            "17 * * * * root cd / && run-parts --report /etc/cron.hourly",
+            "@reboot www-data /usr/local/bin/warm_cache.sh --fast",
+            "00 03 * * * missing_cmd_for_system",
+            "@daily root",
+        ]
+        entries = CronParser.parse_entries(lines, system_crontab=True)
+        skipped = CronParser.parse_skipped_lines(lines, system_crontab=True)
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(entries[0].user, "root")
+        self.assertEqual(entries[0].directory, "/")
+        self.assertEqual(entries[0].comment, "System hourly run-parts")
+        self.assertEqual(entries[1].user, "www-data")
+        self.assertEqual(entries[1].ora_label, "@reboot")
+        self.assertTrue(entries[1].matches_filter("www-data"))
+        self.assertEqual(len(skipped), 2)
+
+        app = CronLensApp(
+            entries=entries,
+            env_vars=["SHELL=/bin/sh"],
+            config=AppConfig(),
+            ascii_mode=True,
+            skipped_lines=skipped,
+            system_crontab=True,
+        )
+        headers, rows, _gap, _widths = app._table_layout(entries, 100)
+        self.assertEqual(headers, ["TIME", "FREQ", "USER", "DIRECTORY", "SCRIPT / COMMAND"])
+        self.assertEqual(rows[0][2], "root")
+        self.assertEqual(len(cronlens.Theme.monochrome().cell_attrs(False, show_user=True)), 5)
+        self.assertEqual(len(cronlens.Theme.monochrome().cell_attrs(True, show_user=True)), 8)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sys_cron = os.path.join(tmpdir, "etc_crontab")
+            with open(sys_cron, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(lines) + "\n")
+            buf = io.StringIO()
+            with mock.patch.object(sys, "argv", ["cronlens", "--system", "--json", sys_cron]), \
+                 mock.patch.object(sys, "stdout", buf):
+                cronlens.main()
+            payload = json.loads(buf.getvalue())
+            self.assertTrue(payload["system_crontab"])
+            self.assertEqual(payload["jobs"][0]["user"], "root")
+            self.assertEqual(payload["jobs"][1]["user"], "www-data")
+            self.assertEqual(len(payload["skipped_lines"]), 2)
+
+    def test_v140_inverse_cli_flags_override_config(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ini_path = os.path.join(tmpdir, "config.ini")
+            ConfigStore.save(
+                AppConfig(
+                    theme="Nord",
+                    color=False,
+                    borders="ascii",
+                    full_cron=True,
+                    raw=True,
+                    sort="directory",
+                    config_path=ini_path,
+                )
+            )
+            sample_path = os.path.join(os.path.dirname(__file__), "sample_crontab.txt")
+            captured_apps: list[CronLensApp] = []
+            orig_init = CronLensApp.__init__
+
+            def _capture_init(self_app: CronLensApp, *a: object, **kw: object) -> None:
+                orig_init(self_app, *a, **kw)  # type: ignore[arg-type]
+                captured_apps.append(self_app)
+
+            argv = [
+                "cronlens",
+                "--config",
+                ini_path,
+                "--compact",
+                "--clean",
+                "--color",
+                "--unicode",
+                "--sort",
+                "time",
+                sample_path,
+            ]
+            with mock.patch.object(sys, "argv", argv), \
+                 mock.patch.object(sys.stdout, "isatty", return_value=True), \
+                 mock.patch.object(CronLensApp, "__init__", _capture_init), \
+                 mock.patch.object(cronlens.curses, "wrapper", return_value=None):
+                cronlens.main()
+
+            self.assertEqual(len(captured_apps), 1)
+            app = captured_apps[0]
+            self.assertFalse(app.full_cron)
+            self.assertFalse(app.raw_mode)
+            self.assertTrue(app.theme_manager.color_enabled)
+            self.assertFalse(app.ascii_mode)
+            self.assertEqual(app.borders_setting, "unicode")
+            self.assertEqual(app.SORT_MODES[app.sort_idx], "time")
 
 
 if __name__ == "__main__":

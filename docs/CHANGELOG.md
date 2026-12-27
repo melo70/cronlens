@@ -2,6 +2,14 @@
 
 All notable changes to **cronlens** (formerly `cron_pretty_curses`) are documented in this file.
 
+## [v1.4.0] - 2026-12-27
+
+### Added
+- **CLI Theme Listing with ANSI Preview (`--list-themes`)**: Prints all 18 built-in palettes (marking 8-color vs 256-color and the active theme) with a live ANSI color preview row and highlighted selection chip; automatically falls back to plain text when piped, under `--no-color`, or when `NO_COLOR` is set (or forces ANSI with `--color`).
+- **Non-Interactive JSON Export (`--json`)**: Serializes parsed jobs, schedule fields, environment variables (with sensitivity flags), comments, and skipped malformed lines to structured JSON on `stdout` without requiring a TTY (also supports `stdin` pipes via `crontab -l | cronlens --json -`).
+- **System Crontab Support (`--system`)**: Parses 6-field system crontabs (`/etc/crontab`, `/etc/cron.d/*`, including `@` macros with username), displaying a `USER` column in the table, a `User` field in the Job Details modal, `user` in JSON output, and username matching in `/` live filtering.
+- **Complete Inverse CLI Flags (`REV-12`)**: Added `--clean`, `--compact`, `--unicode`, `--color`, and `--sort <original|time|directory|dir>` so every `config.ini` preference can be overridden in either direction from the command line.
+
 ## [v1.3.0] - 2026-12-27
 
 ### Added

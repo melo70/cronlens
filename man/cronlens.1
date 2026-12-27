@@ -1,4 +1,4 @@
-.TH CRONLENS 1 "December 2026" "cronlens 1.3.0" "User Commands"
+.TH CRONLENS 1 "December 2026" "cronlens 1.4.0" "User Commands"
 .SH NAME
 cronlens \- minimal, read-only curses TUI viewer for crontab
 .SH SYNOPSIS
@@ -91,11 +91,25 @@ Available 256-color palettes (when supported by the terminal):
 .IR Pastel ,
 .IR Synthwave .
 .TP
+.B \-\-list\-themes
+List all built-in color palettes with a live ANSI color preview and exit
+(automatically falls back to plain text when piped, under
+.BR \-\-no\-color ,
+or when
+.B NO_COLOR
+is set).
+.TP
 .B \-\-raw
 Display uncleaned commands without stripping
 .IR .bash_profile ,
 .BR cd ,
 or output redirects.
+.TP
+.B \-\-clean
+Force cleaned command view (overrides
+.I raw = true
+in
+.IR config.ini ).
 .TP
 .B \-\-full\-cron
 Start in 5-field cron layout
@@ -108,13 +122,52 @@ Start in 5-field cron layout
 .BR COMMAND )
 instead of the compact layout.
 .TP
+.B \-\-compact
+Force compact table layout (overrides
+.I view = full
+in
+.IR config.ini ).
+.TP
 .B \-\-ascii
 Use ASCII box-drawing characters
 .RB ( +\-| )
 instead of Unicode borders.
 .TP
+.B \-\-unicode
+Force Unicode box-drawing borders (overrides
+.I borders = ascii
+in
+.IR config.ini ).
+.TP
 .B \-\-no\-color
-Start in Black & White mode.
+Start in Black & White mode (or disable ANSI preview in
+.BR \-\-list\-themes ).
+.TP
+.B \-\-color
+Force color mode on (overrides
+.I color = false
+in
+.IR config.ini ).
+.TP
+.BI \-\-sort " MODE"
+Set initial sort order:
+.BR original ,
+.BR time ,
+.BR directory ,
+or
+.BR dir .
+.TP
+.B \-\-json
+Export parsed jobs, environment variables, comments, and skipped lines as JSON
+to standard output without requiring a TTY.
+.TP
+.B \-\-system
+Parse 6-field system crontabs
+.RI ( /etc/crontab ,
+.IR /etc/cron.d/* )
+containing a
+.B USER
+field.
 .SH KEYBINDINGS
 .TP
 .BR Up / Down ", " j / k

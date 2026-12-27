@@ -3,7 +3,7 @@
 *Language: **Italiano** · [English](./ROADMAP.md)*
 
 **Ultimo aggiornamento:** 2026-12-27  
-**Versione di riferimento:** `v1.3.0`  
+**Versione di riferimento:** `v1.4.0`  
 **Documenti correlati:** [Code Review (`CODE_REVIEW.it.md`)](./CODE_REVIEW.it.md) · [Security Audit (`SECURITY_AUDIT.it.md`)](./SECURITY_AUDIT.it.md) · [Guida al codice (`guida-al-codice-cronlens.md`)](./guida-al-codice-cronlens.md)
 
 Questo documento traccia il piano incrementale di bugfix, hardening e nuove funzionalità per `cronlens`, nel rispetto dei vincoli architetturali del progetto (*single-file*, *zero-dependency*, *read-only* di default, Python 3.7+).
@@ -18,7 +18,7 @@ Questo documento traccia il piano incrementale di bugfix, hardening e nuove funz
 | **2** | `v1.2.0` | Modali scrollabili e layout su terminali stretti | `REV-02`, `REV-06` | **Completato** |
 | **3** | `v1.2.2` | Hardening, parser avanzato e prestazioni | `REV-05`, `REV-10`, `REV-11` | **Completato** |
 | **4** | `v1.3.0` | Nuove feature TUI (commenti job, lista temi, Help `?`, righe saltate) | Miglioramento TUI | **Completato** |
-| **5** | `v1.4.0` *(parz. `v1.2.1`)* | Nuove feature CLI (`--version`, `--list-themes`, `--json`, `--system`, flag inversi) | `REV-12` (residuo) + Miglioramento CLI | In corso (`--version` fatto) |
+| **5** | `v1.4.0` *(parz. `v1.2.1`)* | Nuove feature CLI (`--version`, `--list-themes`, `--json`, `--system`, flag inversi) | `REV-12` (residuo) + Miglioramento CLI | **Completato** |
 | **6** | `v1.5.0` | Schedule leggibile e calcolo prossima esecuzione (`Next run`) | Miglioramento dominio | Da fare |
 | **7** | `v1.6.0` | Backup, versioning locale (senza Git) e recovery dei job (CLI + TUI) | Produzione / Disaster Recovery | Da fare |
 | **8** | `v1.7.0` | Audit logging delle operazioni utente, backup e recovery (CLI + TUI) | Audit / Tracciabilità | Da fare |
@@ -93,19 +93,19 @@ Interventi ad alto impatto e basso rischio tratti da [CODE_REVIEW.it.md](./CODE_
 
 ---
 
-## Punto 5 — Nuove feature CLI & crontab di sistema (`v1.4.0`)
+## Punto 5 — Nuove feature CLI & crontab di sistema (`v1.4.0`) ✅ *(Completato)*
 
 - [x] **`-v` / `-V` / `--version`** *(rilasciato in `v1.2.1`)*:
   - Espone `cronlens <__version__>` direttamente da CLI (anche in installazioni *standalone* a file singolo senza TTY), con test di sincronizzazione verso `pyproject.toml`.
-- [ ] **`--list-themes` (lista a video da CLI con anteprima colori):**
-  - Stampare a video su `stdout` l'elenco formattato di tutti i temi disponibili (distinguendo 8-colori e 256-colori e segnalando il tema attivo in `config.ini`), con **anteprima cromatica ANSI** (campioni colore o mini-riga di esempio + barra di selezione `sel_fg`/`sel_bg` direttamente dal catalogo `ColorPalette`), disattivando automaticamente i codici ANSI se l'output è in pipe (`not isatty()`), con `--no-color` o con `NO_COLOR`.
-- [ ] **Flag CLI inversi (completamento `REV-12`):**
-  - Aggiungere `--compact`, `--clean`, `--color`, `--unicode` e `--sort <original|time|directory>` per sovrascrivere puntualmente qualsiasi preferenza salvata in `config.ini`.
-- [ ] **Esportazione non interattiva (`--json`):**
-  - Stampare i job (e le variabili d'ambiente) in formato JSON su `stdout` senza richiedere un TTY, consentendo l'integrazione in pipeline di audit (`cronlens --json | jq`).
-- [ ] **Supporto crontab di sistema (`--system`):**
-  - Gestire il formato a 6 campi di `/etc/crontab` e `/etc/cron.d/*` (con campo `USER`), visualizzando la colonna utente nella tabella e nel modale di dettaglio.
-- [ ] **Aggiornamento documentazione:** aggiornare `README.md`, `man/cronlens.1` e la guida al codice con i nuovi flag.
+- [x] **`--list-themes` (lista a video da CLI con anteprima colori):**
+  - Aggiunto `ThemeManager.format_theme_list()` con elenco formattato di tutti i 18 temi (`8-color` / `256-color`, marcatore `*` sul tema attivo) e **anteprima cromatica ANSI** (riga esempio + barra `SELECTED`), con degradazione automatica in testo semplice in pipe, con `--no-color` o con `NO_COLOR`.
+- [x] **Flag CLI inversi (completamento `REV-12`):**
+  - Aggiunti `--compact`, `--clean`, `--color`, `--unicode` (in gruppi mutualmente esclusivi con i rispettivi opposti) e `--sort <original|time|directory|dir>` per sovrascrivere puntualmente qualsiasi preferenza di `config.ini`.
+- [x] **Esportazione non interattiva (`--json`):**
+  - Aggiunto `format_json_export()` + `CronEntry.to_dict()` per esportare job, schedule, variabili d'ambiente, commenti e righe saltate su `stdout` senza richiedere TTY (incluso `stdin` via `crontab -l | cronlens --json -`).
+- [x] **Supporto crontab di sistema (`--system`):**
+  - Estesi `CronParser`, `CronEntry`, `Theme`, `CursesRenderer` e `CronLensApp` per il formato a 6 campi (`/etc/crontab`, `/etc/cron.d/*`) con colonna `USER`, campo `User` nel modale dettaglio, esportazione JSON e ricerca per utente col filtro `/`.
+- [x] **Test e documentazione:** aggiunti 4 test unitari `test_v140_*` in `test_cronlens.py` e aggiornati `README.md`, `man/cronlens.1`, `man/it/cronlens.1`, `docs/CHANGELOG.md` e `docs/CODE_REVIEW.{md,it.md}`.
 
 ---
 

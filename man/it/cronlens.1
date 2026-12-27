@@ -1,4 +1,4 @@
-.TH CRONLENS 1 "Dicembre 2026" "cronlens 1.3.0" "Comandi Utente"
+.TH CRONLENS 1 "Dicembre 2026" "cronlens 1.4.0" "Comandi Utente"
 .SH NOME
 cronlens \- visualizzatore TUI minimale in sola lettura (curses) per crontab
 .SH SINOSSI
@@ -91,11 +91,24 @@ Palette estese a 256 colori (quando supportate dal terminale):
 .IR Pastel ,
 .IR Synthwave .
 .TP
+.B \-\-list\-themes
+Stampa l'elenco di tutte le palette colori con anteprima cromatica ANSI ed esce
+(disattiva automaticamente i codici ANSI in pipe, con
+.B \-\-no\-color
+o se è impostata
+.BR NO_COLOR ).
+.TP
 .B \-\-raw
 Mostra i comandi grezzi senza rimuovere
 .IR .bash_profile ,
 .B cd
 o i redirect dell'output.
+.TP
+.B \-\-clean
+Forza la vista comandi puliti (sovrascrive
+.I raw = true
+in
+.IR config.ini ).
 .TP
 .B \-\-full\-cron
 Avvia nel layout cron a 5 campi
@@ -108,13 +121,51 @@ Avvia nel layout cron a 5 campi
 .BR COMMAND )
 invece del layout compatto.
 .TP
+.B \-\-compact
+Forza il layout compatto (sovrascrive
+.I view = full
+in
+.IR config.ini ).
+.TP
 .B \-\-ascii
 Usa caratteri ASCII
 .RB ( +\-| )
 per i bordi e i separatori invece dei caratteri Unicode.
 .TP
+.B \-\-unicode
+Forza i bordi Unicode (sovrascrive
+.I borders = ascii
+in
+.IR config.ini ).
+.TP
 .B \-\-no\-color
-Avvia in modalità Bianco e Nero.
+Avvia in modalità Bianco e Nero (oppure disabilita l'anteprima ANSI in
+.BR \-\-list\-themes ).
+.TP
+.B \-\-color
+Forza l'attivazione dei colori (sovrascrive
+.I color = false
+in
+.IR config.ini ).
+.TP
+.BI \-\-sort " MODO"
+Imposta l'ordinamento iniziale:
+.BR original ,
+.BR time ,
+.BR directory
+o
+.BR dir .
+.TP
+.B \-\-json
+Esporta job, variabili d'ambiente, commenti e righe saltate in formato JSON su
+standard output senza richiedere un TTY.
+.TP
+.B \-\-system
+Analizza crontab di sistema a 6 campi
+.RI ( /etc/crontab ,
+.IR /etc/cron.d/* )
+con colonna
+.BR USER .
 .SH SCORCIATOIE DA TASTIERA
 .TP
 .BR Su / Giù ", " j / k
