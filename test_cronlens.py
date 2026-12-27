@@ -504,6 +504,215 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
             self.assertEqual(cm.exception.code, 0)
             self.assertEqual(buf.getvalue().strip(), f"cronlens {cronlens.__version__}")
 
+    def test_rev05_read_system_crontab_bounded_and_timeout(self) -> None:
+        import threading
+
+        class _FakeProc:
+            def __init__(self, stdout_data: bytes, stderr_data: bytes = b"", rc: int = 0) -> None:
+                self.stdout = io.BytesIO(stdout_data)
+                self.stderr = io.BytesIO(stderr_data)
+                self.returncode = rc
+                self.killed = False
+
+            def kill(self) -> None:
+                self.killed = True
+
+            def wait(self) -> int:
+                return self.returncode
+
+        # 1. Normal read
+        ok_proc = _FakeProc(b"30 05 * * * /bin/backup.sh\n")
+        with mock.patch.object(CrontabLoader, "find_crontab_binary", return_value="/usr/bin/crontab"), \
+             mock.patch.object(cronlens.subprocess, "Popen", return_value=ok_proc):
+            lines = CrontabLoader._read_system_crontab()
+        self.assertEqual(lines, ["30 05 * * * /bin/backup.sh"])
+
+        # 2. Oversized output killed before full buffering
+        big_proc = _FakeProc(b"A" * 200)
+        err_buf = io.StringIO()
+        with mock.patch.object(CrontabLoader, "find_crontab_binary", return_value="/usr/bin/crontab"), \
+             mock.patch.object(CrontabLoader, "MAX_CRONTAB_BYTES", 64), \
+             mock.patch.object(cronlens.subprocess, "Popen", return_value=big_proc), \
+             mock.patch.object(sys, "stderr", err_buf):
+            with self.assertRaises(SystemExit) as cm:
+                CrontabLoader._read_system_crontab()
+        self.assertEqual(cm.exception.code, 1)
+        self.assertTrue(big_proc.killed)
+        self.assertIn("limit", err_buf.getvalue().lower())
+
+        # 3. Non-zero exit reports stderr
+        fail_proc = _FakeProc(b"", b"no crontab for testuser\n", rc=1)
+        err_buf = io.StringIO()
+        with mock.patch.object(CrontabLoader, "find_crontab_binary", return_value="/usr/bin/crontab"), \
+             mock.patch.object(cronlens.subprocess, "Popen", return_value=fail_proc), \
+             mock.patch.object(sys, "stderr", err_buf):
+            with self.assertRaises(SystemExit) as cm:
+                CrontabLoader._read_system_crontab()
+        self.assertEqual(cm.exception.code, 1)
+        self.assertIn("no crontab for testuser", err_buf.getvalue())
+
+        # 4. Timeout kills hung process
+        unblock = threading.Event()
+
+        class _BlockingStream:
+            def read(self, _n: int = -1) -> bytes:
+                unblock.wait(timeout=2.0)
+                return b""
+
+            def close(self) -> None:
+                pass
+
+        class _HungProc:
+            def __init__(self) -> None:
+                self.stdout = _BlockingStream()
+                self.stderr = io.BytesIO(b"")
+                self.returncode = -9
+                self.killed = False
+
+            def kill(self) -> None:
+                self.killed = True
+                unblock.set()
+
+            def wait(self) -> int:
+                return self.returncode
+
+        hung_proc = _HungProc()
+        err_buf = io.StringIO()
+        with mock.patch.object(CrontabLoader, "find_crontab_binary", return_value="/usr/bin/crontab"), \
+             mock.patch.object(CrontabLoader, "TIMEOUT_SEC", 0.05), \
+             mock.patch.object(cronlens.subprocess, "Popen", return_value=hung_proc), \
+             mock.patch.object(sys, "stderr", err_buf):
+            with self.assertRaises(SystemExit) as cm:
+                CrontabLoader._read_system_crontab()
+        self.assertEqual(cm.exception.code, 1)
+        self.assertTrue(hung_proc.killed)
+        self.assertIn("timeout", err_buf.getvalue().lower())
+
+    def test_rev10_parser_percent_quotes_and_chained_commands(self) -> None:
+        # Percent in redirect or cd target must not hide cron stdin/newline payload
+        _d, script, _exe, _opts, _prof, red = CronParser.clean_command(
+            "/usr/bin/job.sh >/tmp/out%injected_stdin"
+        )
+        self.assertEqual(red, "-")
+        self.assertEqual(script, "/usr/bin/job.sh >/tmp/out%injected_stdin")
+
+        d_cd, script_cd, _, _, _, _ = CronParser.clean_command("cd /tmp%foo && ./run.sh")
+        self.assertEqual(d_cd, "-")
+        self.assertEqual(script_cd, "cd /tmp%foo && ./run.sh")
+
+        # Preserves original quoting in Options
+        exe, opts = CronParser.split_executable_and_options(
+            './ping_partners.sh --tag "scheduled-check" --strict'
+        )
+        self.assertEqual(exe, "./ping_partners.sh")
+        self.assertEqual(opts, '--tag "scheduled-check" --strict')
+
+        # Handles quoted executable path and quoted shell operators safely
+        exe2, opts2 = CronParser.split_executable_and_options(
+            '"/opt/my app/run.sh" --msg "a; b && c | d"'
+        )
+        self.assertEqual(exe2, "/opt/my app/run.sh")
+        self.assertEqual(opts2, '--msg "a; b && c | d"')
+
+        # Keeps unquoted chained commands intact instead of leaking into Options
+        exe3, opts3 = CronParser.split_executable_and_options("./step1.sh --fast && ./step2.sh")
+        self.assertEqual(exe3, "./step1.sh --fast && ./step2.sh")
+        self.assertEqual(opts3, "-")
+
+        exe4, opts4 = CronParser.split_executable_and_options('./gen.sh | mail -s "rep" ops@x')
+        self.assertEqual(exe4, './gen.sh | mail -s "rep" ops@x')
+        self.assertEqual(opts4, "-")
+
+    def test_rev11_render_loop_caches(self) -> None:
+        entries = CronParser.parse_entries(
+            [
+                "30 12 * * * cd ZETA && ./z.sh",
+                "00 05 * * * cd ALPHA && ./a.sh",
+            ]
+        )
+        app = CronLensApp(entries=entries, env_vars=[], config=AppConfig(), ascii_mode=True)
+
+        v1 = app._visible_entries()
+        v2 = app._visible_entries()
+        self.assertIs(v1, v2)
+
+        # Mutating filter invalidates cache automatically
+        app.filter_text = "alpha"
+        v3 = app._visible_entries()
+        self.assertIsNot(v3, v1)
+        self.assertEqual(len(v3), 1)
+
+        # Layout cache hit and invalidation on width / full_cron changes
+        l1 = app._table_layout(v3, 80)
+        l2 = app._table_layout(v3, 80)
+        self.assertIs(l1, l2)
+
+        l3 = app._table_layout(v3, 60)
+        self.assertIsNot(l3, l1)
+
+        app.full_cron = True
+        l4 = app._table_layout(v3, 60)
+        self.assertIsNot(l4, l3)
+        self.assertEqual(len(l4[0]), 7)
+
+    def test_controller_filter_pagination_and_config_errors(self) -> None:
+        entries = CronParser.parse_entries(
+            [f"{i:02d} 01 * * * cd DIR_{10 - i:02d} && ./job_{i}.sh" for i in range(10)]
+        )
+        app = CronLensApp(entries=entries, env_vars=[], config=AppConfig(), ascii_mode=True)
+
+        # Pagination and g/G navigation
+        app._handle_main_key(cronlens.curses.KEY_NPAGE, 10, 4)
+        self.assertEqual(app.selected, 4)
+        app._handle_main_key(cronlens.curses.KEY_PPAGE, 10, 4)
+        self.assertEqual(app.selected, 0)
+        app._handle_main_key("G", 10, 4)
+        self.assertEqual(app.selected, 9)
+        app._handle_main_key("g", 10, 4)
+        self.assertEqual(app.selected, 0)
+
+        # Sort cycling: original -> time -> directory
+        app._handle_main_key("s", 10, 4)
+        self.assertEqual(app.SORT_MODES[app.sort_idx], "time")
+        app._handle_main_key("s", 10, 4)
+        self.assertEqual(app.SORT_MODES[app.sort_idx], "directory")
+        self.assertEqual(app._visible_entries()[0].directory, "DIR_01")
+
+        # Filter mode typing, backspace, Enter confirm, Esc clear
+        app._handle_main_key("/", 10, 4)
+        self.assertTrue(app.filtering)
+        for ch in "dir_01x":
+            app._handle_filter_key(ch)
+        app._handle_filter_key(cronlens.curses.KEY_BACKSPACE)
+        self.assertEqual(app.filter_text, "dir_01")
+        app._handle_filter_key(10)  # Enter keeps filter
+        self.assertFalse(app.filtering)
+        self.assertEqual(len(app._visible_entries()), 1)
+
+        app._handle_main_key("/", 1, 4)
+        app._handle_filter_key(27)  # Esc clears filter
+        self.assertFalse(app.filtering)
+        self.assertEqual(app.filter_text, "")
+        self.assertEqual(len(app._visible_entries()), 10)
+
+        # ConfigStore.load: malformed INI falls back to defaults; missing explicit exits 1
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bad_ini = os.path.join(tmpdir, "bad.ini")
+            with open(bad_ini, "w", encoding="utf-8") as fh:
+                fh.write("not a valid ini header\n")
+            err_buf = io.StringIO()
+            with mock.patch.object(sys, "stderr", err_buf):
+                cfg = ConfigStore.load(bad_ini)
+            self.assertEqual(cfg.theme, "Classic")
+            self.assertIn("warning", err_buf.getvalue().lower())
+
+            missing_ini = os.path.join(tmpdir, "does_not_exist.ini")
+            err_buf = io.StringIO()
+            with mock.patch.object(sys, "stderr", err_buf):
+                with self.assertRaises(SystemExit) as cm:
+                    ConfigStore.load(missing_ini)
+            self.assertEqual(cm.exception.code, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

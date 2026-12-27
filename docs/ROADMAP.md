@@ -3,7 +3,7 @@
 *Language: **English** · [Italiano](./ROADMAP.it.md)*
 
 **Last updated:** 2026-12-27  
-**Baseline version:** `v1.2.1`  
+**Baseline version:** `v1.2.2`  
 **Related documents:** [Code Review (`CODE_REVIEW.md`)](./CODE_REVIEW.md) · [Security Audit (`SECURITY_AUDIT.md`)](./SECURITY_AUDIT.md) · [Code Guide (`code-guide-cronlens.md`)](./code-guide-cronlens.md)
 
 This document tracks the incremental plan of bugfixes, hardening, and new features for `cronlens`, preserving the project's core constraints (*single-file*, *zero-dependency*, *read-only* by default, Python 3.7+).
@@ -16,7 +16,7 @@ This document tracks the incremental plan of bugfixes, hardening, and new featur
 | --- | --- | --- | --- | --- |
 | **1** | `v1.2.0` | Priority Code Review fixes (ASCII/`LC_ALL=C`, env, themes, UX) | `REV-01`, `REV-03`, `REV-04`, `REV-07`, `REV-08`, `REV-09`, `REV-12` (partial) | **Completed** |
 | **2** | `v1.2.0` | Scrollable modals & narrow-terminal layout | `REV-02`, `REV-06` | **Completed** |
-| **3** | `v1.2.2` | Hardening, parser refinements & performance | `REV-05`, `REV-10`, `REV-11` | Pending |
+| **3** | `v1.2.2` | Hardening, parser refinements & performance | `REV-05`, `REV-10`, `REV-11` | **Completed** |
 | **4** | `v1.3.0` | New TUI features (job comments, theme picker, Help `?`, skipped-line badge) | TUI enhancement | Pending |
 | **5** | `v1.4.0` *(partial `v1.2.1`)* | New CLI features (`--version`, `--list-themes`, `--json`, `--system`, inverse flags) | `REV-12` (remaining) + CLI enhancement | In progress (`--version` done) |
 | **6** | `v1.5.0` | Human-readable schedule & next-run calculation (`Next run`) | Domain enhancement | Pending |
@@ -66,16 +66,16 @@ High-impact, low-risk fixes from [CODE_REVIEW.md](./CODE_REVIEW.md):
 
 ---
 
-## Item 3 — Hardening, Parser Refinements & Performance (`v1.2.2`)
+## Item 3 — Hardening, Parser Refinements & Performance (`v1.2.2`) ✅ *(Completed)*
 
-- [ ] **`REV-05` — Truly bounded `crontab -l` reads:**
-  - Replace `subprocess.run(..., capture_output=True)` with `subprocess.Popen` + `BoundedReader.read_bytes()` and explicit timeout enforcement (`proc.kill()` + `proc.wait()`), enforcing the 10 MiB cap before memory allocation.
-- [ ] **`REV-10` — `CronParser` refinements:**
-  - Exclude `%` from `REDIRECT_RE` (special newline/stdin delimiter in Vixie cron).
-  - Improve `split_executable_and_options()` to preserve original quoting in the detail modal's `Options` field and better handle chained commands (`&&`, `;`).
-- [ ] **`REV-11` — Render-loop caching:**
-  - Cache `_visible_entries()` by `(filter_text, sort_idx)` and `compute_widths()` by `(len(visible), full_cron, raw_mode, max_x)` for smooth scrolling on very large crontabs.
-- [ ] **Expanded test coverage:** `CronLensApp` key handlers (`_handle_filter_key`, modals, `PgUp`/`PgDn`, `g`/`G`, `directory` sort) and error branches in `ConfigStore.load` / `CrontabLoader`.
+- [x] **`REV-05` — Truly bounded `crontab -l` reads:**
+  - Replaced `subprocess.run(..., capture_output=True)` with `subprocess.Popen` + `BoundedReader.read_bytes()`, bounded `stderr` draining (`64 KiB`), and `threading.Timer` timeout enforcement (`proc.kill()` + `proc.wait()`), enforcing the 10 MiB cap prior to memory allocation.
+- [x] **`REV-10` — `CronParser` refinements:**
+  - Excluded `%` from `REDIRECT_RE` and `CD_RE` (special newline/stdin delimiter in Vixie cron).
+  - Rewrote `split_executable_and_options()` to preserve original quoting in the detail modal's `Options` field, support quoted executable paths, and keep chained commands (`&&`, `;`, `|`) intact.
+- [x] **`REV-11` — Render-loop caching:**
+  - Cached `_visible_entries()` by `(filter_text, sort_idx)` and `_table_layout()` by `(filter_text, sort_idx, full_cron, raw_mode, max_x)` for smooth scrolling on very large crontabs.
+- [x] **Expanded test coverage:** added `test_rev05_read_system_crontab_bounded_and_timeout`, `test_rev10_parser_percent_quotes_and_chained_commands`, `test_rev11_render_loop_caches`, and `test_controller_filter_pagination_and_config_errors` in `test_cronlens.py`.
 
 ---
 

@@ -55,9 +55,10 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 from dataclasses import dataclass
 
-__version__ = "1.2.1"
+__version__ = "1.2.2"
 
 
 # ---------------------------------------------------------------------------
@@ -533,6 +534,8 @@ class CrontabLoader:
             TextSanitizer.stderr(f"Error reading '{source}': {exc}")
             sys.exit(1)
 
+    MAX_STDERR_BYTES = 64 * 1024  # 64 KiB
+
     @classmethod
     def _read_system_crontab(cls) -> list[str]:
         crontab_bin = cls.find_crontab_binary()
@@ -541,19 +544,11 @@ class CrontabLoader:
             sys.exit(1)
 
         try:
-            res = subprocess.run(
+            proc = subprocess.Popen(
                 [crontab_bin, "-l"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=cls.TIMEOUT_SEC,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
             )
-        except subprocess.TimeoutExpired:
-            TextSanitizer.stderr(
-                f"Error: timeout ({cls.TIMEOUT_SEC}s) while reading 'crontab -l'."
-            )
-            sys.exit(1)
         except FileNotFoundError:
             TextSanitizer.stderr("Error: 'crontab' command not found in PATH.")
             sys.exit(1)
@@ -561,17 +556,91 @@ class CrontabLoader:
             TextSanitizer.stderr(f"Error executing 'crontab -l': {exc}")
             sys.exit(1)
 
-        if res.returncode != 0:
-            err_msg = res.stderr.strip() or f"exit code {res.returncode}"
-            TextSanitizer.stderr(f"Error reading crontab -l: {err_msg}")
+        timed_out = threading.Event()
+
+        def _on_timeout() -> None:
+            timed_out.set()
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+        stderr_chunks: list[bytes] = []
+
+        def _drain_stderr() -> None:
+            if proc.stderr is None:
+                return
+            captured = 0
+            try:
+                while True:
+                    chunk = proc.stderr.read(4096)
+                    if not chunk:
+                        break
+                    if captured < cls.MAX_STDERR_BYTES:
+                        take = chunk[: cls.MAX_STDERR_BYTES - captured]
+                        stderr_chunks.append(take)
+                        captured += len(take)
+            except OSError:
+                pass
+
+        timer = threading.Timer(cls.TIMEOUT_SEC, _on_timeout)
+        timer.daemon = True
+        stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+        timer.start()
+        stderr_thread.start()
+
+        oversized_msg: str | None = None
+        read_error: str | None = None
+        raw_stdout = b""
+        try:
+            if proc.stdout is not None:
+                raw_stdout = BoundedReader.read_bytes(
+                    proc.stdout, cls.MAX_CRONTAB_BYTES, "'crontab -l' output"
+                )
+        except ValueError as exc:
+            oversized_msg = str(exc)
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        except OSError as exc:
+            read_error = str(exc)
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        finally:
+            try:
+                proc.wait()
+            except OSError:
+                pass
+            timer.cancel()
+            stderr_thread.join(timeout=1.0)
+            for stream in (proc.stdout, proc.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+
+        if oversized_msg is not None:
+            TextSanitizer.stderr(f"Error: {oversized_msg}")
             sys.exit(1)
-        if len(res.stdout.encode("utf-8", errors="replace")) > cls.MAX_CRONTAB_BYTES:
-            limit_mib = max(1, cls.MAX_CRONTAB_BYTES // (1024 * 1024))
+        if timed_out.is_set():
             TextSanitizer.stderr(
-                f"Error: 'crontab -l' output exceeds {limit_mib} MiB limit."
+                f"Error: timeout ({cls.TIMEOUT_SEC}s) while reading 'crontab -l'."
             )
             sys.exit(1)
-        return BoundedReader.split_cron_lines(res.stdout)
+        if read_error is not None:
+            TextSanitizer.stderr(f"Error executing 'crontab -l': {read_error}")
+            sys.exit(1)
+        if proc.returncode != 0:
+            err_text = b"".join(stderr_chunks).decode("utf-8", errors="replace").strip()
+            err_msg = err_text or f"exit code {proc.returncode}"
+            TextSanitizer.stderr(f"Error reading crontab -l: {err_msg}")
+            sys.exit(1)
+
+        return BoundedReader.split_cron_lines(raw_stdout.decode("utf-8", errors="replace"))
 
 
 # ---------------------------------------------------------------------------
@@ -597,10 +666,10 @@ class CronParser:
             "RUBYOPT",
         }
     )
-    CD_RE = re.compile(r"^cd\s+([^\s;&|`()<>]+)\s*(?:&&|;)\s*(.+)$")
+    CD_RE = re.compile(r"^cd\s+([^\s;&|`()<>%]+)\s*(?:&&|;)\s*(.+)$")
     PROFILE_RE = re.compile(r"^(\.\s+(?:\$HOME|~)/\.bash_profile)\s*;\s*")
     REDIRECT_RE = re.compile(
-        r"(?:(?<=^)|(?<=\s))((?:1?>>?|2>>?|&>>?)\s*[^\s;&|`()<>]+(?:\s+2>&1)?|2>&1)$"
+        r"(?:(?<=^)|(?<=\s))((?:1?>>?|2>>?|&>>?)\s*[^\s;&|`()<>%]+(?:\s+2>&1)?|2>&1)$"
     )
 
     @classmethod
@@ -609,18 +678,76 @@ class CronParser:
         return var_name in cls.SENSITIVE_ENV_VARS
 
     @staticmethod
-    def split_executable_and_options(script_cmd: str) -> tuple[str, str]:
+    def _has_unquoted_shell_chain(text: str) -> bool:
+        """Returns True if text contains unquoted shell chain operators (;, |, &&)."""
+        in_single = False
+        in_double = False
+        escaped = False
+        i = 0
+        length = len(text)
+        while i < length:
+            ch = text[i]
+            if escaped:
+                escaped = False
+                i += 1
+                continue
+            if ch == "\\" and not in_single:
+                escaped = True
+                i += 1
+                continue
+            if ch == "'" and not in_double:
+                in_single = not in_single
+                i += 1
+                continue
+            if ch == '"' and not in_single:
+                in_double = not in_double
+                i += 1
+                continue
+            if not in_single and not in_double:
+                if ch in (";", "|"):
+                    return True
+                if ch == "&" and i + 1 < length and text[i + 1] == "&":
+                    return True
+            i += 1
+        return False
+
+    @classmethod
+    def split_executable_and_options(cls, script_cmd: str) -> tuple[str, str]:
         text = script_cmd.strip()
         if not text:
             return "-", "-"
+        if cls._has_unquoted_shell_chain(text):
+            return text, "-"
+
+        in_single = False
+        in_double = False
+        escaped = False
+        split_at = len(text)
+        for idx, ch in enumerate(text):
+            if escaped:
+                escaped = False
+                continue
+            if ch == "\\" and not in_single:
+                escaped = True
+                continue
+            if ch == "'" and not in_double:
+                in_single = not in_single
+                continue
+            if ch == '"' and not in_single:
+                in_double = not in_double
+                continue
+            if not in_single and not in_double and ch.isspace():
+                split_at = idx
+                break
+
+        first_raw = text[:split_at]
+        rest_raw = text[split_at:].strip()
         try:
-            tokens = shlex.split(text)
+            parsed = shlex.split(first_raw)
+            exe = parsed[0] if parsed else first_raw
         except ValueError:
-            tokens = text.split()
-        if not tokens:
-            return "-", "-"
-        exe = tokens[0]
-        opts = " ".join(tokens[1:]) if len(tokens) > 1 else "-"
+            exe = first_raw
+        opts = rest_raw if rest_raw else "-"
         return exe, opts
 
     @classmethod
@@ -1547,6 +1674,15 @@ class CronLensApp:
         self.offset = 0
         self.status_msg = ""
         self.status_is_error = False
+        self._visible_cache_key: tuple[str, int] | None = None
+        self._visible_cache: list[CronEntry] = []
+        self._layout_cache_key: tuple[str, int, bool, bool, int] | None = None
+        self._layout_cache: tuple[list[str], list[list[str]], int, list[int]] = (
+            [],
+            [],
+            2,
+            [],
+        )
 
     def run(self, stdscr: curses.window) -> None:
         try:
@@ -1597,6 +1733,9 @@ class CronLensApp:
                 break
 
     def _visible_entries(self) -> list[CronEntry]:
+        cache_key = (self.filter_text, self.sort_idx)
+        if cache_key == self._visible_cache_key:
+            return self._visible_cache
         q = self.filter_text.lower()
         visible = [e for e in self.entries if e.matches_filter(q)]
         sort_name = self.SORT_MODES[self.sort_idx]
@@ -1606,7 +1745,29 @@ class CronLensApp:
             visible.sort(key=lambda e: (e.directory.lower(), e.sort_time, e.index))
         else:
             visible.sort(key=lambda e: e.index)
+        self._visible_cache_key = cache_key
+        self._visible_cache = visible
         return visible
+
+    def _table_layout(
+        self,
+        visible: list[CronEntry],
+        max_x: int,
+    ) -> tuple[list[str], list[list[str]], int, list[int]]:
+        layout_key = (self.filter_text, self.sort_idx, self.full_cron, self.raw_mode, max_x)
+        if layout_key == self._layout_cache_key:
+            return self._layout_cache
+        headers = (
+            ["MIN", "HOUR", "DOM", "MON", "DOW", "DIR", "COMMAND"]
+            if self.full_cron
+            else ["TIME", "FREQ", "DIRECTORY", "SCRIPT / COMMAND"]
+        )
+        rows = [e.row_cells(full_cron=self.full_cron, raw_mode=self.raw_mode) for e in visible]
+        col_gap = CursesRenderer.column_gap(len(headers), max_x)
+        widths = CursesRenderer.compute_widths(headers, rows, max_x, gap=col_gap)
+        self._layout_cache_key = layout_key
+        self._layout_cache = (headers, rows, col_gap, widths)
+        return self._layout_cache
 
     def _render_too_small(self, stdscr: curses.window, max_x: int) -> bool:
         CursesRenderer.safe_addnstr(stdscr, 0, 0, "Window too small", max_x)
@@ -1655,14 +1816,7 @@ class CronLensApp:
         elif self.selected >= self.offset + list_height:
             self.offset = self.selected - list_height + 1
 
-        headers = (
-            ["MIN", "HOUR", "DOM", "MON", "DOW", "DIR", "COMMAND"]
-            if self.full_cron
-            else ["TIME", "FREQ", "DIRECTORY", "SCRIPT / COMMAND"]
-        )
-        rows = [e.row_cells(full_cron=self.full_cron, raw_mode=self.raw_mode) for e in visible]
-        col_gap = CursesRenderer.column_gap(len(headers), max_x)
-        widths = CursesRenderer.compute_widths(headers, rows, max_x, gap=col_gap)
+        headers, rows, col_gap, widths = self._table_layout(visible, max_x)
         col_attrs = theme.cell_attrs(full_cron=self.full_cron)
 
         header_line = " " + CursesRenderer.format_row(

@@ -3,7 +3,7 @@
 *Language: **Italiano** · [English](./ROADMAP.md)*
 
 **Ultimo aggiornamento:** 2026-12-27  
-**Versione di riferimento:** `v1.2.1`  
+**Versione di riferimento:** `v1.2.2`  
 **Documenti correlati:** [Code Review (`CODE_REVIEW.it.md`)](./CODE_REVIEW.it.md) · [Security Audit (`SECURITY_AUDIT.it.md`)](./SECURITY_AUDIT.it.md) · [Guida al codice (`guida-al-codice-cronlens.md`)](./guida-al-codice-cronlens.md)
 
 Questo documento traccia il piano incrementale di bugfix, hardening e nuove funzionalità per `cronlens`, nel rispetto dei vincoli architetturali del progetto (*single-file*, *zero-dependency*, *read-only* di default, Python 3.7+).
@@ -16,7 +16,7 @@ Questo documento traccia il piano incrementale di bugfix, hardening e nuove funz
 | --- | --- | --- | --- | --- |
 | **1** | `v1.2.0` | Fix prioritari da Code Review (ASCII/`LC_ALL=C`, env, temi, UX) | `REV-01`, `REV-03`, `REV-04`, `REV-07`, `REV-08`, `REV-09`, `REV-12` (parz.) | **Completato** |
 | **2** | `v1.2.0` | Modali scrollabili e layout su terminali stretti | `REV-02`, `REV-06` | **Completato** |
-| **3** | `v1.2.2` | Hardening, parser avanzato e prestazioni | `REV-05`, `REV-10`, `REV-11` | Da fare |
+| **3** | `v1.2.2` | Hardening, parser avanzato e prestazioni | `REV-05`, `REV-10`, `REV-11` | **Completato** |
 | **4** | `v1.3.0` | Nuove feature TUI (commenti job, lista temi, Help `?`, righe saltate) | Miglioramento TUI | Da fare |
 | **5** | `v1.4.0` *(parz. `v1.2.1`)* | Nuove feature CLI (`--version`, `--list-themes`, `--json`, `--system`, flag inversi) | `REV-12` (residuo) + Miglioramento CLI | In corso (`--version` fatto) |
 | **6** | `v1.5.0` | Schedule leggibile e calcolo prossima esecuzione (`Next run`) | Miglioramento dominio | Da fare |
@@ -66,16 +66,16 @@ Interventi ad alto impatto e basso rischio tratti da [CODE_REVIEW.it.md](./CODE_
 
 ---
 
-## Punto 3 — Hardening, parser avanzato e prestazioni (`v1.2.2`)
+## Punto 3 — Hardening, parser avanzato e prestazioni (`v1.2.2`) ✅ *(Completato)*
 
-- [ ] **`REV-05` — Lettura realmente bounded su `crontab -l`:**
-  - Sostituire `subprocess.run(..., capture_output=True)` con `subprocess.Popen` + `BoundedReader.read_bytes()` e gestione esplicita del timeout (`proc.kill()` + `proc.wait()`), applicando il limite di 10 MiB prima dell'allocazione in memoria.
-- [ ] **`REV-10` — Rifiniture di `CronParser`:**
-  - Escludere `%` da `REDIRECT_RE` (carattere speciale in Vixie cron per newline/stdin).
-  - Migliorare `split_executable_and_options()` per preservare le virgolette originali nelle `Options` del modale e gestire meglio comandi concatenati (`&&`, `;`).
-- [ ] **`REV-11` — Caching nel render loop:**
-  - Cachare `_visible_entries()` per `(filter_text, sort_idx)` e le larghezze di `compute_widths()` per `(len(visible), full_cron, raw_mode, max_x)` per mantenere fluido lo scorrimento anche su crontab molto estesi.
-- [ ] **Estensione test:** handler tastiera di `CronLensApp` (`_handle_filter_key`, modali, `PgUp`/`PgDn`, `g`/`G`, sort `directory`) e casi d'errore di `ConfigStore.load` / `CrontabLoader`.
+- [x] **`REV-05` — Lettura realmente bounded su `crontab -l`:**
+  - Sostituito `subprocess.run(..., capture_output=True)` con `subprocess.Popen` + `BoundedReader.read_bytes()`, drenaggio limitato di `stderr` (`64 KiB`) e timeout con `threading.Timer` (`proc.kill()` + `proc.wait()`), applicando il limite di 10 MiB prima dell'allocazione in memoria.
+- [x] **`REV-10` — Rifiniture di `CronParser`:**
+  - Escluso `%` da `REDIRECT_RE` e `CD_RE` (carattere speciale in Vixie cron per newline/stdin).
+  - Riscritto `split_executable_and_options()` per preservare le virgolette originali nelle `Options` del modale, supportare eseguibili con spazi tra virgolette e mantenere intatti i comandi concatenati (`&&`, `;`, `|`).
+- [x] **`REV-11` — Caching nel render loop:**
+  - Cachati `_visible_entries()` per `(filter_text, sort_idx)` e `_table_layout()` per `(filter_text, sort_idx, full_cron, raw_mode, max_x)` per mantenere fluido lo scorrimento anche su crontab molto estesi.
+- [x] **Estensione test:** aggiunti `test_rev05_read_system_crontab_bounded_and_timeout`, `test_rev10_parser_percent_quotes_and_chained_commands`, `test_rev11_render_loop_caches` e `test_controller_filter_pagination_and_config_errors` in `test_cronlens.py`.
 
 ---
 

@@ -2,6 +2,17 @@
 
 All notable changes to **cronlens** (formerly `cron_pretty_curses`) are documented in this file.
 
+## [v1.2.2] - 2026-12-27
+
+### Security & Hardening
+- **Truly Bounded `crontab -l` Reads (`REV-05`)**: Replaced `subprocess.run(..., capture_output=True)` with `subprocess.Popen` + `BoundedReader.read_bytes()`, bounded `stderr` draining (`64 KiB`), and `threading.Timer` timeout enforcement so the 10 MiB memory cap is enforced incrementally prior to full buffering.
+- **Cron `%` Safety in `REDIRECT_RE` & `CD_RE` (`REV-10`)**: Excluded `%` from redirect and `cd` targets so unescaped cron newline/stdin payloads cannot be hidden from the cleaned view.
+
+### Improved
+- **Quote-Preserving & Chain-Aware Command Splitting (`REV-10`)**: Rewrote `CronParser.split_executable_and_options()` to preserve original quoting in the Job Details `Options` field, support quoted executable paths, and keep unquoted shell chains (`&&`, `;`, `|`) intact under `Command`.
+- **Render-Loop Caching (`REV-11`)**: Cached filtered/sorted entries (`_visible_entries`) and computed table layout (`_table_layout`) across cursor movements for smooth navigation on large crontabs.
+- **Expanded Unit Test Suite**: Added tests covering bounded `Popen` & timeout handling, `%`/quoting/chaining parser edge cases, render-loop caches, filter/pagination handlers, and malformed/missing `config.ini` paths.
+
 ## [v1.2.1] - 2026-12-27
 
 ### Added
