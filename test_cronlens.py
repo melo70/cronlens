@@ -489,6 +489,21 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
             row_str = " " + CursesRenderer.format_row(rows[0], widths, ascii_mode=True, gap=gap)
             self.assertLessEqual(len(row_str), total_width)
 
+    def test_cli_version_flags_and_pyproject_sync(self) -> None:
+        pyproject_path = os.path.join(os.path.dirname(__file__), "pyproject.toml")
+        with open(pyproject_path, "r", encoding="utf-8") as fh:
+            content = fh.read()
+        self.assertIn(f'version = "{cronlens.__version__}"', content)
+
+        for flag in ("-v", "-V", "--version"):
+            buf = io.StringIO()
+            with mock.patch.object(sys, "argv", ["cronlens", flag]), \
+                 mock.patch.object(sys, "stdout", buf):
+                with self.assertRaises(SystemExit) as cm:
+                    cronlens.main()
+            self.assertEqual(cm.exception.code, 0)
+            self.assertEqual(buf.getvalue().strip(), f"cronlens {cronlens.__version__}")
+
 
 if __name__ == "__main__":
     unittest.main()

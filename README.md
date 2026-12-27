@@ -128,6 +128,7 @@ python3 cronlens.py --raw                 # Show uncleaned commands
 python3 cronlens.py --no-color            # Start in Black & White mode
 python3 cronlens.py --ascii               # Force ASCII borders (+-|)
 python3 cronlens.py --config ./my.ini     # Use a custom config file
+python3 cronlens.py --version             # Print version and exit
 ```
 
 ---

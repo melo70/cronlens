@@ -3,7 +3,7 @@
 *Language: **English** · [Italiano](./ROADMAP.it.md)*
 
 **Last updated:** 2026-12-27  
-**Baseline version:** `v1.2.0`  
+**Baseline version:** `v1.2.1`  
 **Related documents:** [Code Review (`CODE_REVIEW.md`)](./CODE_REVIEW.md) · [Security Audit (`SECURITY_AUDIT.md`)](./SECURITY_AUDIT.md) · [Code Guide (`code-guide-cronlens.md`)](./code-guide-cronlens.md)
 
 This document tracks the incremental plan of bugfixes, hardening, and new features for `cronlens`, preserving the project's core constraints (*single-file*, *zero-dependency*, *read-only*, Python 3.7+).
@@ -88,8 +88,10 @@ High-impact, low-risk fixes from [CODE_REVIEW.md](./CODE_REVIEW.md):
 
 ## Item 5 — New CLI Features & System Crontabs
 
-- [ ] **`--version` / `-V` and `--list-themes`:**
-  - Print package version and list available palettes (marking 8-color vs 256-color) directly from the CLI.
+- [x] **`-v` / `-V` / `--version`:**
+  - Prints `cronlens <__version__>` directly from the CLI (including standalone single-file deployments without a TTY), verified in sync with `pyproject.toml`.
+- [ ] **`--list-themes`:**
+  - List available palettes (marking 8-color vs 256-color) directly from the CLI.
 - [ ] **Inverse CLI flags (completing `REV-12`):**
   - Add `--compact`, `--clean`, `--color`, `--unicode`, and `--sort <original|time|directory>` to override any preference saved in `config.ini` for one-off runs.
 - [ ] **Non-interactive export (`--json`):**

@@ -2,6 +2,11 @@
 
 All notable changes to **cronlens** (formerly `cron_pretty_curses`) are documented in this file.
 
+## [v1.2.1] - 2026-12-27
+
+### Added
+- **CLI Version Flag (`-v` / `-V` / `--version`)**: Added `__version__` inside `cronlens.py` and `-v`, `-V`, `--version` flags to inspect the installed version directly in production environments (including standalone single-file installs) without requiring a TTY.
+
 ## [v1.2.0] - 2026-12-27
 
 ### Added

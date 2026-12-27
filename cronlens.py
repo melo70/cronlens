@@ -21,6 +21,7 @@ Usage:
   python3 cronlens.py --no-color        # start in Black & White mode
   python3 cronlens.py --ascii           # use ASCII borders (+-|)
   python3 cronlens.py --config my.ini   # load/save a custom config file
+  python3 cronlens.py --version         # print version and exit
 
 Keyboard shortcuts:
   Up/Down, j/k    Move selection (switch job in detail modal, scroll in env modal)
@@ -55,6 +56,8 @@ import sys
 import tempfile
 import textwrap
 from dataclasses import dataclass
+
+__version__ = "1.2.1"
 
 
 # ---------------------------------------------------------------------------
@@ -1960,6 +1963,13 @@ def main() -> None:
         "--ascii", action="store_true", help="Use ASCII borders (+-|) instead of Unicode"
     )
     parser.add_argument("--no-color", action="store_true", help="Start in Black & White mode")
+    parser.add_argument(
+        "-v",
+        "-V",
+        "--version",
+        action="version",
+        version=f"cronlens {__version__}",
+    )
     args = parser.parse_args()
 
     cfg = ConfigStore.load(args.config)
