@@ -1,29 +1,74 @@
 # Complete Code Guide to `cronlens.py`
 
-This document explains the object-oriented architecture, classes, and Python constructs used in `cronlens.py`. Its goal is twofold: to provide a deep understanding of how a production-hardened, zero-dependency `curses` application works, and to show you exactly where to make changes when customizing parsing, configuration, colors, keybindings, or layout without introducing regressions.
+*Language: **English** · [Italiano](./guida-al-codice-cronlens.md)*
+
+**Documented version:** `v1.6.0`  
+**Related documents:** [Roadmap (`ROADMAP.md`)](./ROADMAP.md) · [Code Review (`CODE_REVIEW.md`)](./CODE_REVIEW.md) · [Security Audit (`SECURITY_AUDIT.md`)](./SECURITY_AUDIT.md) · [Changelog (`CHANGELOG.md`)](./CHANGELOG.md)
+
+This document explains the object-oriented architecture, classes, execution workflow, and Python constructs used in `cronlens.py`. Its goal is twofold: to provide a deep understanding of how a production-hardened, zero-dependency `curses` application works, and to show you exactly where to make changes when customizing parsing, configuration, schedule evaluation, backup/recovery, colors, keybindings, or layout without introducing regressions.
 
 ---
 
-## 1. Overall OOP Architecture and Execution Flow
+## 1. Overall OOP Architecture and Block Workflow
 
-`cronlens.py` is structured as a single-file, zero-dependency application organized into cohesive classes following the **Single Responsibility Principle (SRP)**, with `main()` as the sole top-level entry point. Keeping data models, I/O, parsing, theme management, and `curses` drawing cleanly separated makes every layer independently testable (`test_cronlens.py`) and safe to extend.
+`cronlens.py` is structured as a single-file, zero-dependency application compatible with **Python 3.7+**, organized into cohesive classes following the **Single Responsibility Principle (SRP)** with `main()` as the sole CLI entry point. Keeping data models, safe I/O, backup/versioning, schedule evaluation, parsing, theme management, and `curses` rendering cleanly separated makes every layer independently testable (`test_cronlens.py`) and safe to extend.
 
-| Layer | Classes | Responsibility |
+### Full `cronlens` Execution Workflow (`v1.6.0`)
+
+```mermaid
+flowchart TD
+    START["CLI Startup: main() + argparse + locale"]:::cli
+    CFG["ConfigStore.load() - defaults < config.ini < CLI flags"]:::cli
+
+    START --> CFG
+
+    CFG -->|"--version"| OUT_VER["Print cronlens v1.6.0 and exit"]:::cli
+    CFG -->|"--list-themes"| OUT_THEMES["ThemeManager.format_theme_list() - ANSI preview / plain"]:::tui
+    CFG -->|"--list-backups"| BK_LIST["BackupStore.list_snapshots() - Table or JSON"]:::backup
+    CFG -->|"--backup"| BK_CREATE["CrontabLoader + BackupStore.create_snapshot() - SHA-256 & dedup"]:::backup
+    CFG -->|"--diff"| BK_DIFF["BackupStore.load_snapshot() + diff_texts() - Unified diff"]:::backup
+    CFG -->|"--restore"| BK_RESTORE["Verify SHA-256 -> Diff -> Confirm -> Pre-restore -> crontab -"]:::backup
+
+    CFG -->|"Viewer / --json"| LOADER["CrontabLoader.load_lines() - Bounded Popen 10 MiB / file / stdin"]:::io
+    LOADER --> SAN["TextSanitizer & BoundedReader - Strict LF, anti-OOM, C0/C1/BiDi"]:::io
+    SAN --> PARSER["CronParser - parse_env_vars, parse_entries (+comments/--system), parse_skipped_lines"]:::parser
+    PARSER --> SCHED["CronSchedule - describe() & next_run() in pure datetime/calendar"]:::parser
+
+    SCHED -->|"--json (no TTY)"| OUT_JSON["format_json_export() - JSON with schedule.human, next_run, env, skipped"]:::parser
+    SCHED -->|"Interactive TUI (TTY)"| SIG["SIGTERM/SIGHUP handlers + ESCDELAY=25 + curses.wrapper()"]:::tui
+
+    SIG --> APP["CronLensApp.run() - Cached _visible_entries & _table_layout"]:::tui
+    APP --> RENDER["CursesRenderer - Adaptive table (column_gap / compute_widths) + Footer"]:::tui
+
+    APP -->|"Enter / Space"| M_DET["Job Details Modal - Summary, Next run, Comment, PgUp/PgDn scroll"]:::modal
+    APP -->|"e / E"| M_ENV["Environment Modal - Sensitive [!] highlight, scrollable"]:::modal
+    APP -->|"t / T"| M_THEME["Theme Picker Modal - Live preview, Enter applies, Esc restores"]:::modal
+    APP -->|"? / h"| M_HELP["Help Modal - Scrollable keyboard shortcuts reference"]:::modal
+    APP -->|"S / v / V"| M_BK["TUI Backups & Versioning - Snapshot, colored diff, restore (R -> Y)"]:::backup
+    APP -->|"w / W"| SAVE_CFG["ConfigStore.save() - Atomic 0600 symlink-safe write"]:::cli
+
+    M_BK -->|"Confirmed restore"| RELOAD["Reload live entries/env/skipped + invalidate caches"]:::tui
+    RELOAD --> APP
+
+    classDef cli fill:#dbeafe,stroke:#2563eb,color:#1e3a8a,stroke-width:2px
+    classDef io fill:#cffafe,stroke:#0891b2,color:#164e63,stroke-width:2px
+    classDef parser fill:#fef3c7,stroke:#d97706,color:#78350f,stroke-width:2px
+    classDef backup fill:#ffe4e6,stroke:#e11d48,color:#881337,stroke-width:2px
+    classDef tui fill:#dcfce7,stroke:#16a34a,color:#14532d,stroke-width:2px
+    classDef modal fill:#f3e8ff,stroke:#9333ea,color:#581c87,stroke-width:2px
+```
+
+### Architectural Layer Map
+
+| Layer | Classes / Functions | Responsibility |
 |---|---|---|
-| **Domain & Models** | `_SignalExit`, `CronEntry`, `AppConfig`, `ColorPalette`, `Theme` | Structured data representations, domain helpers (`CronEntry.matches_filter`, `Theme.monochrome`), and signal exit exception. |
-| **Sanitization & Safe I/O** | `TextSanitizer`, `BoundedReader` | Terminal/Unicode sanitization (C0/C1/BiDi/zero-width), text truncation, sanitized `stderr`, memory-bounded binary reads, and strict LF line splitting. |
-| **Configuration** | `ConfigStore` | XDG/legacy path resolution, defensive INI loading, and atomic symlink-safe saving (`0700`/`0600`). |
-| **Input & Parsing** | `CrontabLoader`, `CronParser` | Reading from `stdin` (`-`), local files, or system `crontab -l`; parsing jobs (`CronEntry`) and crontab environment variables (`KEY=VALUE`). |
-| **Theming & Rendering** | `ThemeManager`, `CursesRenderer` | 18-palette catalog, color-pair caching, table column sizing, colored row drawing, job detail modal, and environment variables modal. |
-| **TUI Controller & CLI** | `CronLensApp`, `main()` | Interactive state machine (navigation, filter, sort, modals, redraw, save), CLI parsing, signal protection, and `curses.wrapper`. |
-
-The full execution pipeline from startup to exit follows five stages:
-
-1. **Environment & configuration (`main` + `ConfigStore.load`)**: configures system localization (`locale`), parses CLI arguments (`argparse`), loads `config.ini` (`~/.config/cronlens/config.ini` or `~/.cronlens.ini`) if present, applies the precedence rule `defaults < config.ini < CLI flags`, and determines whether to use Unicode or ASCII borders.
-2. **Source reading (`CrontabLoader.load_lines`)**: reads bounded bytes from `stdin` (`-`), a file on disk, or system `crontab -l` (preferring `/usr/bin:/bin`, with a 10-second timeout) and splits strictly on `\n` via `BoundedReader.split_cron_lines`.
-3. **Parsing & sanitization (`CronParser`)**: extracts `KEY=VALUE` environment directives (`parse_env_vars`), sanitizes control/BiDi characters (`TextSanitizer.sanitize`), peels `.bash_profile`, redirects, and `cd` safely (`clean_command`), and builds `CronEntry` objects (`parse_entries`).
-4. **Signal protection & TUI startup (`main` + `curses.wrapper`)**: verifies that `stdout` is an interactive TTY (`isatty()`), registers handlers for `SIGTERM` and `SIGHUP`, instantiates `CronLensApp`, and delegates screen control to `curses.wrapper(app.run)`.
-5. **Interactive loop (`CronLensApp.run`)**: filters and sorts entries in memory, renders the table and active modal (`CursesRenderer`) onto `curses`' virtual buffer (`noutrefresh` + `doupdate`), and dispatches keys cleanly by UI state until exit.
+| **Domain & Models** | `_SignalExit`, `CronEntry`, `AppConfig`, `BackupRecord`, `ColorPalette`, `Theme` | Structured data representations, shared sorting (`sort_entries`), filtering (`matches_filter`), JSON serialization (`to_dict`), and signal exit exception. |
+| **Sanitization & Safe I/O** | `TextSanitizer`, `BoundedReader` | Terminal/Unicode sanitization (C0/C1/BiDi/zero-width), Unicode/ASCII truncation, sanitized `stderr`, memory-bounded binary reads, and strict LF line splitting. |
+| **Configuration** | `ConfigStore` | XDG/legacy path resolution, defensive INI loading (`[ui]` and `[backup]`), and atomic symlink-safe saving (`0700`/`0600`). |
+| **Input & Backup/Recovery** | `CrontabLoader`, `BackupStore` | Bounded reading from `stdin` (`-`), local files, or `crontab -l` (`Popen` + `Timer`), safe `crontab -` writes, Git-free `SHA-256` snapshot store with deduplication, retention, unified diff, and pre-restore recovery. |
+| **Schedule & Parsing** | `CronSchedule`, `CronParser` | Pure-Python cron schedule evaluator (`describe`, `next_run`, `format_next_run`); job parsing (5-field user & 6-field `--system`), contiguous comments, environment variables, and skipped malformed lines. |
+| **Theming & Rendering** | `ThemeManager`, `CursesRenderer` | 18-palette catalog, CLI ANSI preview (`format_theme_list`), color-pair caching, adaptive narrow-terminal layout (`column_gap`, `compute_widths`), and 5 scrollable centered modals. |
+| **TUI Controller, Export & CLI** | `CronLensApp`, `format_json_export()`, `main()` | Interactive state machine with filter/layout caches, `--json` export, inverse CLI flags, signal protection, and `curses.wrapper`. |
 
 ---
 
@@ -32,28 +77,37 @@ The full execution pipeline from startup to exit follows five stages:
 ```python
 #!/usr/bin/env python3
 from __future__ import annotations
+
+__version__ = "1.6.0"
 ```
 
-The **shebang** (`#!/usr/bin/env python3`) runs the script with the first `python3` interpreter in `PATH`. `from __future__ import annotations` defers evaluation of type annotations (such as `str | None` or `list[CronEntry]`) at runtime, preserving compatibility with **Python 3.7+** (including **Python 3.9** on enterprise Linux).
+The **shebang** (`#!/usr/bin/env python3`) runs the script with the first `python3` interpreter in `PATH`. `from __future__ import annotations` defers evaluation of type annotations (such as `str | None` or `list[CronEntry]`) at runtime, preserving compatibility with **Python 3.7+** (including **Python 3.9** on enterprise Linux). `__version__` acts as the single source of truth exposed via `-v`/`-V`/`--version` and verified against `pyproject.toml` in the test suite.
 
 Every imported module belongs to the Python **standard library**:
 
 | Module | Role in the script |
 |---|---|
-| `argparse` | Parses CLI flags (`--config`, `--theme`, `--raw`, `--full-cron`, `--ascii`, `--no-color`, `source`) and generates `--help`. |
-| `configparser` | Reads INI preferences (`config.ini`) with `interpolation=None`. |
+| `argparse` | Parses CLI flags (mutually exclusive inverse flag groups, `--list-themes`, `--json`, `--system`, `--backup`/`--diff`/`--restore`, `-v`/`-V`/`--version`). |
+| `calendar` | Computes exact month lengths (including leap years / Feb 29) for `CronSchedule.next_run()`. |
+| `configparser` | Reads INI preferences (`config.ini`, `[ui]` and `[backup]` sections) with `interpolation=None`. |
 | `curses` | Manages the TUI, color pairs, overlapping modal windows, and Unicode key reading (`get_wch`). |
-| `dataclasses` | Generates boilerplate for `CronEntry`, `AppConfig`, `ColorPalette`, and `Theme`. |
+| `dataclasses` | Generates boilerplate for `CronEntry`, `AppConfig`, `BackupRecord`, `ColorPalette`, and `Theme`. |
+| `datetime` | Computes timestamps, relative countdowns, and next-run dates (`CronSchedule`) plus snapshot ISO-8601 timestamps (`BackupStore`). |
+| `difflib` | Generates unified diffs (`unified_diff`) between snapshots and live crontabs in both CLI (`--diff`/`--restore`) and TUI. |
+| `getpass` | Records the current username in backup snapshot metadata. |
+| `hashlib` | Computes and verifies `SHA-256` checksums for snapshot deduplication and tamper detection in `BackupStore`. |
+| `json` | Serializes `--json` output and reads/writes `<id>.json` backup metadata. |
 | `locale` | Detects the terminal's real encoding (`CODESET`) for automatic Unicode/ASCII border fallback. |
-| `os` | Handles `/dev/tty` descriptors (`open`, `dup2`, `close`), permissions (`chmod`, `makedirs`), `fsync`, symlink checks, and atomic `os.replace`. |
-| `re` | Precompiled linear-time regexes for cron parsing, command cleanup, and control-character sanitization. |
-| `shlex` | POSIX-compliant quote-aware tokenization of commands into executable and options. |
+| `os` | Handles `/dev/tty` descriptors (`open`, `dup2`, `close`), permissions (`chmod`, `makedirs`), `fsync`, symlink checks, `ESCDELAY`, and atomic `os.replace`. |
+| `re` | Precompiled linear-time regexes for cron parsing, command cleanup, snapshot ID validation, and control-character sanitization. |
+| `shlex` | POSIX-compliant unquoting of the executable token when splitting command and options. |
 | `shutil` | Resolves the `crontab` binary preferring standard system directories (`/usr/bin:/bin`). |
 | `signal` | Traps `SIGTERM` and `SIGHUP` for guaranteed terminal restoration. |
-| `subprocess` | Runs `crontab -l` safely (`shell=False`, 10-second timeout). |
+| `subprocess` | Runs bounded streaming `crontab -l` (`Popen`) and explicit restores via `crontab -` (`shell=False`, 10-second timeout). |
 | `sys` | Provides access to `stdin`, `stdout`, `stderr`, and `sys.exit()`. |
-| `tempfile` | Creates secure `0600` temporary files in the target directory for atomic `config.ini` writes. |
-| `textwrap` | Wraps long lines cleanly inside the detail and environment modals. |
+| `tempfile` | Creates secure `0600` temporary files in the target directory for atomic `config.ini` and snapshot writes. |
+| `textwrap` | Wraps long lines cleanly inside the detail, environment, and help modals. |
+| `threading` | Drives `Timer` timeout enforcement on `crontab -l` and bounded `stderr` draining without pipe deadlocks. |
 
 ---
 
@@ -63,84 +117,96 @@ Every imported module belongs to the Python **standard library**:
 Inherits from `BaseException` (like `KeyboardInterrupt` and `SystemExit`) rather than `Exception`, so no broad `except Exception:` block can swallow a `SIGTERM`/`SIGHUP`. It propagates cleanly through `curses.wrapper` so the terminal is always restored before exiting.
 
 ### `@dataclass` Models
-* **`CronEntry`**: stores a parsed cron job (`index`, 5 cron fields, `ora_label`, `freq_label`, `directory`, `script`, `executable`, `options`, `profile`, `redirect`, `raw_cmd`, `raw_line`, `sort_time`) and exposes:
-  * `cron_expression` and `schedule_summary` properties for the detail modal;
-  * `matches_filter(query_lower)` for live search;
-  * `row_cells(full_cron, raw_mode)` for table rendering.
-* **`AppConfig`**: stores user preferences (`theme`, `color`, `borders`, `full_cron`, `raw`, `sort`, `config_path`) with defaults.
-* **`ColorPalette`** (`@dataclass(frozen=True)`): immutable color definitions used in `ThemeManager.PALETTES`.
-* **`Theme`**: holds precomputed integer `curses` attributes, plus `Theme.monochrome()` (eliminating duplicated B&W fallback blocks) and `cell_attrs(full_cron)`.
+* **`CronEntry`**: stores a parsed cron job (`index`, 5 cron fields, `ora_label`, `freq_label`, `directory`, `script`, `executable`, `options`, `profile`, `redirect`, `raw_cmd`, `raw_line`, `sort_time`, `comment`, `user`) and exposes:
+  * `cron_expression`, `schedule_summary`, and `human_schedule` properties;
+  * `next_run(now)` and `next_run_display(now)` delegated to `CronSchedule`;
+  * `matches_filter(query_lower)` for live search (directory, script, raw command, time, frequency, cron expression, human summary, comment, and username);
+  * `row_cells(full_cron, raw_mode, show_user)` for table rendering (compact/5-field and `--system` `USER` column);
+  * `to_dict(now)` for `--json` and `sort_entries(entries, sort_mode)` shared between TUI and JSON.
+* **`AppConfig`**: stores UI and backup preferences (`theme`, `color`, `borders`, `full_cron`, `raw`, `sort`, `config_path`, `backup_dir`, `backup_keep`).
+* **`BackupRecord`** (`@dataclass(frozen=True)`): immutable snapshot metadata (`snapshot_id`, `created_at`, `sha256`, `user`, `source`, `job_count`, `env_count`, `size_bytes`, `message`, `.cron`/`.json` paths) with `to_dict()`.
+* **`ColorPalette`** (`@dataclass(frozen=True)`): immutable color definitions used in `ThemeManager.PALETTES`, including `sel_fg` honored directly by `build_theme()`.
+* **`Theme`**: holds precomputed integer `curses` attributes, `Theme.monochrome()`, and `cell_attrs(full_cron, show_user)`.
 
 ---
 
-## 4. Sanitization and Safe I/O (`TextSanitizer`, `BoundedReader`)
+## 4. Sanitization, Safe I/O, and Configuration (`TextSanitizer`, `BoundedReader`, `ConfigStore`)
 
 ### `TextSanitizer`
-* **`CTRL_CHARS_RE`**: matches all C0 controls (`\x00-\x1f`, including `\n` and `\x1b`), C1 controls (`\x7f-\x9f`, including 8-bit CSI/OSC), Unicode BiDi overrides (`\u202a-\u202e`, `\u2066-\u2069`), and zero-width characters (`\u200b-\u200f`, `\ufeff`).
-* **`sanitize(text)`**: expands `\t` to a single space, then strips `CTRL_CHARS_RE` — preventing `ncurses` embedded-null crashes, terminal escape injection, and visual BiDi spoofing.
-* **`truncate(text, width)`**: shortens text to `width` characters appending `"…"`.
-* **`stderr(msg)`**: sanitizes error/warning messages before printing them to `sys.stderr`.
+* **`CTRL_CHARS_RE`**: strips C0 controls (`\x00-\x1f`), C1 controls (`\x7f-\x9f`), Unicode BiDi overrides (`\u202a-\u202e`, `\u2066-\u2069`), and zero-width characters (`\u200b-\u200f`, `\ufeff`).
+* **`sanitize(text)`**: expands `\t` to a single space, then removes `CTRL_CHARS_RE`.
+* **`truncate(text, width, ascii_mode=False)`**: uses `"…"` in Unicode mode and degrades cleanly to `"..."` / `"."` when `ascii_mode=True` (preventing `UnicodeEncodeError` drops on `LC_ALL=C` terminals).
+* **`stderr(msg)`**: sanitizes error/warning messages before printing to `sys.stderr`.
 
 ### `BoundedReader`
-* **`read_bytes(stream, max_bytes, label)`**: reads binary streams in 64 KiB chunks up to `max_bytes + 1` and raises `ValueError` if exceeded, preventing OOM hangs on multi-GB files or special devices (`/dev/zero`, `/dev/urandom`).
-* **`split_cron_lines(text)`**: splits strictly on LF (`\n`), stripping only a single trailing `\r` for CRLF compatibility. Unlike `str.splitlines()`, non-LF separators (`\r`, `\v`, `\f`, `\u2028`, etc.) inside a command cannot split a line and hide trailing commands.
+* **`read_bytes(stream, max_bytes, label)`**: reads binary streams in 64 KiB chunks up to `max_bytes + 1`, preventing OOM hangs on multi-GB files or special devices (`/dev/zero`, `/dev/urandom`).
+* **`split_cron_lines(text)`**: splits strictly on LF (`\n`), stripping only a single trailing `\r` for CRLF compatibility.
+
+### `ConfigStore`
+Encapsulates `config.ini` (`MAX_CONFIG_BYTES = 1 MiB`) across `[ui]` and `[backup]` sections:
+* Respects `$XDG_CONFIG_HOME` **only when absolute**, falling back to `~/.config/cronlens/config.ini` and `~/.cronlens.ini`.
+* `save()` rejects symlinks, creates `0o700` parent directories, writes atomically (`mkstemp` + `0o600` + `fsync` + `os.replace`), and abbreviates `$HOME` to `~` only on exact directory prefix (`home + os.sep`).
 
 ---
 
-## 5. Configuration Persistence (`ConfigStore`)
-
-`ConfigStore` encapsulates all INI file logic with `MAX_CONFIG_BYTES = 1 MiB`:
-
-* **`default_paths()` & `resolve_path(explicit_path)`**: respects `$XDG_CONFIG_HOME` **only if it is an absolute path** (per the XDG Base Directory Specification), falling back to `~/.config/cronlens/config.ini` and legacy `~/.cronlens.ini`.
-* **`load(explicit_path)`**: reads bounded bytes via `BoundedReader.read_bytes`, parses with `ConfigParser(interpolation=None)`, validates `view` (`compact`, `full`, `full-cron`, `5-fields`) and `sort` (`original`, `time`, `directory`, `dir`) options, and falls back safely on malformed values.
-* **`save(config)`**:
-  1. Rejects symlink targets (`os.path.islink`) to prevent unintended overwrites.
-  2. Creates parent directories with restrictive `0o700` permissions.
-  3. Writes atomically to a `0o600` temp file (`tempfile.mkstemp`), flushes and calls `os.fsync`, re-checks symlink state, and swaps into place with `os.replace()`.
-
----
-
-## 6. Crontab Loading and Parsing (`CrontabLoader`, `CronParser`)
+## 5. Input Loading, Backup/Versioning, and Recovery (`CrontabLoader`, `BackupStore`)
 
 ### `CrontabLoader`
-Handles all three input modes with `MAX_CRONTAB_BYTES = 10 MiB` and `TIMEOUT_SEC = 10`:
-* **`_read_stdin()` (`-`)**: checks `sys.stdout.isatty()` early, opens `/dev/tty`, reads bounded bytes from `sys.stdin.buffer`, and calls `os.dup2(tty_fd, 0)` so `curses` can read keyboard input from the terminal.
-* **`_read_file(source)`**: opens in binary mode with bounded reading and clear `stderr` error handling.
-* **`_read_system_crontab()`**: resolves `crontab` via `find_crontab_binary()` (preferring `/usr/bin:/bin` before user `PATH`), runs `[crontab_bin, "-l"]` without a shell, enforces the 10-second timeout, and verifies output size.
+Handles all three input modes (`MAX_CRONTAB_BYTES = 10 MiB`, `MAX_STDERR_BYTES = 64 KiB`, `TIMEOUT_SEC = 10`):
+* **`_read_stdin(require_tty=True)`**: checks `isatty()` and attaches `/dev/tty` to fd `0` in TUI mode; reads raw stdin directly without requiring a TTY in `--json` / `--backup` modes.
+* **`_read_system_crontab()`**: uses `subprocess.Popen` + `BoundedReader.read_bytes()` (enforcing the 10 MiB cap **before** full buffering), bounded `stderr` draining on a daemon thread, and `threading.Timer` timeout enforcement.
+* **`read_system_crontab_optional()`**: non-exiting helper for `--diff` and `--restore` that treats `"no crontab for ..."` as an empty crontab (`""`), enabling **recovery even after an accidental `crontab -r`**.
+* **`write_system_crontab(raw_text)`**: explicitly applies a crontab via `[crontab_bin, "-"]` (preferring `/usr/bin:/bin`, enforcing timeout and trailing newline).
+
+### `BackupStore`
+Native Git-free versioning (`DEFAULT_KEEP = 50`):
+* **Hardened storage**: `$XDG_STATE_HOME/cronlens/backups/` (absolute only) or `~/.local/state/cronlens/backups/`, overridable via `--backup-dir` or `[backup] dir`.
+* **Security controls**: `validate_id()` blocks path traversal (`..`, `/`, `\`), `.cron` and `.json` files are written atomically (`0600` in `0700` dir), and symlinks are rejected on both read and write.
+* **Snapshots & integrity**: `create_snapshot()` deduplicates by `SHA-256` (unless `--force`) and enforces retention (`_prune`); `load_snapshot()` always recomputes `SHA-256` and rejects tampered or corrupted snapshots.
+* **Diff & Restore**: `diff_texts()` uses `difflib.unified_diff`; `restore_snapshot()` verifies `SHA-256`, builds the diff, supports `--dry-run`, automatically creates a **pre-restore safety backup** of the live crontab, and applies via `CrontabLoader.write_system_crontab()`.
+
+---
+
+## 6. Schedule Engine and Parsing (`CronSchedule`, `CronParser`)
+
+### `CronSchedule`
+Pure-stdlib (`datetime` + `calendar`) schedule evaluator:
+* **`parse_field()`**: supports `*`, ranges (`A-B`), steps (`*/N`, `A-B/N`, `N/step`), comma lists, month/weekday names (`JAN`–`DEC`, `SUN`–`SAT`, including `FRI-SUN`), and `0`/`7` Sunday aliases with strict ASCII digit and range validation.
+* **`next_run()`**: jump-based search (month → day → hour → minute, `< 1 ms`) handling leap years (Feb 29), impossible dates (`Feb 31` → `None`), year rollovers, `@` macros, and Vixie cron OR semantics when both `DOM` and `DOW` are restricted.
+* **`format_next_run()`** & **`describe()`**: produce timestamp + live countdown (`2026-12-28 05:30  (in 13h 35m)`) and human-readable summaries (`every 5m`, `Mon-Fri at 09:00`, `daily at 09:45, 21:45`).
 
 ### `CronParser`
-* **Hardened linear-time regexes**:
-  * `REDIRECT_RE`: uses a zero-width boundary `(?:(?<=^)|(?<=\s))` for linear `O(n)` execution (preventing ReDoS) and excludes shell control/substitution metacharacters (`;`, `&`, `|`, `` ` ``, `()`, `<>`) from the redirect target so chained commands stay visible in the cleaned view.
-  * `CD_RE`: likewise excludes shell metacharacters from the directory capture group.
-  * `PROFILE_RE`: strips leading `. $HOME/.bash_profile;` or `. ~/.bash_profile;`.
-* **Environment variables (`parse_env_vars` & `is_sensitive_env`)**: extracts `KEY=VALUE` lines and flags execution-sensitive variables (`SHELL`, `PATH`, `LD_PRELOAD`, `LD_LIBRARY_PATH`, `BASH_ENV`, `ENV`, `PROMPT_COMMAND`, `PYTHONPATH`, `PERL5OPT`, `RUBYOPT`).
-* **Safe schedule parsing (`parse_entries` & `_format_schedule_time`)**: validates `isascii()`, `isdigit()`, length `<= 2`, and valid ranges (`0 <= hour <= 23`, `0 <= minute <= 59`) before calling `int()`, preventing `ValueError` crashes on non-ASCII Unicode digits (e.g., `²`) or huge numeric tokens.
+* **Hardened linear-time regexes**: `REDIRECT_RE` and `CD_RE` exclude shell metacharacters (`;`, `&`, `|`, `` ` ``, `()`, `<>`) and `%` (Vixie cron newline/stdin delimiter); `ENV_VAR_RE` allows optional whitespace before `=` (`KEY = VALUE`).
+* **`split_executable_and_options()`**: preserves original quoting in `Options`, supports quoted executable paths with spaces, and keeps unquoted shell chains (`&&`, `;`, `|`) intact under `Command`.
+* **Comments, `--system`, and skipped lines**: `parse_entries(..., system_crontab=...)` attaches contiguous `#` comments above each job (ignoring decorative dividers `# =====` and detached headers) and parses `/etc/crontab`'s `USER` column; `parse_skipped_lines()` feeds the `skipped: N!` header badge.
 
 ---
 
-## 7. Theme Management and Curses Rendering (`ThemeManager`, `CursesRenderer`)
+## 7. Theme Management, ANSI Preview, and Curses Rendering (`ThemeManager`, `CursesRenderer`)
 
 ### `ThemeManager`
-Owns the 18-entry `PALETTES` catalog (12 universal 8-color + 6 extended 256-color themes), terminal color initialization (`init_curses_colors`), automatic white-background contrast calculation, theme caching (`current_theme` / `invalidate_cache`), and live toggling (`toggle_color`, `cycle_palette`).
+Owns the 18-entry `PALETTES` catalog (12 8-color + 6 256-color), honors `palette.sel_fg` in `build_theme()` (using black text on bright selection backgrounds: `Sunset`, `Retro Amber`, `Gruvbox`, `Pastel`, `Ice`, `High Contrast`), caches color pairs, and provides **`format_theme_list(active_theme, use_ansi)`** for `--list-themes` live ANSI color previews.
 
 ### `CursesRenderer`
-Contains all stateless `curses` drawing helpers:
-* **`safe_addnstr`** & **`draw_box`** (using `insstr` on the bottom-right corner to avoid off-screen cursor errors).
-* **`compute_widths`**, **`format_row`**, and **`draw_colored_row`** for dynamic column sizing and colored row rendering.
-* **`draw_detail_modal`**: renders the 8-field centered job breakdown with `textwrap.wrap` and `noutrefresh()`.
-* **`draw_env_modal`**: renders the centered crontab environment variables modal (`e`), flagging sensitive variables with `[!]` and accent highlighting.
+* **`safe_addnstr`**: catches `UnicodeEncodeError` and falls back to ASCII `replace` instead of dropping lines on `LC_ALL=C` terminals.
+* **`column_gap` & `compute_widths`**: automatically narrows column gaps from 2 spaces to 1 space on tight terminals and redistributes excess widths (`diff < 0`) so 7/8-column layouts (`--full-cron`, `--system`) never overflow.
+* **5 centered scrollable modals** (all showing `(first-last/total)` when taller than the viewport):
+  1. `draw_detail_modal`: 10+ fields (`Schedule`, `Summary`, `Next run`, `Expression`, optional `User`, `Directory`, `Command`, `Options`, `Environment`, `Redirect`, `Comment`, `Cron line`).
+  2. `draw_env_modal`: crontab environment directives with `[!]` highlighting for sensitive variables.
+  3. `draw_theme_modal`: interactive theme picker (`t`/`T`) with live preview and `Esc` revert.
+  4. `draw_help_modal`: full keyboard shortcuts reference (`?`/`h`).
+  5. `draw_backup_modal`: snapshot history (`v`/`V`), colored unified diff (`Enter`/`d`), new snapshot (`n`), and double-confirmed guided recovery (`R` → `Y`).
 
 ---
 
-## 8. Interactive Controller (`CronLensApp`) and CLI Entry (`main`)
+## 8. TUI Controller (`CronLensApp`), JSON Export, and CLI (`main`)
 
-`CronLensApp` replaces the old monolithic `run_tui()` function with clean state management and focused handlers:
-* **`run(stdscr)`**: initializes curses and runs the main draw-and-dispatch loop.
-* **`_visible_entries()`**: applies live filtering (`CronEntry.matches_filter`) and active sorting (`original`, `time`, `directory`).
-* **`_render(...)` & `_render_footer(...)`**: draws the header (including the `env: N` / `env: N!` badge), table, footer/status banner, and active modal.
-* **Key dispatch by UI state**: `_handle_resize_or_redraw`, `_handle_env_modal_key`, `_handle_detail_modal_key`, `_handle_filter_key`, `_handle_main_key`, and `_save_preferences` (which constructs an `AppConfig` and persists it via `ConfigStore.save`).
+`CronLensApp` pairs state-based key dispatch with two transparent caches (`_visible_entries()` keyed by `(filter_text, sort_idx)` and `_table_layout()` keyed by `(filter_text, sort_idx, full_cron, raw_mode, max_x)`) for smooth scrolling on large crontabs. It supports live state reload after TUI restore (`_reload_from_text`) and caps footer writes to `max_x - 1`.
 
-`main()` stays a compact CLI entry point: configures `locale`, parses `argparse` flags, merges `ConfigStore.load` with CLI overrides, loads and parses the crontab, instantiates `CronLensApp`, traps `SIGTERM`/`SIGHUP`, and launches `curses.wrapper(app.run)`.
+`main()` coordinates:
+* `argparse` with mutually exclusive inverse flag groups (`--raw`/`--clean`, `--full-cron`/`--compact`, `--ascii`/`--unicode`, `--no-color`/`--color`), `--sort`, `--list-themes`, `--json`, `--system`, `--backup`/`--list-backups`/`--diff`/`--restore`, and `-v`/`-V`/`--version`;
+* precedence `defaults < config.ini < CLI flags`;
+* direct exit for non-interactive commands (no TTY needed), or `ESCDELAY=25` + `SIGTERM`/`SIGHUP` handlers + `curses.wrapper(app.run)` for the TUI.
 
 ---
 
@@ -148,12 +214,12 @@ Contains all stateless `curses` drawing helpers:
 
 | Customization goal | Exact location in `cronlens.py` | What to change |
 |---|---|---|
-| Add or edit a color theme | `ThemeManager.PALETTES` | Duplicate a `ColorPalette(...)` entry and adjust `*_fg` / `sel_bg`. Set `requires_256=True` for 256-color palettes. |
-| Change the default startup theme | `config.ini` (`w` key) or `AppConfig.theme` | Press `w` in the TUI or change `theme: str = "Classic"` in `AppConfig`. |
-| Change default `config.ini` paths | `ConfigStore.default_paths()` | Update the path components for the XDG or legacy fallback file. |
-| Strip additional shell profiles | `CronParser.PROFILE_RE` | Extend the regex (e.g., `(?:bash_profile|profile|kshrc)`). |
+| Add or edit a color theme | `ThemeManager.PALETTES` | Duplicate a `ColorPalette(...)` entry adjusting `name`, `*_fg`, `sel_fg`/`sel_bg`, and `requires_256=True` for 256-color palettes. |
+| Change default theme or backup settings | `config.ini` (`w`) or `AppConfig` | Update defaults in `AppConfig` (`theme`, `backup_dir`, `backup_keep`) or persist via `config.ini`. |
+| Change default config or backup directories | `ConfigStore.default_paths()`, `BackupStore.default_dir()` | Update XDG base path components (`XDG_CONFIG_HOME` / `XDG_STATE_HOME`). |
+| Strip additional shell profiles | `CronParser.PROFILE_RE` | Extend the regex (e.g. `(?:bash_profile|profile|kshrc)`). |
 | Flag additional sensitive env vars | `CronParser.SENSITIVE_ENV_VARS` | Add uppercase variable names to the `frozenset`. |
-| Change the `"daily"` label | `CronParser.parse_entries()` | Edit the `freq_label` string assignment. |
+| Customize human-readable schedule labels | `CronSchedule.describe()` | Add or adjust pattern branches in `describe()`. |
 | Add or reorder detail modal fields | `CursesRenderer.draw_detail_modal()` | Edit the `fields` list of `(label, value, attr)` tuples. |
-| Adjust `crontab -l` timeout or size limits | `CrontabLoader.TIMEOUT_SEC`, `CrontabLoader.MAX_CRONTAB_BYTES`, `ConfigStore.MAX_CONFIG_BYTES` | Adjust the class constants. |
-| Add or remap a keyboard shortcut | `CronLensApp._handle_main_key()` (and `_handle_detail_modal_key()` / `_handle_env_modal_key()`) | Add an `elif key == "<key>":` branch in the relevant state handler. |
+| Adjust timeouts, memory limits, or backup retention | `CrontabLoader.TIMEOUT_SEC`, `MAX_CRONTAB_BYTES`, `BackupStore.DEFAULT_KEEP` | Adjust the class constants. |
+| Add or remap a keyboard shortcut | `CronLensApp._handle_main_key()` (plus modal handlers & `draw_help_modal()`) | Add an `elif key == "<key>":` branch and update the shortcut list in `draw_help_modal()`. |
