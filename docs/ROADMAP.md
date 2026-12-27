@@ -6,24 +6,28 @@
 **Baseline version:** `v1.2.1`  
 **Related documents:** [Code Review (`CODE_REVIEW.md`)](./CODE_REVIEW.md) · [Security Audit (`SECURITY_AUDIT.md`)](./SECURITY_AUDIT.md) · [Code Guide (`code-guide-cronlens.md`)](./code-guide-cronlens.md)
 
-This document tracks the incremental plan of bugfixes, hardening, and new features for `cronlens`, preserving the project's core constraints (*single-file*, *zero-dependency*, *read-only*, Python 3.7+).
+This document tracks the incremental plan of bugfixes, hardening, and new features for `cronlens`, preserving the project's core constraints (*single-file*, *zero-dependency*, *read-only* by default, Python 3.7+).
 
 ---
 
 ## Progress Overview
 
-| Item | Title | References | Status |
-| --- | --- | --- | --- |
-| **1** | Priority Code Review fixes (ASCII/`LC_ALL=C`, env, themes, UX) | `REV-01`, `REV-03`, `REV-04`, `REV-07`, `REV-08`, `REV-09`, `REV-12` (partial) | **Completed** |
-| **2** | Scrollable modals & narrow-terminal layout | `REV-02`, `REV-06` | **Completed** |
-| **3** | Hardening, parser refinements & performance | `REV-05`, `REV-10`, `REV-11` | Pending |
-| **4** | New TUI features (job comments, Help `?`, skipped-line badge) | TUI enhancement | Pending |
-| **5** | New CLI features (`--version`, `--list-themes`, `--json`, `--system`, inverse flags) | `REV-12` (remaining) + CLI enhancement | Pending |
-| **6** | Human-readable schedule & next-run calculation (`Next run`) | Domain enhancement | Pending |
+| Item | Target Version | Title | References | Status |
+| --- | --- | --- | --- | --- |
+| **1** | `v1.2.0` | Priority Code Review fixes (ASCII/`LC_ALL=C`, env, themes, UX) | `REV-01`, `REV-03`, `REV-04`, `REV-07`, `REV-08`, `REV-09`, `REV-12` (partial) | **Completed** |
+| **2** | `v1.2.0` | Scrollable modals & narrow-terminal layout | `REV-02`, `REV-06` | **Completed** |
+| **3** | `v1.2.2` | Hardening, parser refinements & performance | `REV-05`, `REV-10`, `REV-11` | Pending |
+| **4** | `v1.3.0` | New TUI features (job comments, theme picker, Help `?`, skipped-line badge) | TUI enhancement | Pending |
+| **5** | `v1.4.0` *(partial `v1.2.1`)* | New CLI features (`--version`, `--list-themes`, `--json`, `--system`, inverse flags) | `REV-12` (remaining) + CLI enhancement | In progress (`--version` done) |
+| **6** | `v1.5.0` | Human-readable schedule & next-run calculation (`Next run`) | Domain enhancement | Pending |
+| **7** | `v1.6.0` | Local backup, Git-free versioning & recovery of production jobs (CLI + TUI) | Production / Disaster Recovery | Pending |
+| **8** | `v1.7.0` | User activity, backup & recovery audit logging (CLI + TUI) | Audit / Traceability | Pending |
+
+> **Versioning policy ([SemVer](https://semver.org/)):** `PATCH` (`1.2.x`) for bugfixes, hardening, performance, and minor operational additions (`v1.2.1`: `-v`/`--version` and Italian man page); `MINOR` (`1.x.0`) for each new block of backwards-compatible features. *(Items 7 and 8 are tightly coupled: audit logging may be implemented ahead of or shipped alongside backup/recovery.)*
 
 ---
 
-## Item 1 — Priority Code Review Fixes ✅ *(Completed)*
+## Item 1 — Priority Code Review Fixes (`v1.2.0`) ✅ *(Completed)*
 
 High-impact, low-risk fixes from [CODE_REVIEW.md](./CODE_REVIEW.md):
 
@@ -51,7 +55,7 @@ High-impact, low-risk fixes from [CODE_REVIEW.md](./CODE_REVIEW.md):
 
 ---
 
-## Item 2 — Scrollable Modals & Narrow-Terminal Layout ✅ *(Completed)*
+## Item 2 — Scrollable Modals & Narrow-Terminal Layout (`v1.2.0`) ✅ *(Completed)*
 
 - [x] **`REV-02` — Vertical modal scrolling with position indicator:**
   - **Environment modal (`e`):** scroll with `↑`/`↓`, `j`/`k`, `PgUp`/`PgDn`, `g`/`G` and title position indicator (`[first-last/total]`) so sensitive variables at the bottom (e.g. `LD_PRELOAD`) are always reachable.
@@ -62,7 +66,7 @@ High-impact, low-risk fixes from [CODE_REVIEW.md](./CODE_REVIEW.md):
 
 ---
 
-## Item 3 — Hardening, Parser Refinements & Performance
+## Item 3 — Hardening, Parser Refinements & Performance (`v1.2.2`)
 
 - [ ] **`REV-05` — Truly bounded `crontab -l` reads:**
   - Replace `subprocess.run(..., capture_output=True)` with `subprocess.Popen` + `BoundedReader.read_bytes()` and explicit timeout enforcement (`proc.kill()` + `proc.wait()`), enforcing the 10 MiB cap before memory allocation.
@@ -75,8 +79,10 @@ High-impact, low-risk fixes from [CODE_REVIEW.md](./CODE_REVIEW.md):
 
 ---
 
-## Item 4 — New TUI Features (Usability & Audit)
+## Item 4 — New TUI Features (`v1.3.0`)
 
+- [ ] **On-screen theme list / picker:**
+  - Add a dedicated modal (e.g. `t` / `T`) listing all available themes on screen (marking 8-color vs 256-color and the active theme) with direct `↑`/`↓` + `Enter` selection and instant preview, avoiding having to cycle one-by-one with `c`/`C`.
 - [ ] **Associated job comments:**
   - Capture `# comment` lines immediately preceding a cron entry and display them in a dedicated `Comment` / `Notes` field inside the detail modal (optionally searchable via `/`).
 - [ ] **Help overlay modal (`?` / `h`):**
@@ -86,12 +92,12 @@ High-impact, low-risk fixes from [CODE_REVIEW.md](./CODE_REVIEW.md):
 
 ---
 
-## Item 5 — New CLI Features & System Crontabs
+## Item 5 — New CLI Features & System Crontabs (`v1.4.0`)
 
-- [x] **`-v` / `-V` / `--version`:**
+- [x] **`-v` / `-V` / `--version`** *(released in `v1.2.1`)*:
   - Prints `cronlens <__version__>` directly from the CLI (including standalone single-file deployments without a TTY), verified in sync with `pyproject.toml`.
-- [ ] **`--list-themes`:**
-  - List available palettes (marking 8-color vs 256-color) directly from the CLI.
+- [ ] **`--list-themes` (CLI on-screen list with color preview):**
+  - Print a formatted table of all available themes to `stdout` (distinguishing 8-color vs 256-color and highlighting the active theme from `config.ini`), including a **live ANSI color preview** (color swatches or sample row + highlighted `sel_fg`/`sel_bg` chip mapped directly from `ColorPalette`), automatically stripping ANSI codes when piped (`not isatty()`), with `--no-color`, or when `NO_COLOR` is set.
 - [ ] **Inverse CLI flags (completing `REV-12`):**
   - Add `--compact`, `--clean`, `--color`, `--unicode`, and `--sort <original|time|directory>` to override any preference saved in `config.ini` for one-off runs.
 - [ ] **Non-interactive export (`--json`):**
@@ -102,10 +108,45 @@ High-impact, low-risk fixes from [CODE_REVIEW.md](./CODE_REVIEW.md):
 
 ---
 
-## Item 6 — Human-Readable Schedule & Next Run (`Next run`)
+## Item 6 — Human-Readable Schedule & Next Run (`v1.5.0`)
 
 - [ ] **Readable schedule summaries:**
   - Decode common cron patterns into concise labels without external dependencies (e.g. `*/15 * * * *` → `every 15m`, `0 2 * * 1-5` → `02:00 (Mon-Fri)`).
 - [ ] **Next-run computation (`Next run`):**
   - Compute the next scheduled execution timestamp in pure Python (`datetime`) for 5-field entries (handling ranges, steps, lists, month/weekday names, and DOM/DOW semantics) and show it in the detail modal.
 - [ ] **Unit tests:** dedicated edge-case suite (leap years, month-end dates, `0`/`7` Sunday aliases, steps/lists, year rollovers).
+
+---
+
+## Item 7 — Local Backup, Git-Free Versioning & Recovery of Production Jobs (`v1.6.0`)
+
+Native, zero-dependency versioning (Python stdlib only: `hashlib`, `difflib`, `datetime`, atomic writes) designed for production servers where `git` is unavailable or restricted. `cronlens` stays **strictly read-only by default**: recovery writes to `crontab` only on explicit user opt-in.
+
+- [ ] **Immutable, hardened snapshot store (`BackupStore`):**
+  - Store snapshots under `$XDG_STATE_HOME/cronlens/backups/` (fallback `~/.local/state/cronlens/backups/`, overridable via `--backup-dir` or `config.ini`) with restrictive permissions (`0700` dir / `0600` files), atomic writes (`fsync` + `os.replace`), and symlink rejection.
+  - Each version captures the raw crontab plus minimal metadata (ISO-8601 timestamp, version ID, `SHA-256` checksum, user, job count, optional `--message` note), deduplicating unchanged snapshots (unless `--force` is passed) with configurable retention (e.g. keep last `N` versions).
+- [ ] **Command-line operations (CLI):**
+  - `--backup [--message "..."]`: snapshot the active production crontab (`crontab -l`) and print version ID and `SHA-256`.
+  - `--list-backups`: display saved version history (ID, timestamp, job count, hash, note).
+  - `--diff <id1> [id2]`: show unified diff (`difflib.unified_diff`) between a saved snapshot and the live production crontab (or between two snapshots).
+  - `--restore <id> [--dry-run] [--yes]`: verify `SHA-256` integrity, preview the diff, require explicit confirmation (unless `--yes`), automatically take a **pre-restore safety backup** of the current crontab, and apply via `crontab -` (using system paths `/usr/bin:/bin` with timeout).
+- [ ] **TUI integration:**
+  - One-key backup action for the active crontab with footer feedback, plus a dedicated modal to browse snapshot history, inspect diffs against production, and trigger guided recovery with double confirmation.
+- [ ] **Unit & security tests:** snapshot creation, `SHA-256` deduplication, tamper detection, `diff`, `--dry-run`, automatic pre-restore backup, and symlink/permission protections.
+
+---
+
+## Item 8 — User Activity, Backup & Recovery Audit Logging (`v1.7.0`)
+
+Persistent, verifiable audit trail of all user operations, with primary focus on backup, versioning, and recovery events.
+
+- [ ] **Audit logging engine (`AuditLogger`):**
+  - Append-only log (sanitized against log injection via `TextSanitizer.sanitize`) in `$XDG_STATE_HOME/cronlens/audit.log` (fallback `~/.local/state/cronlens/audit.log`, overridable via `--log-file` or `config.ini`), `0600` permissions, symlink rejection, and automatic size-based rotation.
+  - Clean structured format (`ISO-8601 | user | pid | action | target | result | details`), easily queryable with standard Unix tools (`grep`, `awk`).
+- [ ] **Tracked events:**
+  - Session start/end (input source, CLI/TUI mode), preference saves (`w`), and configurable verbosity for interactive view/filter actions.
+  - **Full traceability for backup/versioning/recovery:** every `--backup`, `--list-backups`, `--diff`, and `--restore` (including `--dry-run`, aborted confirmations, pre-restore safety backups, snapshot IDs, before/after `SHA-256` hashes, and failure reasons).
+- [ ] **CLI & TUI inspection:**
+  - CLI: `--log` / `--show-log [--tail N]` to inspect recent audit entries directly in the terminal.
+  - TUI: read-only scrollable modal to review the user activity and recovery log inside the interface.
+- [ ] **Unit tests:** record format, control-char/newline sanitization, `0600` permissions, symlink rejection, log rotation, and end-to-end backup/restore log verification.

@@ -1970,6 +1970,7 @@ def main() -> None:
         action="version",
         version=f"cronlens {__version__}",
     )
+
     args = parser.parse_args()
 
     cfg = ConfigStore.load(args.config)
