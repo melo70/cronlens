@@ -113,6 +113,7 @@ class CronEntry:
             or query_lower in self.raw_cmd.lower()
             or query_lower in self.ora_label.lower()
             or query_lower in self.freq_label.lower()
+            or query_lower in self.cron_expression.lower()
         )
 
     def row_cells(self, full_cron: bool, raw_mode: bool) -> list[str]:
@@ -224,13 +225,17 @@ class TextSanitizer:
         return cls.CTRL_CHARS_RE.sub("", cleaned)
 
     @staticmethod
-    def truncate(text: str, width: int) -> str:
+    def truncate(text: str, width: int, ascii_mode: bool = False) -> str:
         if width <= 0:
             return ""
         if len(text) <= width:
             return text
         if width == 1:
             return text[:1]
+        if ascii_mode:
+            if width <= 3:
+                return text[: width - 1] + "."
+            return text[: width - 3] + "..."
         return text[: width - 1] + "…"
 
     @classmethod
@@ -432,7 +437,13 @@ class ConfigStore:
                         os.unlink(tmp_path)
                     except OSError:
                         pass
-            display_path = cfg_path.replace(os.path.expanduser("~"), "~", 1)
+            home = os.path.expanduser("~")
+            if cfg_path == home:
+                display_path = "~"
+            elif cfg_path.startswith(home + os.sep):
+                display_path = "~" + cfg_path[len(home):]
+            else:
+                display_path = cfg_path
             return True, f"Preferences saved to {display_path}"
         except OSError as exc:
             return False, f"Error saving config: {exc}"
@@ -568,7 +579,7 @@ class CrontabLoader:
 class CronParser:
     """Parses crontab lines into CronEntry objects and environment directives."""
 
-    ENV_VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+    ENV_VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\s*=")
     SENSITIVE_ENV_VARS = frozenset(
         {
             "SHELL",
@@ -795,7 +806,7 @@ class ThemeManager:
             name="Sunset",
             title_fg=curses.COLOR_RED,
             accent_fg=curses.COLOR_YELLOW,
-            sel_fg=curses.COLOR_WHITE,
+            sel_fg=curses.COLOR_BLACK,
             sel_bg=curses.COLOR_YELLOW,
             time_fg=curses.COLOR_YELLOW,
             freq_fg=curses.COLOR_RED,
@@ -835,7 +846,7 @@ class ThemeManager:
             name="Retro Amber",
             title_fg=curses.COLOR_YELLOW,
             accent_fg=curses.COLOR_RED,
-            sel_fg=curses.COLOR_WHITE,
+            sel_fg=curses.COLOR_BLACK,
             sel_bg=curses.COLOR_YELLOW,
             time_fg=curses.COLOR_YELLOW,
             freq_fg=curses.COLOR_WHITE,
@@ -942,7 +953,7 @@ class ThemeManager:
             name="Gruvbox",
             title_fg=214,
             accent_fg=167,
-            sel_fg=curses.COLOR_WHITE,
+            sel_fg=curses.COLOR_BLACK,
             sel_bg=214,
             time_fg=214,
             freq_fg=175,
@@ -970,7 +981,7 @@ class ThemeManager:
             name="Pastel",
             title_fg=153,
             accent_fg=222,
-            sel_fg=curses.COLOR_WHITE,
+            sel_fg=curses.COLOR_BLACK,
             sel_bg=153,
             time_fg=153,
             freq_fg=183,
@@ -1098,7 +1109,7 @@ class ThemeManager:
             sel_fg = (
                 curses.COLOR_BLACK
                 if palette.sel_bg in cls.WHITE_BACKGROUNDS
-                else curses.COLOR_WHITE
+                else palette.sel_fg
             )
             curses.init_pair(3, sel_fg, palette.sel_bg)
             curses.init_pair(4, palette.time_fg, default_bg)
@@ -1151,6 +1162,12 @@ class CursesRenderer:
             return
         try:
             win.addnstr(y, x, clean, max_len, attr)
+        except UnicodeEncodeError:
+            ascii_clean = clean.encode("ascii", "replace").decode("ascii")
+            try:
+                win.addnstr(y, x, ascii_clean, max_len, attr)
+            except (curses.error, ValueError):
+                pass
         except (curses.error, ValueError):
             pass
 
@@ -1210,9 +1227,10 @@ class CursesRenderer:
         return widths
 
     @staticmethod
-    def format_row(cells: list[str], widths: list[int]) -> str:
+    def format_row(cells: list[str], widths: list[int], ascii_mode: bool = False) -> str:
         return "  ".join(
-            f"{TextSanitizer.truncate(val, w):<{w}}" for val, w in zip(cells, widths)
+            f"{TextSanitizer.truncate(val, w, ascii_mode=ascii_mode):<{w}}"
+            for val, w in zip(cells, widths)
         )
 
     @classmethod
@@ -1224,12 +1242,13 @@ class CursesRenderer:
         widths: list[int],
         attrs: list[int],
         max_x: int,
+        ascii_mode: bool = False,
     ) -> None:
         x = 1
         for idx, (val, w, attr) in enumerate(zip(cells, widths, attrs)):
             if x >= max_x:
                 break
-            text = f"{TextSanitizer.truncate(val, w):<{w}}"
+            text = f"{TextSanitizer.truncate(val, w, ascii_mode=ascii_mode):<{w}}"
             cls.safe_addnstr(win, y, x, text, min(w, max_x - x), attr)
             x += w
             if idx < len(cells) - 1:
@@ -1288,7 +1307,12 @@ class CursesRenderer:
 
             title = f" Job Details {pos_label} [{theme.name}] "
             cls.safe_addnstr(
-                win, 0, 2, TextSanitizer.truncate(title, modal_w - 4), modal_w - 4, theme.title
+                win,
+                0,
+                2,
+                TextSanitizer.truncate(title, modal_w - 4, ascii_mode=ascii_mode),
+                modal_w - 4,
+                theme.title,
             )
 
             max_content_rows = modal_h - 4
@@ -1303,9 +1327,17 @@ class CursesRenderer:
                 cls.safe_addnstr(win, y, 2 + label_w + 3, chunk, val_w, effective_attr)
 
             footer_y = modal_h - 2
-            footer_txt = "Esc/Enter/q: close  ↑↓: job  b: B&W  c/C: theme  Ctrl+L: redraw"
+            nav_keys = "Up/Dn" if ascii_mode else "↑↓"
+            footer_txt = (
+                f"Esc/Enter/q: close  {nav_keys}: job  b: B&W  c/C: theme  Ctrl+L: redraw"
+            )
             cls.safe_addnstr(
-                win, footer_y, 2, TextSanitizer.truncate(footer_txt, inner_w), inner_w, theme.dim
+                win,
+                footer_y,
+                2,
+                TextSanitizer.truncate(footer_txt, inner_w, ascii_mode=ascii_mode),
+                inner_w,
+                theme.dim,
             )
             win.noutrefresh()
         finally:
@@ -1357,7 +1389,12 @@ class CursesRenderer:
             cls.draw_box(win, modal_h, modal_w, ascii_mode=ascii_mode, attr=theme.dim)
             title = f" Crontab Environment Variables ({len(env_vars)}) "
             cls.safe_addnstr(
-                win, 0, 2, TextSanitizer.truncate(title, modal_w - 4), modal_w - 4, theme.title
+                win,
+                0,
+                2,
+                TextSanitizer.truncate(title, modal_w - 4, ascii_mode=ascii_mode),
+                modal_w - 4,
+                theme.title,
             )
 
             max_content_rows = modal_h - 4
@@ -1367,7 +1404,12 @@ class CursesRenderer:
             footer_y = modal_h - 2
             footer_txt = "Esc/Enter/e/q: close  ([!] = execution-sensitive variable)"
             cls.safe_addnstr(
-                win, footer_y, 2, TextSanitizer.truncate(footer_txt, inner_w), inner_w, theme.dim
+                win,
+                footer_y,
+                2,
+                TextSanitizer.truncate(footer_txt, inner_w, ascii_mode=ascii_mode),
+                inner_w,
+                theme.dim,
             )
             win.noutrefresh()
         finally:
@@ -1535,7 +1577,7 @@ class CronLensApp:
         widths = CursesRenderer.compute_widths(headers, rows, max_x)
         col_attrs = theme.cell_attrs(full_cron=self.full_cron)
 
-        header_line = " " + CursesRenderer.format_row(headers, widths)
+        header_line = " " + CursesRenderer.format_row(headers, widths, ascii_mode=self.ascii_mode)
         sep_line = " " + "  ".join(("-" if self.ascii_mode else "─") * w for w in widths)
         CursesRenderer.safe_addnstr(stdscr, table_top, 0, header_line, max_x, theme.title)
         CursesRenderer.safe_addnstr(stdscr, table_top + 1, 0, sep_line, max_x, theme.dim)
@@ -1551,12 +1593,20 @@ class CronLensApp:
                     break
                 y = list_top + row_i
                 if idx_item == self.selected:
-                    line_str = " " + CursesRenderer.format_row(rows[idx_item], widths)
+                    line_str = " " + CursesRenderer.format_row(
+                        rows[idx_item], widths, ascii_mode=self.ascii_mode
+                    )
                     padded = line_str.ljust(max_x)
                     CursesRenderer.safe_addnstr(stdscr, y, 0, padded, max_x, theme.selected)
                 else:
                     CursesRenderer.draw_colored_row(
-                        stdscr, y, rows[idx_item], widths, col_attrs, max_x
+                        stdscr,
+                        y,
+                        rows[idx_item],
+                        widths,
+                        col_attrs,
+                        max_x,
+                        ascii_mode=self.ascii_mode,
                     )
 
         self._render_footer(stdscr, footer_y, max_x, theme)
@@ -1588,28 +1638,35 @@ class CronLensApp:
         max_x: int,
         theme: Theme,
     ) -> None:
+        usable_w = max(0, max_x - 1)
         if self.filtering:
             prompt = f" Filter: {self.filter_text}_  (Enter confirm, Esc clear)"
-            CursesRenderer.safe_addnstr(stdscr, footer_y, 0, prompt, max_x, theme.accent)
+            CursesRenderer.safe_addnstr(stdscr, footer_y, 0, prompt, usable_w, theme.accent)
         elif self.status_msg:
             msg_attr = theme.raw if self.status_is_error else theme.accent
             CursesRenderer.safe_addnstr(
                 stdscr,
                 footer_y,
                 0,
-                TextSanitizer.truncate(f" {self.status_msg}", max_x),
-                max_x,
+                TextSanitizer.truncate(f" {self.status_msg}", usable_w, ascii_mode=self.ascii_mode),
+                usable_w,
                 msg_attr,
             )
         else:
             filter_info = f"  [filter: {self.filter_text}]" if self.filter_text else ""
             env_hint = "  e: env" if self.env_vars else ""
+            nav_keys = "Up/Dn" if self.ascii_mode else "↑↓"
             help_line = (
-                f" ↑↓/jk: move  /: filter  s: sort  f: view  r: raw{env_hint}  "
+                f" {nav_keys}/jk: move  /: filter  s: sort  f: view  r: raw{env_hint}  "
                 f"b: B&W  c/C: theme  w: save  Ctrl+L: redraw  Enter: details  q: quit{filter_info}"
             )
             CursesRenderer.safe_addnstr(
-                stdscr, footer_y, 0, TextSanitizer.truncate(help_line, max_x), max_x, theme.dim
+                stdscr,
+                footer_y,
+                0,
+                TextSanitizer.truncate(help_line, usable_w, ascii_mode=self.ascii_mode),
+                usable_w,
+                theme.dim,
             )
 
     @staticmethod
@@ -1794,6 +1851,13 @@ def main() -> None:
     else:
         ascii_mode = "utf" not in c_enc.lower()
 
+    if args.theme and not any(
+        pal.name.lower() == args.theme.strip().lower() for pal in ThemeManager.PALETTES
+    ):
+        TextSanitizer.stderr(
+            f"Warning: unknown theme '{args.theme}', falling back to Classic."
+        )
+
     effective_cfg = AppConfig(
         theme=args.theme if args.theme else cfg.theme,
         color=False if args.no_color else cfg.color,
@@ -1833,6 +1897,8 @@ def main() -> None:
                 prev_handlers[sig] = signal.signal(sig, _handle_signal)
             except (OSError, ValueError):
                 pass
+
+    os.environ.setdefault("ESCDELAY", "25")
 
     try:
         curses.wrapper(app.run)

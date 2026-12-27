@@ -283,6 +283,93 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
         self.assertEqual(len(widths), 3)
         self.assertTrue(all(w >= 3 for w in widths))
 
+    def test_rev01_ascii_mode_and_unicode_encode_fallback(self) -> None:
+        self.assertEqual(TextSanitizer.truncate("abcdef", 5, ascii_mode=True), "ab...")
+        self.assertEqual(TextSanitizer.truncate("abcdef", 4, ascii_mode=True), "a...")
+        self.assertEqual(TextSanitizer.truncate("abcdef", 3, ascii_mode=True), "ab.")
+        self.assertEqual(TextSanitizer.truncate("abcdef", 2, ascii_mode=True), "a.")
+        self.assertEqual(TextSanitizer.truncate("abcdef", 1, ascii_mode=True), "a")
+        self.assertEqual(TextSanitizer.truncate("abcd", 4, ascii_mode=True), "abcd")
+
+        row = CursesRenderer.format_row(["05:30", "very_long_command.sh"], [5, 10], ascii_mode=True)
+        self.assertTrue(row.isascii())
+        self.assertIn("...", row)
+
+        written: list[tuple[int, int, str, int, int]] = []
+
+        class _AsciiOnlyWin:
+            def addnstr(self, y: int, x: int, text: str, max_len: int, attr: int = 0) -> None:
+                text.encode("ascii")
+                written.append((y, x, text, max_len, attr))
+
+        win = _AsciiOnlyWin()
+        CursesRenderer.safe_addnstr(win, 1, 0, "café ↑↓ ok", 20, 0)  # type: ignore[arg-type]
+        self.assertEqual(len(written), 1)
+        self.assertTrue(written[0][2].isascii())
+        self.assertIn("ok", written[0][2])
+
+        written.clear()
+        app = CronLensApp(entries=[], env_vars=[], config=AppConfig(), ascii_mode=True)
+        app._render_footer(win, 23, 80, cronlens.Theme.monochrome())  # type: ignore[arg-type]
+        self.assertEqual(len(written), 1)
+        _y, _x, footer_text, max_len, _attr = written[0]
+        self.assertTrue(footer_text.isascii())
+        self.assertIn("Up/Dn", footer_text)
+        self.assertLessEqual(max_len, 79)
+
+    def test_rev03_env_vars_with_spaces_around_equals(self) -> None:
+        lines = [
+            "PATH = /usr/local/bin:/usr/bin",
+            "LD_PRELOAD = /tmp/libtest.so",
+            "CUSTOM_VAR = a b c d e f",
+            "30 05 * * * /usr/bin/backup.sh",
+        ]
+        env_vars = CronParser.parse_env_vars(lines)
+        entries = CronParser.parse_entries(lines)
+        self.assertEqual(len(env_vars), 3)
+        self.assertEqual(len(entries), 1)
+        self.assertTrue(CronParser.is_sensitive_env(env_vars[0]))
+        self.assertTrue(CronParser.is_sensitive_env(env_vars[1]))
+        self.assertFalse(CronParser.is_sensitive_env(env_vars[2]))
+
+    def test_rev04_build_theme_honors_palette_sel_fg(self) -> None:
+        sunset = next(p for p in ThemeManager.PALETTES if p.name == "Sunset")
+        ocean = next(p for p in ThemeManager.PALETTES if p.name == "Ocean")
+        recorded: dict[int, tuple[int, int]] = {}
+
+        def _fake_init_pair(pair_id: int, fg: int, bg: int) -> None:
+            recorded[pair_id] = (fg, bg)
+
+        with mock.patch.object(cronlens.curses, "init_pair", side_effect=_fake_init_pair), \
+             mock.patch.object(cronlens.curses, "color_pair", side_effect=lambda n: n * 256):
+            ThemeManager.build_theme(True, True, sunset, -1)
+            self.assertEqual(recorded[3], (cronlens.curses.COLOR_BLACK, sunset.sel_bg))
+            ThemeManager.build_theme(True, True, ocean, -1)
+            self.assertEqual(recorded[3], (cronlens.curses.COLOR_WHITE, ocean.sel_bg))
+
+    def test_rev07_save_display_path_exact_home_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_home = os.path.join(tmpdir, "user")
+            sibling_dir = os.path.join(tmpdir, "user2")
+            cfg_file = os.path.join(sibling_dir, "config.ini")
+            with mock.patch.object(os.path, "expanduser", return_value=fake_home):
+                ok, msg = ConfigStore.save(AppConfig(config_path=cfg_file))
+            self.assertTrue(ok)
+            self.assertIn(cfg_file, msg)
+            self.assertNotIn("~2", msg)
+
+    def test_rev09_filter_matches_cron_expression(self) -> None:
+        entries = CronParser.parse_entries(
+            [
+                "30 05 * * * /usr/bin/backup.sh",
+                "15 14 * * 1-5 /usr/bin/report.sh",
+            ]
+        )
+        self.assertTrue(entries[0].matches_filter("30 05"))
+        self.assertTrue(entries[0].matches_filter("05:30"))
+        self.assertFalse(entries[1].matches_filter("30 05"))
+        self.assertTrue(entries[1].matches_filter("15 14 * * 1-5"))
+
 
 if __name__ == "__main__":
     unittest.main()

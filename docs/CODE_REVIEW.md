@@ -23,18 +23,18 @@ This review identifies **1 High-priority bug**, **2 Medium-priority issues**, **
 
 | ID | Title | Priority | Category | Area (`cronlens.py`) | Status |
 | --- | --- | --- | --- | --- | --- |
-| REV-01 | Residual Unicode characters in ASCII mode / `LC_ALL=C` locale (blank UI lines) | **High** | Bug / Compatibility | `TextSanitizer.truncate`, `safe_addnstr`, footers | Open |
+| REV-01 | Residual Unicode characters in ASCII mode / `LC_ALL=C` locale (blank UI lines) | **High** | Bug / Compatibility | `TextSanitizer.truncate`, `safe_addnstr`, footers | Resolved |
 | REV-02 | Non-scrollable modals with silent truncation (audit blind spot) | **Medium** | Audit / UX | `draw_detail_modal`, `draw_env_modal` | Open |
-| REV-03 | `ENV_VAR_RE` misses whitespace around `=` (`KEY = VALUE`) | **Medium** | Parsing / Audit | `CronParser.ENV_VAR_RE` | Open |
-| REV-04 | Dead field `ColorPalette.sel_fg` ignored in `ThemeManager.build_theme` | **Low** | Bug / Code Quality | `ColorPalette`, `ThemeManager.build_theme` | Open |
+| REV-03 | `ENV_VAR_RE` misses whitespace around `=` (`KEY = VALUE`) | **Medium** | Parsing / Audit | `CronParser.ENV_VAR_RE` | Resolved |
+| REV-04 | Dead field `ColorPalette.sel_fg` ignored in `ThemeManager.build_theme` | **Low** | Bug / Code Quality | `ColorPalette`, `ThemeManager.build_theme` | Resolved |
 | REV-05 | `crontab -l` memory cap checked after full stdout buffering | **Low** | Hardening / Memory | `CrontabLoader._read_system_crontab` | Open |
 | REV-06 | Column width overflow in `5-fields` view on narrow terminals | **Low** | Layout / UX | `CursesRenderer.compute_widths` | Open |
-| REV-07 | Inexact `~` prefix substitution in config save confirmation | **Info** | Minor Bug | `ConfigStore.save` | Open |
-| REV-08 | `Esc` key latency in `curses` (`ESCDELAY` not configured) | **Info** | UX | `main` / `CronLensApp.run` | Open |
-| REV-09 | Live filter does not search `cron_expression` in `5-fields` view | **Info** | UX | `CronEntry.matches_filter` | Open |
+| REV-07 | Inexact `~` prefix substitution in config save confirmation | **Info** | Minor Bug | `ConfigStore.save` | Resolved |
+| REV-08 | `Esc` key latency in `curses` (`ESCDELAY` not configured) | **Info** | UX | `main` / `CronLensApp.run` | Resolved |
+| REV-09 | Live filter does not search `cron_expression` in `5-fields` view | **Info** | UX | `CronEntry.matches_filter` | Resolved |
 | REV-10 | Known parser limitations (`shlex`, cron `%`, `.bash_profile`, `/etc/crontab`) | **Info** | Parsing | `CronParser` | Open |
 | REV-11 | Full filter/sort/width recomputation on every keypress | **Info** | Performance | `CronLensApp.run`, `_visible_entries` | Open |
-| REV-12 | Asymmetric CLI flags, silent `--theme` fallback, and bottom-right cell write | **Info** | CLI / Rendering | `main`, `_render_footer` | Open |
+| REV-12 | Asymmetric CLI flags, silent `--theme` fallback, and bottom-right cell write | **Info** | CLI / Rendering | `main`, `_render_footer` | Partial |
 
 ---
 
