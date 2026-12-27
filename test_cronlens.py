@@ -891,19 +891,20 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
     def test_v130_help_modal_rendering_and_scrolling(self) -> None:
         entries = CronParser.parse_entries(["00 05 * * * /bin/ok.sh"])
         app = CronLensApp(entries=entries, env_vars=[], config=AppConfig(), ascii_mode=True)
+        topic_count = len(CursesRenderer.help_topics(ascii_mode=True))
 
         app._handle_main_key("?", 1, 10)
         self.assertTrue(app.show_help_modal)
-        app.help_modal_max_scroll = 8
+        self.assertEqual(app.help_modal_view, "list")
         app.help_modal_page = 4
         app._handle_help_modal_key("j")
-        self.assertEqual(app.help_modal_offset, 1)
+        self.assertEqual(app.help_modal_cursor, 1)
         app._handle_help_modal_key(cronlens.curses.KEY_NPAGE)
-        self.assertEqual(app.help_modal_offset, 5)
+        self.assertEqual(app.help_modal_cursor, 5)
         app._handle_help_modal_key("G")
-        self.assertEqual(app.help_modal_offset, 8)
+        self.assertEqual(app.help_modal_cursor, topic_count - 1)
         app._handle_help_modal_key("g")
-        self.assertEqual(app.help_modal_offset, 0)
+        self.assertEqual(app.help_modal_cursor, 0)
         app._handle_help_modal_key("h")
         self.assertFalse(app.show_help_modal)
 
@@ -940,6 +941,7 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
         rendered = "\n".join(created[-1].lines)
         self.assertIn("Keyboard Shortcuts", rendered)
         self.assertIn("Up/Dn", rendered)
+        self.assertIn("Enter: details & examples", rendered)
 
     def test_v140_list_themes_ansi_and_plain_output(self) -> None:
         ansi_out = ThemeManager.format_theme_list(active_theme="Nord", use_ansi=True)
@@ -1972,6 +1974,142 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
             reloaded = ConfigStore.load(out_ini)
             self.assertEqual(reloaded.backup_dir, "")
             self.assertEqual(reloaded.audit_log_file, "")
+
+    def test_v190_interactive_help_topics_detail_and_mouse(self) -> None:
+        topics = CursesRenderer.help_topics(ascii_mode=True)
+        self.assertGreaterEqual(len(topics), 15)
+        for topic in topics:
+            self.assertTrue(topic.keys.strip())
+            self.assertTrue(topic.summary.strip())
+            self.assertTrue(topic.title.strip())
+            self.assertTrue(topic.description.strip())
+            self.assertTrue(topic.related.strip())
+            self.assertGreaterEqual(len(topic.examples), 2)
+
+        entries = CronParser.parse_entries(["00 05 * * * /bin/ok.sh"])
+        app = CronLensApp(entries=entries, env_vars=[], config=AppConfig(), ascii_mode=True)
+
+        # Keyboard flow: open list -> navigate -> Enter detail -> scroll -> Esc back -> '?' closes
+        app._handle_main_key("?", 1, 10)
+        self.assertTrue(app.show_help_modal)
+        self.assertEqual(app.help_modal_view, "list")
+        self.assertEqual(app.help_modal_cursor, 0)
+
+        app.help_modal_offset = 1
+        app._handle_help_modal_key("j")
+        app._handle_help_modal_key("j")
+        self.assertEqual(app.help_modal_cursor, 2)
+
+        app._handle_help_modal_key(10)  # Enter opens detail view
+        self.assertEqual(app.help_modal_view, "detail")
+        self.assertEqual(app.help_modal_cursor, 2)
+        self.assertEqual(app.help_modal_list_offset, 1)
+        self.assertEqual(app.help_modal_offset, 0)
+
+        # Detail view rendering includes Overview, CLI / Config, and numbered Examples
+        class _FakeWin:
+            def __init__(self, h: int, w: int) -> None:
+                self.h = h
+                self.w = w
+                self.lines: list[str] = []
+
+            def getmaxyx(self) -> tuple[int, int]:
+                return self.h, self.w
+
+            def erase(self) -> None:
+                self.lines.clear()
+
+            def addnstr(self, _y: int, _x: int, text: str, _max_len: int, _attr: int = 0) -> None:
+                self.lines.append(text)
+
+            def insstr(self, _y: int, _x: int, text: str, _attr: int = 0) -> None:
+                self.lines.append(text)
+
+            def noutrefresh(self) -> None:
+                pass
+
+        created: list[_FakeWin] = []
+        with mock.patch.object(
+            cronlens.curses,
+            "newwin",
+            side_effect=lambda h, w, _sy, _sx: created.append(_FakeWin(h, w)) or created[-1],
+        ):
+            off, max_scroll, _ = CursesRenderer.draw_help_modal(
+                _FakeWin(28, 86),  # type: ignore[arg-type]
+                ascii_mode=True,
+                theme=cronlens.Theme.monochrome(),
+                scroll_offset=0,
+                cursor_idx=2,
+                view_mode="detail",
+            )
+        self.assertEqual(off, 0)
+        self.assertGreaterEqual(max_scroll, 0)
+        detail_text = "\n".join(created[-1].lines)
+        self.assertIn(topics[2].title, detail_text)
+        self.assertIn("Overview:", detail_text)
+        self.assertIn("CLI / Config:", detail_text)
+        self.assertIn("Examples:", detail_text)
+        self.assertIn("1. ", detail_text)
+        self.assertIn("2. ", detail_text)
+
+        # Detail view scrolling & Esc / Backspace back to list preserving cursor & list offset
+        app.help_modal_max_scroll = 6
+        app.help_modal_page = 3
+        app._handle_help_modal_key("j")
+        self.assertEqual(app.help_modal_offset, 1)
+        app._handle_help_modal_key("G")
+        self.assertEqual(app.help_modal_offset, 6)
+        app._handle_help_modal_key("g")
+        self.assertEqual(app.help_modal_offset, 0)
+        app._handle_help_modal_key(27)  # Esc back to list
+        self.assertTrue(app.show_help_modal)
+        self.assertEqual(app.help_modal_view, "list")
+        self.assertEqual(app.help_modal_cursor, 2)
+        self.assertEqual(app.help_modal_offset, 1)
+
+        # Enter -> Backspace back to list -> Enter -> '?' closes entire Help modal
+        app._handle_help_modal_key(" ")
+        self.assertEqual(app.help_modal_view, "detail")
+        app._handle_help_modal_key(cronlens.curses.KEY_BACKSPACE)
+        self.assertEqual(app.help_modal_view, "list")
+        app._handle_help_modal_key(13)
+        self.assertEqual(app.help_modal_view, "detail")
+        app._handle_help_modal_key("?")
+        self.assertFalse(app.show_help_modal)
+
+        # Mouse flow in Help modal
+        b1_click = getattr(cronlens.curses, "BUTTON1_CLICKED", 4)
+        w_dn = getattr(cronlens.curses, "BUTTON5_PRESSED", 0x200000)
+        app._handle_main_key("?", 1, 10)
+        app._active_modal_rect = (2, 6, 16, 76)
+        app.help_modal_page = 10
+        app.help_modal_offset = 0
+
+        # First click on row 4 (my = 2 + 2 + 4 = 8) selects topic 4 in list view
+        app._handle_mouse_event(20, 8, b1_click, 1, 10)
+        self.assertEqual(app.help_modal_cursor, 4)
+        self.assertEqual(app.help_modal_view, "list")
+
+        # Wheel down moves cursor in list view
+        app._handle_mouse_event(20, 8, w_dn, 1, 10)
+        self.assertEqual(app.help_modal_cursor, 5)
+
+        # Second click on row 5 (my = 2 + 2 + 5 = 9) opens detail view
+        app._handle_mouse_event(20, 9, b1_click, 1, 10)
+        self.assertEqual(app.help_modal_view, "detail")
+        self.assertEqual(app.help_modal_cursor, 5)
+
+        # Wheel down in detail view scrolls content (step = 3 lines)
+        app.help_modal_max_scroll = 5
+        app._handle_mouse_event(20, 9, w_dn, 1, 10)
+        self.assertEqual(app.help_modal_offset, 3)
+
+        # Outside click in detail view returns to list; outside click in list closes Help
+        app._handle_mouse_event(0, 0, b1_click, 1, 10)
+        self.assertTrue(app.show_help_modal)
+        self.assertEqual(app.help_modal_view, "list")
+        app._handle_mouse_event(0, 0, b1_click, 1, 10)
+        self.assertFalse(app.show_help_modal)
 
 
 if __name__ == "__main__":

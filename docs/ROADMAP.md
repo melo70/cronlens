@@ -3,7 +3,7 @@
 *Language: **English** · [Italiano](./ROADMAP.it.md)*
 
 **Last updated:** 2026-12-27  
-**Baseline version:** `v1.8.0`  
+**Baseline version:** `v1.9.0`  
 **Related documents:** [Code Review (`CODE_REVIEW.md`)](./CODE_REVIEW.md) · [Security Audit (`SECURITY_AUDIT.md`)](./SECURITY_AUDIT.md) · [Code Guide (`code-guide-cronlens.md`)](./code-guide-cronlens.md)
 
 This document tracks the incremental plan of bugfixes, hardening, and new features for `cronlens`, preserving the project's core constraints (*single-file*, *zero-dependency*, *read-only* by default, Python 3.7+).
@@ -23,7 +23,7 @@ This document tracks the incremental plan of bugfixes, hardening, and new featur
 | **7** | `v1.6.0` | Local backup, Git-free versioning & recovery of production jobs (CLI + TUI) | Production / Disaster Recovery | **Completed** |
 | **8** | `v1.7.0` | User activity, backup & recovery audit logging (CLI + TUI) | Audit / Traceability | **Completed** |
 | **9** | `v1.8.0` | TUI mouse support (left-click selection, theme picker & scroll) | TUI usability | **Completed** |
-| **10** | `v1.9.0` | Interactive Help menu with detail view & practical examples | Usability / In-app docs | Pending |
+| **10** | `v1.9.0` | Interactive Help menu with detail view & practical examples | Usability / In-app docs | **Completed** |
 
 > **Versioning policy ([SemVer](https://semver.org/)):** `PATCH` (`1.2.x`) for bugfixes, hardening, performance, and minor operational additions (`v1.2.1`: `-v`/`--version` and Italian man page); `MINOR` (`1.x.0`) for each new block of backwards-compatible features. *(Items 7 and 8 are tightly coupled: audit logging may be implemented ahead of or shipped alongside backup/recovery.)*
 
@@ -168,16 +168,15 @@ Native mouse pointing support via `curses.mousemask` / `curses.KEY_MOUSE` (zero 
 
 ---
 
-## Item 10 — Interactive Help Menu with Detail View & Examples (`v1.9.0`)
+## Item 10 — Interactive Help Menu with Detail View & Examples (`v1.9.0`) ✅ *(Completed)*
 
 Upgrades the Help modal (`?` / `h`) from a static reference list into an interactive in-app guide usable directly on production servers without leaving the TUI.
 
-- [ ] **Cursor-navigable Help list:**
-  - Highlight the focused shortcut/topic row inside the Help modal (`↑`/`↓`, `j`/`k`, `PgUp`/`PgDn`, `g`/`G`, plus left-click/double-click mouse selection).
-  - Display clear footer guidance (`Enter: details & examples  Esc/q/?: close`).
-- [ ] **Descriptive detail sub-window with practical examples (`Enter` / `Space`):**
-  - Pressing `Enter` or `Space` on any Help entry opens a scrollable detail pane containing:
-    - an extended explanation of the feature, related shortcuts, and corresponding CLI flags / `config.ini` keys;
-    - **2–3 practical examples** (e.g., live filter queries with `/`, backup/diff/recovery workflow with `v`, interpreting `env: N!` with `e`, toggling views `f`/`r`, saving preferences with `w`).
-  - `Esc`, `Backspace`, or `q` returns to the Help list preserving the selected entry (while `?` closes the Help modal).
-- [ ] **Unit tests:** cursor navigation, list ↔ detail transitions, detail scrolling, and validation that every Help item provides both an extended description and examples.
+- [x] **Cursor-navigable Help list (`HelpTopic` / `CursesRenderer.help_topics()`):**
+  - Structured catalog of 20 Help topics navigable inside the Help modal (`↑`/`↓`, `j`/`k`, `PgUp`/`PgDn`, `g`/`G`, plus left-click, double-click/second-click, and mouse wheel) with active-row highlighting and clear footer guidance (`Enter: details & examples  Esc/?/h/q: close`).
+- [x] **Descriptive detail sub-window with practical examples (`Enter` / `Space`):**
+  - Pressing `Enter` or `Space` (or double-clicking / second-clicking with the mouse) on any Help entry opens a dedicated scrollable detail pane containing:
+    - `Overview:` (extended feature explanation), `CLI / Config:` (related shortcuts, CLI flags, `config.ini` keys, and man pages);
+    - `Examples:` with **2–3 practical numbered examples** for every topic.
+  - `Esc`, `Backspace`, `q` (or clicking outside) return to the Help list preserving the selected topic and scroll position, while `?`/`h` closes the entire Help modal.
+- [x] **Unit tests:** updated `test_v130_help_modal_rendering_and_scrolling` and added `test_v190_interactive_help_topics_detail_and_mouse` in `test_cronlens.py` covering catalog completeness, cursor navigation, list ↔ detail transitions, detail scrolling, keyboard, and mouse interactions.

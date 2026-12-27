@@ -77,7 +77,7 @@ import textwrap
 import threading
 from dataclasses import dataclass
 
-__version__ = "1.8.0"
+__version__ = "1.9.0"
 
 
 # ---------------------------------------------------------------------------
@@ -270,6 +270,18 @@ class BackupRecord:
             "size_bytes": self.size_bytes,
             "message": self.message,
         }
+
+
+@dataclass(frozen=True)
+class HelpTopic:
+    """Structured interactive help entry with overview, config/CLI refs, and examples."""
+
+    keys: str
+    summary: str
+    title: str
+    description: str
+    related: str
+    examples: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -3121,6 +3133,339 @@ class CursesRenderer:
             del win
         return clamped_offset, max_scroll, max_content_rows
 
+    @staticmethod
+    def help_topics(ascii_mode: bool = False) -> list[HelpTopic]:
+        """Returns all interactive Help topics with descriptions and practical examples."""
+        nav_keys = "Up/Dn" if ascii_mode else "↑↓"
+        return [
+            HelpTopic(
+                keys=f"{nav_keys}, j / k",
+                summary="Move selection (job in details, scroll in modals)",
+                title="Navigation (Up / Down / j / k)",
+                description=(
+                    "Moves the highlighted row up or down by one entry in the main table. "
+                    "Inside Job Details it switches directly to the previous or next job "
+                    "(resetting modal scroll); inside Theme Picker, Backups, and Help it "
+                    "moves the cursor; inside Environment, Diff, and Audit Log it scrolls."
+                ),
+                related="TUI: PgUp/PgDn, g/G, mouse wheel",
+                examples=(
+                    "Press 'j' or Down arrow to step through active cron jobs one by one.",
+                    "Open Job Details with Enter, then press 'j'/'k' to audit jobs rapidly.",
+                    "In the Theme Picker ('t'), press 'j'/'k' to preview each palette live.",
+                ),
+            ),
+            HelpTopic(
+                keys="PgUp / PgDn",
+                summary="Scroll one page up / down (table and modals)",
+                title="Page Scrolling (PgUp / PgDn)",
+                description=(
+                    "Jumps one visible viewport page up or down in the main job table and "
+                    "inside every scrollable modal (Job Details, Environment, Theme Picker, "
+                    "Backups, Diff, Audit Log, and Help)."
+                ),
+                related="TUI: g (top), G (bottom), mouse wheel",
+                examples=(
+                    "Press PgDn on a large crontab to skip ahead a full screen of jobs.",
+                    "Inside Job Details for a very long command, press PgDn to inspect Cron line.",
+                    "Inside the Environment modal ('e'), press PgDn to reach bottom variables.",
+                ),
+            ),
+            HelpTopic(
+                keys="g / G",
+                summary="Jump to top / bottom (table and modals)",
+                title="Jump to Top / Bottom (g / G)",
+                description=(
+                    "Vim-style jump shortcuts: lowercase 'g' jumps immediately to the first "
+                    "entry or top line; uppercase 'G' jumps to the last entry or bottom line "
+                    "in both the main table and all scrollable modals."
+                ),
+                related="TUI: Up/Down, PgUp/PgDn",
+                examples=(
+                    "Press 'G' in the main table to inspect the last job in your crontab.",
+                    "Press 'G' in the Environment modal ('e') to check trailing directives.",
+                    "Press 'g' in the Audit Log modal ('l') to jump back to the newest event.",
+                ),
+            ),
+            HelpTopic(
+                keys="Enter / Space",
+                summary="Open Job Details modal (or open item in modals)",
+                title="Job Details Modal (Enter / Space)",
+                description=(
+                    "Opens a centered breakdown of the selected job showing Schedule, "
+                    "human-readable Summary, live Next run countdown, 5-field Expression, "
+                    "User (with --system), Directory, Command, Options, Environment profile, "
+                    "Redirect, Comment, and the exact original Cron line."
+                ),
+                related="TUI: PgUp/PgDn scroll, j/k switch job, Esc/q close",
+                examples=(
+                    "Select a job and press Enter to see its Next run countdown and full options.",
+                    "Double-click any job row with the mouse to open Job Details directly.",
+                    "Press 'c' or 'b' inside Job Details to preview themes on the modal.",
+                ),
+            ),
+            HelpTopic(
+                keys="/",
+                summary="Live filter (dir, cmd, time, expr, comment, user)",
+                title="Interactive Live Filter (/)",
+                description=(
+                    "Enters case-insensitive UTF-8 live search across directory, cleaned "
+                    "script, raw command, time label, frequency, 5-field cron expression, "
+                    "human-readable summary, job comments, and username (--system). "
+                    "Press Enter to keep the filter active, or Esc to clear it."
+                ),
+                related="TUI: Enter confirm filter, Esc clear filter, Backspace edit",
+                examples=(
+                    "Type '/backup' + Enter to show only backup jobs and directories.",
+                    "Type '/mon-fri' or '/every 5m' to filter by readable schedule summary.",
+                    "Type '/30 05' in 5-field view or '/root' with --system to narrow results.",
+                ),
+            ),
+            HelpTopic(
+                keys="s",
+                summary="Cycle sort order (original / time / directory)",
+                title="Sort Order Cycling (s)",
+                description=(
+                    "Cycles the visible job list through three deterministic sort orders: "
+                    "'original' (crontab file order), 'time' (chronological HH:MM, macros "
+                    "last), and 'directory' (alphabetical by working directory)."
+                ),
+                related="CLI: --sort <original|time|directory|dir> | config.ini: [ui] sort",
+                examples=(
+                    "Press 's' once to sort jobs chronologically by execution time.",
+                    "Start directly sorted by time: cronlens --sort time",
+                    "Press 'w' after choosing a sort order to persist it in config.ini.",
+                ),
+            ),
+            HelpTopic(
+                keys="S",
+                summary="Create immediate backup snapshot of current crontab",
+                title="Quick Local Backup Snapshot (Shift+S)",
+                description=(
+                    "Saves an immutable, SHA-256 verified snapshot of the currently loaded "
+                    "crontab under ~/.local/state/cronlens/backups/ (no Git needed). "
+                    "Identical snapshots are deduplicated automatically and logged to audit.log."
+                ),
+                related="CLI: --backup [-m NOTE] [--force] | config.ini: [backup] dir, keep",
+                examples=(
+                    "Press Shift+S before editing crontab to take a quick safety snapshot.",
+                    "CLI snapshot with a note: cronlens --backup -m \"before deploy 2.4\"",
+                    "Inspect saved snapshots later with 'v' in TUI or 'cronlens --list-backups'.",
+                ),
+            ),
+            HelpTopic(
+                keys="v / V",
+                summary="Open Backups & Versioning modal (diff & restore)",
+                title="Backups, Diff & Guided Recovery (v / V)",
+                description=(
+                    "Opens the Git-free versioning manager listing all saved snapshots "
+                    "(newest first). Press 'n' to take a new backup, Enter or 'd' to view "
+                    "a colored unified diff against the live crontab, or Shift+R followed "
+                    "by Shift+Y to restore safely (automatically creates a pre-restore backup)."
+                ),
+                related="CLI: --list-backups, --diff <ID>, --restore <ID> [--dry-run] [--yes]",
+                examples=(
+                    "Press 'v', pick a snapshot, and press Enter to inspect changes vs production.",
+                    "CLI dry-run recovery check: cronlens --restore <ID> --dry-run",
+                    "Recover after an accidental 'crontab -r': cronlens --restore <ID>",
+                ),
+            ),
+            HelpTopic(
+                keys="l / L",
+                summary="Open read-only Audit Log modal",
+                title="Persistent Audit Log Viewer (l / L)",
+                description=(
+                    "Opens a read-only scrollable viewer of ~/.local/state/cronlens/audit.log "
+                    "(newest events first, color-coded by action and outcome). Records backups, "
+                    "diffs, restores (including cancellations and pre-restore IDs), config "
+                    "saves, JSON exports, and sessions. Press 'r' inside the modal to refresh."
+                ),
+                related="CLI: --log / --show-log [--tail N] [--json] [--no-log] | config.ini: [audit]",
+                examples=(
+                    "Press 'l' in the TUI to verify the latest backup and restore events.",
+                    "Inspect the last 20 audit events in CLI: cronlens --log --tail 20",
+                    "Export audit trail for SIEM/scripts: cronlens --show-log --json",
+                ),
+            ),
+            HelpTopic(
+                keys="f",
+                summary="Toggle compact view / 5-field cron view",
+                title="Compact vs 5-Field Cron Layout (f)",
+                description=(
+                    "Switches between the human-friendly compact view (TIME, FREQ, DIRECTORY, "
+                    "SCRIPT / COMMAND) and the classic 5-field cron layout (MIN, HOUR, DOM, "
+                    "MON, DOW, DIR, COMMAND). Column widths adapt automatically on narrow screens."
+                ),
+                related="CLI: --full-cron / --compact | config.ini: [ui] view",
+                examples=(
+                    "Press 'f' to inspect exact MIN/HOUR/DOM/MON/DOW columns side by side.",
+                    "Start in 5-field layout: cronlens --full-cron",
+                    "Override 'view = full' in config.ini for one run: cronlens --compact",
+                ),
+            ),
+            HelpTopic(
+                keys="r",
+                summary="Toggle cleaned command / raw command",
+                title="Cleaned vs Raw Command View (r)",
+                description=(
+                    "Toggles whether cronlens peels repetitive boilerplate (.bash_profile "
+                    "sourcing, leading 'cd <dir> &&', and trailing output redirects) into "
+                    "separate columns or displays the untouched raw cron command."
+                ),
+                related="CLI: --raw / --clean | config.ini: [ui] raw",
+                examples=(
+                    "Press 'r' during a security audit to verify raw commands inline.",
+                    "Start directly in raw mode: cronlens --raw",
+                    "Override 'raw = true' in config.ini for one run: cronlens --clean",
+                ),
+            ),
+            HelpTopic(
+                keys="e / E",
+                summary="Inspect crontab environment variables",
+                title="Crontab Environment Variables Modal (e / E)",
+                description=(
+                    "Displays all KEY=VALUE directives defined in the crontab (including "
+                    "'KEY = VALUE' spacing). Execution-sensitive variables such as SHELL, "
+                    "PATH, LD_PRELOAD, BASH_ENV, and PYTHONPATH are flagged with '[!]' and "
+                    "indicated in the top header as 'env: N!'."
+                ),
+                related="TUI: header badge 'env: N!' | JSON: env_vars[].sensitive",
+                examples=(
+                    "Notice 'env: 3!' in the header and press 'e' to inspect PATH and SHELL.",
+                    "Scroll long environment lists with Up/Down, PgUp/PgDn, or the mouse wheel.",
+                    "Audit sensitive env vars in CI: cronlens --json | jq '.env_vars'",
+                ),
+            ),
+            HelpTopic(
+                keys="t / T",
+                summary="Open interactive color theme picker",
+                title="Interactive Color Theme Picker (t / T)",
+                description=(
+                    "Opens a centered list of all available 8-color and 256-color palettes. "
+                    "Moving with Up/Down, j/k, or clicking a row previews that palette live "
+                    "on screen. Press Enter (or double-click) to apply, 'b' to toggle B&W, "
+                    "or Esc (or click outside) to cancel and restore the previous theme."
+                ),
+                related="CLI: --theme <NAME>, --list-themes | config.ini: [ui] theme",
+                examples=(
+                    "Press 't', preview 'Nord' or 'Gruvbox' live, then press Enter to apply.",
+                    "Preview all 18 themes with ANSI colors in CLI: cronlens --list-themes",
+                    "Start directly with Dracula: cronlens --theme Dracula",
+                ),
+            ),
+            HelpTopic(
+                keys="c / C",
+                summary="Cycle color theme forward / backward",
+                title="Quick Theme Cycling (c / C)",
+                description=(
+                    "Cycles immediately forward ('c') or backward ('C') through available "
+                    "color palettes without opening the Theme Picker modal. Also works while "
+                    "inside the Job Details modal; if in B&W mode, re-enables colors."
+                ),
+                related="TUI: t/T (picker), b (B&W), w (save) | CLI: --theme <NAME>",
+                examples=(
+                    "Press 'c' repeatedly to step forward through all 8/256-color palettes.",
+                    "Press 'C' (Shift+c) to step back to the previous theme.",
+                    "Press 'w' once you find your favorite theme to save it permanently.",
+                ),
+            ),
+            HelpTopic(
+                keys="b / B",
+                summary="Toggle Black & White mode",
+                title="Black & White Monochrome Mode (b / B)",
+                description=(
+                    "Instantly toggles terminal colors OFF/ON using clean bold/dim/reverse "
+                    "monochrome attributes while preserving your selected palette name for "
+                    "when colors are turned back on."
+                ),
+                related="CLI: --no-color / --color | config.ini: [ui] color",
+                examples=(
+                    "Press 'b' on low-contrast terminals or monochrome SSH sessions.",
+                    "Start in B&W mode from CLI: cronlens --no-color",
+                    "Force colors when config.ini has color = false: cronlens --color",
+                ),
+            ),
+            HelpTopic(
+                keys="w / W",
+                summary="Save current preferences to config.ini",
+                title="Save Preferences Atomically (w / W)",
+                description=(
+                    "Writes all active UI, backup, and audit preferences atomically (0600 "
+                    "file inside 0700 directory, fsync + os.replace, symlink targets rejected) "
+                    "to ~/.config/cronlens/config.ini (or the path passed via --config)."
+                ),
+                related="CLI: --config <PATH> | Manual: man 5 cronlens | sample_config.ini",
+                examples=(
+                    "Pick theme, sort order, and view in TUI, then press 'w' to persist them.",
+                    "Edit ~/.config/cronlens/config.ini manually to tune [backup] and [audit].",
+                    "Test a custom profile: cronlens --config ./sample_config.ini",
+                ),
+            ),
+            HelpTopic(
+                keys="Ctrl+L / F5",
+                summary="Force full screen redraw & color reinit",
+                title="Full Screen Redraw (Ctrl+L / F5)",
+                description=(
+                    "Forces a complete ncurses geometry refresh, clears screen artifacts, "
+                    "and invalidates the color-pair cache so colors reinitialize cleanly "
+                    "(especially useful in SecureCRT/SSH after switching terminal profiles)."
+                ),
+                related="TUI: automatic KEY_RESIZE handling",
+                examples=(
+                    "Press Ctrl+L if a system broadcast message or SSH glitch garbles the screen.",
+                    "Press F5 after resizing a tmux pane or switching terminal color profiles.",
+                ),
+            ),
+            HelpTopic(
+                keys="? / h",
+                summary="Open interactive Help & Examples",
+                title="Interactive Help & Examples (? / h)",
+                description=(
+                    "Opens this interactive Help catalog. Navigate topics with Up/Down, "
+                    "j/k, or mouse clicks, and press Enter (or double-click) on any item "
+                    "to view its extended explanation, CLI/config options, and examples."
+                ),
+                related="Manuals: man 1 cronlens, man 5 cronlens | CLI: cronlens --help",
+                examples=(
+                    "Press '?' anytime, highlight a shortcut, and press Enter for examples.",
+                    "Press Esc or Backspace in a detail view to return to the Help list.",
+                    "Read full offline manuals: man 1 cronlens  /  man 5 cronlens",
+                ),
+            ),
+            HelpTopic(
+                keys="Mouse",
+                summary="Click row/theme/backup, double-click details/apply, wheel",
+                title="Mouse Pointing & Wheel Support",
+                description=(
+                    "Left-click selects rows in the main table, themes in Theme Picker, "
+                    "backups in the Backups modal, and topics in Help. Double-click (or "
+                    "a second click on the highlighted item) opens details/diff or applies "
+                    "the theme. Wheel scrolls tables/modals; clicking outside closes modals."
+                ),
+                related="CLI: --no-mouse / --mouse | config.ini: [ui] mouse",
+                examples=(
+                    "Click a theme in 't' to preview live; click it again to apply and close.",
+                    "Double-click any job row in the table to open Job Details immediately.",
+                    "Disable mouse capture for native SSH copy/paste: cronlens --no-mouse",
+                ),
+            ),
+            HelpTopic(
+                keys="q / Ctrl+C",
+                summary="Quit cronlens cleanly",
+                title="Quit cronlens (q / Q / Ctrl+C)",
+                description=(
+                    "Exits cronlens cleanly, restores terminal state via curses.wrapper "
+                    "(also guaranteed on SIGTERM and SIGHUP), and records a session_end "
+                    "entry in the persistent audit log."
+                ),
+                related="Signals: SIGINT, SIGTERM, SIGHUP",
+                examples=(
+                    "Press 'q' from the main table to exit immediately.",
+                    "Press 'q' or Esc inside any modal to close that modal first.",
+                ),
+            ),
+        ]
+
     @classmethod
     def draw_help_modal(
         cls,
@@ -3128,50 +3473,130 @@ class CursesRenderer:
         ascii_mode: bool,
         theme: Theme,
         scroll_offset: int = 0,
+        cursor_idx: int = 0,
+        view_mode: str = "list",
     ) -> tuple[int, int, int]:
         max_y, max_x = stdscr.getmaxyx()
         if max_y < 10 or max_x < 34:
             return 0, 0, 1
 
+        topics = cls.help_topics(ascii_mode=ascii_mode)
         nav_keys = "Up/Dn" if ascii_mode else "↑↓"
-        shortcuts: list[tuple[str, str]] = [
-            (f"{nav_keys}, j / k", "Move selection (job in details, scroll in modals)"),
-            ("PgUp / PgDn", "Scroll one page up / down (table and modals)"),
-            ("g / G", "Jump to top / bottom (table and modals)"),
-            ("Enter / Space", "Open Job Details modal"),
-            ("/", "Live filter (dir, cmd, time, expr, comment)"),
-            ("s", "Cycle sort order (original / time / directory)"),
-            ("S", "Create immediate backup snapshot of current crontab"),
-            ("v / V", "Open Backups & Versioning modal (diff & restore)"),
-            ("l / L", "Open read-only Audit Log modal"),
-            ("f", "Toggle compact view / 5-field cron view"),
-            ("r", "Toggle cleaned command / raw command"),
-            ("e / E", "Inspect crontab environment variables"),
-            ("t / T", "Open interactive color theme picker"),
-            ("c / C", "Cycle color theme forward / backward"),
-            ("b / B", "Toggle Black & White mode"),
-            ("w / W", "Save current preferences to config.ini"),
-            ("Ctrl+L / F5", "Force full screen redraw & color reinit"),
-            ("? / h", "Show / close this keyboard shortcuts help"),
-            ("Mouse", "Click row/theme/backup, double-click details/apply, wheel scroll"),
-            ("q / Ctrl+C", "Quit cronlens"),
-        ]
+        safe_cursor = max(0, min(cursor_idx, len(topics) - 1))
 
-        key_w = max(len(k) for k, _ in shortcuts)
-        modal_w = min(max(62, max_x - 8), 80, max_x - 2)
+        if view_mode == "detail":
+            topic = topics[safe_cursor]
+            modal_w = min(max(64, max_x - 8), 86, max_x - 2)
+            inner_w = modal_w - 4
+
+            detail_lines: list[tuple[str, int]] = []
+            detail_lines.append(("Overview:", theme.title))
+            for chunk in (
+                textwrap.wrap(
+                    topic.description,
+                    width=inner_w - 2,
+                    break_long_words=True,
+                    break_on_hyphens=False,
+                )
+                or [topic.description]
+            ):
+                detail_lines.append((f"  {chunk}", theme.command))
+            detail_lines.append(("", theme.dim))
+            detail_lines.append(("CLI / Config:", theme.title))
+            for chunk in (
+                textwrap.wrap(
+                    topic.related,
+                    width=inner_w - 2,
+                    break_long_words=True,
+                    break_on_hyphens=False,
+                )
+                or [topic.related]
+            ):
+                detail_lines.append((f"  {chunk}", theme.env))
+            detail_lines.append(("", theme.dim))
+            detail_lines.append(("Examples:", theme.title))
+            for ex_idx, ex_text in enumerate(topic.examples, start=1):
+                prefix = f"  {ex_idx}. "
+                wrapped_ex = textwrap.wrap(
+                    ex_text,
+                    width=max(12, inner_w - len(prefix)),
+                    break_long_words=True,
+                    break_on_hyphens=False,
+                ) or [ex_text]
+                for i, chunk in enumerate(wrapped_ex):
+                    lead = prefix if i == 0 else (" " * len(prefix))
+                    detail_lines.append((f"{lead}{chunk}", theme.accent if i == 0 else theme.command))
+
+            total_lines = len(detail_lines)
+            desired_h = total_lines + 6
+            modal_h = min(desired_h, max_y - 2)
+            start_y = max(0, (max_y - modal_h) // 2)
+            start_x = max(0, (max_x - modal_w) // 2)
+            cls.last_modal_rect = (start_y, start_x, modal_h, modal_w)
+
+            max_content_rows = max(1, modal_h - 5)
+            max_scroll = max(0, total_lines - max_content_rows)
+            clamped_offset = max(0, min(scroll_offset, max_scroll))
+
+            try:
+                win = curses.newwin(modal_h, modal_w, start_y, start_x)
+            except curses.error:
+                return clamped_offset, max_scroll, max_content_rows
+            try:
+                win.erase()
+                cls.draw_box(win, modal_h, modal_w, ascii_mode=ascii_mode, attr=theme.dim)
+                if max_scroll > 0:
+                    first_row = clamped_offset + 1
+                    last_row = min(total_lines, clamped_offset + max_content_rows)
+                    title = (
+                        f" Help: {topic.title} [{topic.keys}] "
+                        f"({first_row}-{last_row}/{total_lines}) "
+                    )
+                else:
+                    title = f" Help: {topic.title} [{topic.keys}] "
+                cls.safe_addnstr(
+                    win,
+                    0,
+                    2,
+                    TextSanitizer.truncate(title, modal_w - 4, ascii_mode=ascii_mode),
+                    modal_w - 4,
+                    theme.title,
+                )
+                for row_i, (txt, attr) in enumerate(
+                    detail_lines[clamped_offset : clamped_offset + max_content_rows]
+                ):
+                    if txt:
+                        cls.safe_addnstr(
+                            win,
+                            2 + row_i,
+                            2,
+                            TextSanitizer.truncate(txt, inner_w, ascii_mode=ascii_mode),
+                            inner_w,
+                            attr,
+                        )
+                footer_txt = (
+                    f"Esc/Backspace/q: back to help  ?: close  {nav_keys}/jk/PgUp/PgDn: scroll"
+                )
+                cls.safe_addnstr(
+                    win,
+                    modal_h - 2,
+                    2,
+                    TextSanitizer.truncate(footer_txt, inner_w, ascii_mode=ascii_mode),
+                    inner_w,
+                    theme.dim,
+                )
+                win.noutrefresh()
+            finally:
+                del win
+            return clamped_offset, max_scroll, max_content_rows
+
+        # Interactive list view
+        key_w = max(len(t.keys) for t in topics)
+        modal_w = min(max(64, max_x - 8), 84, max_x - 2)
         inner_w = modal_w - 4
-        desc_w = max(14, inner_w - key_w - 3)
+        desc_w = max(14, inner_w - key_w - 4)
 
-        rendered_lines: list[tuple[str, str]] = []
-        for k_txt, d_txt in shortcuts:
-            wrapped = (
-                textwrap.wrap(d_txt, width=desc_w, break_long_words=True, break_on_hyphens=False)
-                or [d_txt]
-            )
-            for i, chunk in enumerate(wrapped):
-                rendered_lines.append((k_txt if i == 0 else "", chunk))
-
-        total_lines = len(rendered_lines)
+        total_lines = len(topics)
         desired_h = total_lines + 6
         modal_h = min(desired_h, max_y - 2)
         start_y = max(0, (max_y - modal_h) // 2)
@@ -3181,6 +3606,10 @@ class CursesRenderer:
         max_content_rows = max(1, modal_h - 5)
         max_scroll = max(0, total_lines - max_content_rows)
         clamped_offset = max(0, min(scroll_offset, max_scroll))
+        if safe_cursor < clamped_offset:
+            clamped_offset = safe_cursor
+        elif safe_cursor >= clamped_offset + max_content_rows:
+            clamped_offset = safe_cursor - max_content_rows + 1
 
         try:
             win = curses.newwin(modal_h, modal_w, start_y, start_x)
@@ -3204,18 +3633,27 @@ class CursesRenderer:
                 theme.title,
             )
 
-            visible_slice = rendered_lines[clamped_offset : clamped_offset + max_content_rows]
-            for idx_line, (k_txt, desc_chunk) in enumerate(visible_slice):
-                y = 2 + idx_line
-                if k_txt:
-                    cls.safe_addnstr(win, y, 2, f"{k_txt:<{key_w}}", key_w, theme.accent)
-                cls.safe_addnstr(win, y, 2 + key_w + 3, desc_chunk, desc_w, theme.command)
+            for row_i in range(max_content_rows):
+                t_idx = clamped_offset + row_i
+                if t_idx >= total_lines:
+                    break
+                topic = topics[t_idx]
+                y = 2 + row_i
+                desc_trunc = TextSanitizer.truncate(
+                    topic.summary, desc_w, ascii_mode=ascii_mode
+                )
+                if t_idx == safe_cursor:
+                    line = f" {topic.keys:<{key_w}}   {desc_trunc}"
+                    padded = TextSanitizer.truncate(
+                        line, inner_w, ascii_mode=ascii_mode
+                    ).ljust(inner_w)
+                    cls.safe_addnstr(win, y, 2, padded, inner_w, theme.selected)
+                else:
+                    cls.safe_addnstr(win, y, 3, f"{topic.keys:<{key_w}}", key_w, theme.accent)
+                    cls.safe_addnstr(win, y, 3 + key_w + 3, desc_trunc, desc_w, theme.command)
 
             footer_y = modal_h - 2
-            if max_scroll > 0:
-                footer_txt = f"Esc/Enter/?/h/q: close  {nav_keys}/jk/PgUp/PgDn: scroll"
-            else:
-                footer_txt = "Esc/Enter/?/h/q: close"
+            footer_txt = f"Enter: details & examples  {nav_keys}/jk: select  Esc/?/h/q: close"
             cls.safe_addnstr(
                 win,
                 footer_y,
@@ -3624,6 +4062,9 @@ class CronLensApp:
         self.theme_modal_page = 1
         self._theme_orig_idx = 0
         self._theme_orig_color = config.color
+        self.help_modal_cursor = 0
+        self.help_modal_view = "list"  # list | detail
+        self.help_modal_list_offset = 0
         self.help_modal_offset = 0
         self.help_modal_max_scroll = 0
         self.help_modal_page = 1
@@ -3872,6 +4313,8 @@ class CronLensApp:
                     ascii_mode=self.ascii_mode,
                     theme=theme,
                     scroll_offset=self.help_modal_offset,
+                    cursor_idx=self.help_modal_cursor,
+                    view_mode=self.help_modal_view,
                 )
             )
         elif self.show_log_modal:
@@ -4060,9 +4503,16 @@ class CronLensApp:
             step = -1 if wheel_up else 1
             scroll_step = -3 if wheel_up else 3
             if self.show_help_modal:
-                self.help_modal_offset = max(
-                    0, min(self.help_modal_max_scroll, self.help_modal_offset + scroll_step)
-                )
+                if self.help_modal_view == "detail":
+                    self.help_modal_offset = max(
+                        0, min(self.help_modal_max_scroll, self.help_modal_offset + scroll_step)
+                    )
+                else:
+                    topic_count = len(CursesRenderer.help_topics(ascii_mode=self.ascii_mode))
+                    if topic_count:
+                        self.help_modal_cursor = max(
+                            0, min(topic_count - 1, self.help_modal_cursor + step)
+                        )
             elif self.show_log_modal:
                 self.log_modal_offset = max(
                     0, min(self.log_modal_max_scroll, self.log_modal_offset + scroll_step)
@@ -4108,8 +4558,29 @@ class CronLensApp:
         # Active modals: clicking outside the frame closes/cancels
         if self.show_help_modal:
             if not self._point_in_rect(mx, my, rect):
-                self.show_help_modal = False
-                self.help_modal_offset = 0
+                if self.help_modal_view == "detail":
+                    self.help_modal_view = "list"
+                    self.help_modal_offset = self.help_modal_list_offset
+                else:
+                    self.show_help_modal = False
+                    self.help_modal_offset = 0
+                    self.help_modal_list_offset = 0
+                return
+            if self.help_modal_view == "list" and rect is not None:
+                sy, sx, _mh, mw = rect
+                if sx + 1 <= mx < sx + mw - 1:
+                    row_rel = my - (sy + 2)
+                    if 0 <= row_rel < self.help_modal_page:
+                        clicked_idx = self.help_modal_offset + row_rel
+                        topic_count = len(CursesRenderer.help_topics(ascii_mode=self.ascii_mode))
+                        if 0 <= clicked_idx < topic_count:
+                            if double_click or clicked_idx == self.help_modal_cursor:
+                                self.help_modal_cursor = clicked_idx
+                                self.help_modal_list_offset = self.help_modal_offset
+                                self.help_modal_view = "detail"
+                                self.help_modal_offset = 0
+                            else:
+                                self.help_modal_cursor = clicked_idx
             return
 
         if self.show_log_modal:
@@ -4451,23 +4922,61 @@ class CronLensApp:
             self.backup_confirm_restore_id = rec.snapshot_id
 
     def _handle_help_modal_key(self, key: int | str) -> None:
-        if key in (27, 10, 13, curses.KEY_ENTER, " ", "?", "h", "H", "q", "Q"):
+        if self.help_modal_view == "detail":
+            if key in ("?", "h", "H"):
+                self.show_help_modal = False
+                self.help_modal_view = "list"
+                self.help_modal_offset = 0
+                self.help_modal_list_offset = 0
+            elif key in (27, 10, 13, curses.KEY_ENTER, " ", curses.KEY_BACKSPACE, 127, 8, "q", "Q"):
+                self.help_modal_view = "list"
+                self.help_modal_offset = self.help_modal_list_offset
+            elif key in (curses.KEY_DOWN, "j"):
+                self.help_modal_offset = min(
+                    self.help_modal_max_scroll, self.help_modal_offset + 1
+                )
+            elif key in (curses.KEY_UP, "k"):
+                self.help_modal_offset = max(0, self.help_modal_offset - 1)
+            elif key == curses.KEY_NPAGE:
+                self.help_modal_offset = min(
+                    self.help_modal_max_scroll, self.help_modal_offset + self.help_modal_page
+                )
+            elif key == curses.KEY_PPAGE:
+                self.help_modal_offset = max(0, self.help_modal_offset - self.help_modal_page)
+            elif key == "g":
+                self.help_modal_offset = 0
+            elif key == "G":
+                self.help_modal_offset = self.help_modal_max_scroll
+            return
+
+        topic_count = len(CursesRenderer.help_topics(ascii_mode=self.ascii_mode))
+        if key in (27, "?", "h", "H", "q", "Q"):
             self.show_help_modal = False
             self.help_modal_offset = 0
+            self.help_modal_list_offset = 0
+        elif key in (10, 13, curses.KEY_ENTER, " "):
+            if topic_count:
+                self.help_modal_list_offset = self.help_modal_offset
+                self.help_modal_view = "detail"
+                self.help_modal_offset = 0
         elif key in (curses.KEY_DOWN, "j"):
-            self.help_modal_offset = min(self.help_modal_max_scroll, self.help_modal_offset + 1)
+            if topic_count and self.help_modal_cursor < topic_count - 1:
+                self.help_modal_cursor += 1
         elif key in (curses.KEY_UP, "k"):
-            self.help_modal_offset = max(0, self.help_modal_offset - 1)
+            if self.help_modal_cursor > 0:
+                self.help_modal_cursor -= 1
         elif key == curses.KEY_NPAGE:
-            self.help_modal_offset = min(
-                self.help_modal_max_scroll, self.help_modal_offset + self.help_modal_page
-            )
+            if topic_count:
+                self.help_modal_cursor = min(
+                    topic_count - 1, self.help_modal_cursor + self.help_modal_page
+                )
         elif key == curses.KEY_PPAGE:
-            self.help_modal_offset = max(0, self.help_modal_offset - self.help_modal_page)
+            self.help_modal_cursor = max(0, self.help_modal_cursor - self.help_modal_page)
         elif key == "g":
-            self.help_modal_offset = 0
+            self.help_modal_cursor = 0
         elif key == "G":
-            self.help_modal_offset = self.help_modal_max_scroll
+            if topic_count:
+                self.help_modal_cursor = topic_count - 1
 
     def _handle_theme_modal_key(self, key: int | str) -> None:
         count = len(self.theme_manager.palettes)
@@ -4630,6 +5139,9 @@ class CronLensApp:
             self.theme_modal_offset = 0
             self.show_theme_modal = True
         elif key in ("?", "h", "H"):
+            self.help_modal_cursor = 0
+            self.help_modal_view = "list"
+            self.help_modal_list_offset = 0
             self.help_modal_offset = 0
             self.show_help_modal = True
         elif key in ("b", "B"):

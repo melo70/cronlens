@@ -2,6 +2,14 @@
 
 All notable changes to **cronlens** (formerly `cron_pretty_curses`) are documented in this file.
 
+## [v1.9.0] - 2026-12-27
+
+### Added
+- **Interactive Help Menu with Detail Sub-Window & Examples (`?` / `h`)**:
+  - Upgraded the Help modal from a static shortcut list to a cursor-navigable interactive guide (`HelpTopic` catalog via `CursesRenderer.help_topics()`, 20 topics) supporting `↑`/`↓`, `j`/`k`, `PgUp`/`PgDn`, `g`/`G`, and mouse click/wheel navigation.
+  - Pressing `Enter` or `Space` (or double-clicking / second-clicking a highlighted item) opens a dedicated scrollable detail sub-window showing an extended `Overview`, related `CLI / Config` options, and **2–3 practical numbered `Examples`** for every feature.
+  - Pressing `Esc`, `Backspace`, or `q` (or clicking outside the frame) returns cleanly to the Help list preserving the selected topic and scroll offset, while `?` / `h` closes the entire Help modal.
+
 ## [v1.8.0] - 2026-12-27
 
 ### Added

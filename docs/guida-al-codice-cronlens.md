@@ -2,7 +2,7 @@
 
 *Language: **Italiano** · [English](./code-guide-cronlens.md)*
 
-**Versione documentata:** `v1.8.0`  
+**Versione documentata:** `v1.9.0`  
 **Documenti correlati:** [Roadmap (`ROADMAP.it.md`)](./ROADMAP.it.md) · [Code Review (`CODE_REVIEW.it.md`)](./CODE_REVIEW.it.md) · [Security Audit (`SECURITY_AUDIT.it.md`)](./SECURITY_AUDIT.it.md) · [Changelog (`CHANGELOG.md`)](./CHANGELOG.md)
 
 Questo documento spiega l'architettura orientata agli oggetti (OOP), le classi, il flusso di esecuzione e i costrutti Python utilizzati in `cronlens.py`. L'obiettivo è doppio: comprendere in profondità come funziona uno script `curses` pronto per la produzione e sicuro, e sapere esattamente dove intervenire per personalizzare parsing, configurazione, schedule, backup/recovery, colori, tasti o layout senza introdurre regressioni.
@@ -13,7 +13,7 @@ Questo documento spiega l'architettura orientata agli oggetti (OOP), le classi, 
 
 `cronlens.py` è strutturato come script a file singolo, privo di dipendenze esterne, compatibile con **Python 3.7+** e organizzato in classi coese secondo il **principio di singola responsabilità (SRP)**, con `main()` come unico entry point CLI. Tenere separati modelli dati, I/O sicuro, backup/versioning, motore di schedule, parsing, gestione temi e disegno `curses` rende ogni livello testabile in isolamento (`test_cronlens.py`) e manutenibile nel tempo.
 
-### Workflow completo di `cronlens` (`v1.8.0`)
+### Workflow completo di `cronlens` (`v1.9.0`)
 
 ```mermaid
 flowchart TD
@@ -22,7 +22,7 @@ flowchart TD
 
     START --> CFG
 
-    CFG -->|"--version"| OUT_VER["Stampa cronlens v1.8.0 ed esce"]:::cli
+    CFG -->|"--version"| OUT_VER["Stampa cronlens v1.9.0 ed esce"]:::cli
     CFG -->|"--list-themes"| OUT_THEMES["ThemeManager.format_theme_list() - Anteprima ANSI / plain"]:::tui
     CFG -->|"--log / --show-log"| OUT_LOG["AuditLogger.read_entries() - Ultime N righe o JSON"]:::audit
     CFG -->|"--list-backups"| BK_LIST["BackupStore.list_snapshots() + AuditLogger"]:::backup
@@ -44,7 +44,7 @@ flowchart TD
     APP -->|"Enter / Space"| M_DET["Modale Dettagli Job - Summary, Next run, Comment, scroll PgUp/PgDn"]:::modal
     APP -->|"e / E"| M_ENV["Modale Variabili Ambiente - Flag [!] sensibili, scroll"]:::modal
     APP -->|"t / T"| M_THEME["Modale Selettore Temi - Anteprima live, Enter applica, Esc ripristina"]:::modal
-    APP -->|"? / h"| M_HELP["Modale Aiuto - Elenco scorciatoie scrollabile"]:::modal
+    APP -->|"? / h"| M_HELP["Modale Aiuto Interattivo - Lista cursore + Dettagli ed Esempi (Enter)"]:::modal
     APP -->|"l / L"| M_LOG["Modale Audit Log - Sola lettura, più recenti in cima, refresh r"]:::audit
     APP -->|"S / v / V"| M_BK["Backup & Versioning TUI - Snapshot, Diff, Restore (R -> Y) + AuditLogger"]:::backup
     APP -->|"w / W"| SAVE_CFG["ConfigStore.save() - Scrittura atomica 0600 + AuditLogger"]:::cli
@@ -65,12 +65,12 @@ flowchart TD
 
 | Livello | Classi / Funzioni | Responsabilità |
 |---|---|---|
-| **Dominio e Modelli** | `_SignalExit`, `CronEntry`, `AppConfig`, `BackupRecord`, `ColorPalette`, `Theme` | Modelli strutturati, ordinamento condiviso (`sort_entries`), filtro (`matches_filter`), serializzazione JSON (`to_dict`) ed eccezione controllata per i segnali. |
+| **Dominio e Modelli** | `_SignalExit`, `CronEntry`, `AppConfig`, `BackupRecord`, `HelpTopic`, `ColorPalette`, `Theme` | Modelli strutturati, ordinamento condiviso (`sort_entries`), filtro (`matches_filter`), serializzazione JSON (`to_dict`), voci Help interattive ed eccezione controllata per i segnali. |
 | **Sanitizzazione e I/O sicuro** | `TextSanitizer`, `BoundedReader` | Sanitizzazione per terminale/Unicode (C0/C1/BiDi/zero-width), troncamento Unicode/ASCII, `stderr` sicuro, letture limitate in memoria e split rigoroso su LF. |
 | **Configurazione** | `ConfigStore` | Risoluzione percorsi XDG/legacy, lettura difensiva INI (`[ui]` e `[backup]`) e salvataggio atomico anti-symlink (`0700`/`0600`). |
 | **Sorgenti, Backup e Audit** | `CrontabLoader`, `BackupStore`, `AuditLogger` | Lettura limitata da `stdin` (`-`), file o `crontab -l` (`Popen` + `Timer`), scrittura sicura `crontab -`, snapshot senza Git (`SHA-256`, dedup, retention, diff, recovery) e audit log persistente sanitizzato (`0600`, anti-symlink, rotazione per dimensione). |
 | **Schedule e Parsing** | `CronSchedule`, `CronParser` | Valutazione espressioni cron (`describe`, `next_run`, `format_next_run` in puro `datetime`/`calendar`); parsing dei job (5 campi utente e 6 campi `--system`), commenti contigui, variabili d'ambiente e righe malformate saltate. |
-| **Temi e Rendering** | `ThemeManager`, `CursesRenderer` | Catalogo delle 18 palette, anteprima CLI ANSI (`format_theme_list`), cache color pair, layout adattivo su terminali stretti (`column_gap`, `compute_widths`) e 5 modali centrati scrollabili. |
+| **Temi e Rendering** | `ThemeManager`, `CursesRenderer` | Catalogo delle 18 palette, anteprima CLI ANSI (`format_theme_list`), cache color pair, layout adattivo su terminali stretti (`column_gap`, `compute_widths`) e 6 modali centrati scrollabili (incluso Help interattivo con esempi e Audit Log). |
 | **Controller TUI, Export e CLI** | `CronLensApp`, `format_json_export()`, `main()` | Macchina a stati interattiva con cache di filtro/layout, esportazione `--json`, flag CLI bidirezionali, gestione segnali e `curses.wrapper`. |
 
 ---
@@ -81,7 +81,7 @@ flowchart TD
 #!/usr/bin/env python3
 from __future__ import annotations
 
-__version__ = "1.8.0"
+__version__ = "1.9.0"
 ```
 
 Lo **shebang** (`#!/usr/bin/env python3`) avvia lo script con il primo `python3` nel `PATH`. `from __future__ import annotations` rimanda la valutazione delle annotazioni di tipo (come `str | None` o `list[CronEntry]`), garantendo la compatibilità con **Python 3.7+** (incluso **Python 3.9** su Linux enterprise). `__version__` è la fonte unica di verità esposta da `-v`/`-V`/`--version` e verificata contro `pyproject.toml` nei test automatici.
@@ -193,12 +193,13 @@ Gestisce le 18 palette (`12` a 8 colori + `6` a 256 colori), rispetta `palette.s
 ### `CursesRenderer`
 * **`safe_addnstr`**: intercetta `UnicodeEncodeError` ripiegando su ASCII `replace` invece di nascondere la riga su `LC_ALL=C`.
 * **`column_gap` e `compute_widths`**: passa automaticamente da 2 spazi a 1 spazio tra colonne sui terminali stretti e ridistribuisce eventuali eccessi (`diff < 0`) evitando overflow anche in vista a 7/8 colonne (`--full-cron`, `--system`).
-* **5 modali centrati e scrollabili** (tutti con indicatore `(first-last/total)` quando superano l'altezza):
+* **6 modali centrati e scrollabili** (tutti con indicatore `(first-last/total)` quando superano l'altezza e hit-testing mouse):
   1. `draw_detail_modal`: 10+ campi (`Schedule`, `Summary`, `Next run`, `Expression`, `User` opzionale, `Directory`, `Command`, `Options`, `Environment`, `Redirect`, `Comment`, `Cron line`).
   2. `draw_env_modal`: variabili d'ambiente con evidenziazione `[!]` per quelle sensibili.
   3. `draw_theme_modal`: selettore interattivo dei temi (`t`/`T`) con anteprima live e ripristino su `Esc`.
-  4. `draw_help_modal`: guida completa alle scorciatoie (`?`/`h`).
+  4. `draw_help_modal`: guida interattiva navigabile (`?`/`h`, catalogo `HelpTopic` in `help_topics()`) con vista lista + sotto-finestra di dettaglio ed esempi pratici su `Enter`/`Space`.
   5. `draw_backup_modal`: lista snapshot (`v`/`V`), diff unificato colorato (`Enter`/`d`), nuovo backup (`n`) e recovery con doppia conferma (`R` → `Y`).
+  6. `draw_log_modal`: registro audit in sola lettura (`l`/`L`, eventi più recenti in cima, `r` per refresh).
 
 ---
 

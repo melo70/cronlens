@@ -3,7 +3,7 @@
 *Language: **Italiano** · [English](./ROADMAP.md)*
 
 **Ultimo aggiornamento:** 2026-12-27  
-**Versione di riferimento:** `v1.8.0`  
+**Versione di riferimento:** `v1.9.0`  
 **Documenti correlati:** [Code Review (`CODE_REVIEW.it.md`)](./CODE_REVIEW.it.md) · [Security Audit (`SECURITY_AUDIT.it.md`)](./SECURITY_AUDIT.it.md) · [Guida al codice (`guida-al-codice-cronlens.md`)](./guida-al-codice-cronlens.md)
 
 Questo documento traccia il piano incrementale di bugfix, hardening e nuove funzionalità per `cronlens`, nel rispetto dei vincoli architetturali del progetto (*single-file*, *zero-dependency*, *read-only* di default, Python 3.7+).
@@ -23,7 +23,7 @@ Questo documento traccia il piano incrementale di bugfix, hardening e nuove funz
 | **7** | `v1.6.0` | Backup, versioning locale (senza Git) e recovery dei job (CLI + TUI) | Produzione / Disaster Recovery | **Completato** |
 | **8** | `v1.7.0` | Audit logging delle operazioni utente, backup e recovery (CLI + TUI) | Audit / Tracciabilità | **Completato** |
 | **9** | `v1.8.0` | Supporto mouse nella TUI (click sinistro, selezione temi e scroll) | Usabilità TUI | **Completato** |
-| **10** | `v1.9.0` | Help interattivo navigabile con finestra descrittiva ed esempi | Usabilità / Documentazione in-app | Da fare |
+| **10** | `v1.9.0` | Help interattivo navigabile con finestra descrittiva ed esempi | Usabilità / Documentazione in-app | **Completato** |
 
 > **Convenzione di versioning ([SemVer](https://semver.org/)):** `PATCH` (`1.2.x`) per bugfix, hardening, prestazioni e opzioni di servizio minori (`v1.2.1`: `-v`/`--version` e man page italiana); `MINOR` (`1.x.0`) per ogni nuovo blocco di funzionalità retrocompatibili. *(I punti 7 e 8 sono strettamente correlati: l'audit logging può essere anticipato o rilasciato insieme a backup/recovery.)*
 
@@ -168,16 +168,15 @@ Supporto nativo al puntamento tramite mouse via `curses.mousemask` / `curses.KEY
 
 ---
 
-## Punto 10 — Help interattivo con finestra descrittiva ed esempi (`v1.9.0`)
+## Punto 10 — Help interattivo con finestra descrittiva ed esempi (`v1.9.0`) ✅ *(Completato)*
 
 Evoluzione del modale di aiuto (`?` / `h`) da semplice elenco statico a guida interattiva consultabile direttamente in produzione senza uscire dalla TUI.
 
-- [ ] **Lista Help navigabile con cursore:**
-  - Evidenziare la voce corrente nel modale Help (`↑`/`↓`, `j`/`k`, `PgUp`/`PgDn`, `g`/`G`, più click sinistro/doppio click col mouse).
-  - Indicazione chiara nel footer (`Enter: details & examples  Esc/q/?: close`).
-- [ ] **Sotto-finestra descrittiva con esempi pratici (`Enter` / `Space`):**
-  - Premendo `Invio` o `Spazio` su una voce dell'Help, aprire una vista di dettaglio scrollabile dedicata che mostra:
-    - descrizione estesa della funzionalità, scorciatoie correlate ed eventuali flag CLI/chiavi `config.ini` collegati;
-    - **2–3 esempi pratici** pronti all'uso (es. filtri con `/`, uso di backup/diff/restore con `v`, interpretazione di `env: N!` con `e`, viste `f`/`r`, salvataggio preferenze con `w`).
-  - `Esc`, `Backspace` o `q` riportano all'elenco principale dell'Help preservando la voce selezionata (mentre `?` chiude l'intero Help).
-- [ ] **Test unitari:** test su spostamento cursore, transizione lista → dettaglio → lista, scroll della scheda descrittiva e verifica che ogni voce dell'Help includa descrizione estesa ed esempi.
+- [x] **Lista Help navigabile con cursore (`HelpTopic` / `CursesRenderer.help_topics()`):**
+  - Catalogo strutturato di 20 voci navigabili nel modale Help (`↑`/`↓`, `j`/`k`, `PgUp`/`PgDn`, `g`/`G`, più click sinistro, doppio click/secondo click e rotellina col mouse) con evidenziazione della voce corrente e footer esplicito (`Enter: details & examples  Esc/?/h/q: close`).
+- [x] **Sotto-finestra descrittiva con esempi pratici (`Enter` / `Space`):**
+  - Premendo `Invio` o `Spazio` (o doppio click / secondo click col mouse) su qualsiasi voce dell'Help, si apre una vista di dettaglio scrollabile dedicata con:
+    - `Overview:` (descrizione estesa della funzionalità), `CLI / Config:` (scorciatoie correlate, flag CLI e chiavi `config.ini` / pagine `man`);
+    - `Examples:` con **2–3 esempi pratici numerati** pronti all'uso per ciascuna voce.
+  - `Esc`, `Backspace`, `q` (o click esterno) riportano all'elenco principale dell'Help preservando la voce selezionata e lo scroll della lista, mentre `?`/`h` chiudono l'intero Help.
+- [x] **Test unitari:** aggiornato `test_v130_help_modal_rendering_and_scrolling` e aggiunto `test_v190_interactive_help_topics_detail_and_mouse` in `test_cronlens.py` su catalogo completo, navigazione cursore, transizioni lista ↔ dettaglio ↔ lista, scroll, tastiera e mouse.

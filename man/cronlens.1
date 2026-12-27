@@ -1,4 +1,4 @@
-.TH CRONLENS 1 "December 2026" "cronlens 1.8.0" "User Commands"
+.TH CRONLENS 1 "December 2026" "cronlens 1.9.0" "User Commands"
 .SH NAME
 cronlens \- minimal, read-only curses TUI viewer for crontab
 .SH SYNOPSIS
@@ -314,7 +314,16 @@ to apply or
 to restore the previous theme).
 .TP
 .BR ? " / " h
-Open the scrollable keyboard shortcuts help modal.
+Open the interactive Help menu; navigate topics with
+.BR Up / Down
+or
+.BR j / k
+and press
+.B Enter
+(or double-click) to open an extended description with CLI/config references
+and practical examples
+.RB ( Esc " / " Backspace " / " q
+returns to the Help list).
 .TP
 .BR b " / " B
 Toggle Black & White mode (also works inside the Job Details modal).

@@ -209,8 +209,8 @@ verbose = false
 | `b` | Toggle Black & White mode |
 | `c` / `C` | Cycle color theme forward / backward |
 | `w` | Save current preferences to `config.ini` |
-| `?` / `h` | Open scrollable keyboard shortcuts help modal |
-| `Mouse` | Left-click row/theme/backup, double-click details/apply, wheel scroll, outside-click close |
+| `?` / `h` | Open interactive Help menu (`Enter` on any item for extended details, CLI/config refs & examples) |
+| `Mouse` | Left-click row/theme/backup/help, double-click details/apply, wheel scroll, outside-click close |
 | `Ctrl+L` / `F5` | Force full screen redraw and color reinitialization |
 | `q` | Quit |
 
