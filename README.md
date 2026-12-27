@@ -131,6 +131,10 @@ python3 cronlens.py --ascii               # Force ASCII borders (--unicode to ov
 python3 cronlens.py --sort time           # Set initial sort (original | time | directory)
 python3 cronlens.py --json                # Export crontab as JSON (no TTY required)
 python3 cronlens.py --system /etc/crontab # Inspect 6-field system crontabs (USER column)
+python3 cronlens.py --backup -m "pre-rel" # Create a Git-free SHA-256 crontab snapshot
+python3 cronlens.py --list-backups        # List saved snapshots (also supports --json)
+python3 cronlens.py --diff <ID>           # Diff snapshot against live crontab (or <ID1> <ID2>)
+python3 cronlens.py --restore <ID>        # Restore snapshot (auto pre-restore backup; --dry-run / --yes)
 python3 cronlens.py --config ./my.ini     # Use a custom config file
 python3 cronlens.py --version             # Print version and exit
 ```
@@ -178,6 +182,8 @@ sort = time
 | `Enter` / `Space` | Open centered detail modal (`Esc`, `Enter`, or `q` to close) |
 | `/` | Interactive filter across dir, command, time, cron expression, and comments (`Enter` keep, `Esc` clear) |
 | `s` | Cycle sort order (`original` → `time` → `directory`) |
+| `S` | Create an immediate local backup snapshot of the current crontab |
+| `v` / `V` | Open Backups & Versioning modal (`n` new, `d`/`Enter` diff, `R` + `Y` guided restore) |
 | `f` | Toggle compact view / 5-field cron view |
 | `r` | Toggle cleaned command / raw command |
 | `e` | Inspect crontab environment variables (`SHELL`, `PATH`, etc.) |

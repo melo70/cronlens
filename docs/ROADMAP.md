@@ -3,7 +3,7 @@
 *Language: **English** · [Italiano](./ROADMAP.it.md)*
 
 **Last updated:** 2026-12-27  
-**Baseline version:** `v1.5.0`  
+**Baseline version:** `v1.6.0`  
 **Related documents:** [Code Review (`CODE_REVIEW.md`)](./CODE_REVIEW.md) · [Security Audit (`SECURITY_AUDIT.md`)](./SECURITY_AUDIT.md) · [Code Guide (`code-guide-cronlens.md`)](./code-guide-cronlens.md)
 
 This document tracks the incremental plan of bugfixes, hardening, and new features for `cronlens`, preserving the project's core constraints (*single-file*, *zero-dependency*, *read-only* by default, Python 3.7+).
@@ -20,7 +20,7 @@ This document tracks the incremental plan of bugfixes, hardening, and new featur
 | **4** | `v1.3.0` | New TUI features (job comments, theme picker, Help `?`, skipped-line badge) | TUI enhancement | **Completed** |
 | **5** | `v1.4.0` *(partial `v1.2.1`)* | New CLI features (`--version`, `--list-themes`, `--json`, `--system`, inverse flags) | `REV-12` (remaining) + CLI enhancement | **Completed** |
 | **6** | `v1.5.0` | Human-readable schedule & next-run calculation (`Next run`) | Domain enhancement | **Completed** |
-| **7** | `v1.6.0` | Local backup, Git-free versioning & recovery of production jobs (CLI + TUI) | Production / Disaster Recovery | Pending |
+| **7** | `v1.6.0` | Local backup, Git-free versioning & recovery of production jobs (CLI + TUI) | Production / Disaster Recovery | **Completed** |
 | **8** | `v1.7.0` | User activity, backup & recovery audit logging (CLI + TUI) | Audit / Traceability | Pending |
 | **9** | `v1.8.0` | TUI mouse support (left-click selection, theme picker & scroll) | TUI usability | Pending |
 
@@ -120,21 +120,18 @@ High-impact, low-risk fixes from [CODE_REVIEW.md](./CODE_REVIEW.md):
 
 ---
 
-## Item 7 — Local Backup, Git-Free Versioning & Recovery of Production Jobs (`v1.6.0`)
+## Item 7 — Local Backup, Git-Free Versioning & Recovery of Production Jobs (`v1.6.0`) ✅ *(Completed)*
 
 Native, zero-dependency versioning (Python stdlib only: `hashlib`, `difflib`, `datetime`, atomic writes) designed for production servers where `git` is unavailable or restricted. `cronlens` stays **strictly read-only by default**: recovery writes to `crontab` only on explicit user opt-in.
 
-- [ ] **Immutable, hardened snapshot store (`BackupStore`):**
-  - Store snapshots under `$XDG_STATE_HOME/cronlens/backups/` (fallback `~/.local/state/cronlens/backups/`, overridable via `--backup-dir` or `config.ini`) with restrictive permissions (`0700` dir / `0600` files), atomic writes (`fsync` + `os.replace`), and symlink rejection.
-  - Each version captures the raw crontab plus minimal metadata (ISO-8601 timestamp, version ID, `SHA-256` checksum, user, job count, optional `--message` note), deduplicating unchanged snapshots (unless `--force` is passed) with configurable retention (e.g. keep last `N` versions).
-- [ ] **Command-line operations (CLI):**
-  - `--backup [--message "..."]`: snapshot the active production crontab (`crontab -l`) and print version ID and `SHA-256`.
-  - `--list-backups`: display saved version history (ID, timestamp, job count, hash, note).
-  - `--diff <id1> [id2]`: show unified diff (`difflib.unified_diff`) between a saved snapshot and the live production crontab (or between two snapshots).
-  - `--restore <id> [--dry-run] [--yes]`: verify `SHA-256` integrity, preview the diff, require explicit confirmation (unless `--yes`), automatically take a **pre-restore safety backup** of the current crontab, and apply via `crontab -` (using system paths `/usr/bin:/bin` with timeout).
-- [ ] **TUI integration:**
-  - One-key backup action for the active crontab with footer feedback, plus a dedicated modal to browse snapshot history, inspect diffs against production, and trigger guided recovery with double confirmation.
-- [ ] **Unit & security tests:** snapshot creation, `SHA-256` deduplication, tamper detection, `diff`, `--dry-run`, automatic pre-restore backup, and symlink/permission protections.
+- [x] **Immutable, hardened snapshot store (`BackupStore`):**
+  - Stores snapshots under `$XDG_STATE_HOME/cronlens/backups/` (fallback `~/.local/state/cronlens/backups/`, configurable via `--backup-dir` or `[backup]` in `config.ini`) with `0700`/`0600` permissions, atomic writes (`fsync` + `os.replace`), symlink rejection, and path-traversal validation.
+  - Each snapshot saves `<id>.cron` + `<id>.json` (ISO-8601 timestamp, ID, `SHA-256`, user, source, job/env counts, optional `-m`/`--message`), with automatic deduplication (override via `--force`), `SHA-256` integrity checks on load, and configurable retention (`--backup-keep`, default `50`).
+- [x] **Command-line operations (CLI):**
+  - `--backup [-m "..."] [--force]` (supports `--json`), `--list-backups` (supports `--json`), `--diff <id1> [id2]`, and `--restore <id> [--dry-run] [--yes]` with `SHA-256` verification, diff preview, explicit confirmation, automatic **pre-restore safety backup**, and recovery support even after `crontab -r`.
+- [x] **TUI integration:**
+  - `S` for instant snapshots from the main table and `v` / `V` for the *Backups & Versioning* modal (`n` new snapshot, `Enter`/`d` colored diff against production, `R` + `Y` double confirmation for guided recovery with live reload).
+- [x] **Unit & security tests:** added 4 `test_v160_*` tests in `test_cronlens.py` covering creation, deduplication, retention, `SHA-256` tamper detection, path traversal, symlinks, `--dry-run`, pre-restore safety backup, CLI flows, and TUI modal.
 
 ---
 

@@ -1,4 +1,4 @@
-.TH CRONLENS 1 "December 2026" "cronlens 1.5.0" "User Commands"
+.TH CRONLENS 1 "December 2026" "cronlens 1.6.0" "User Commands"
 .SH NAME
 cronlens \- minimal, read-only curses TUI viewer for crontab
 .SH SYNOPSIS
@@ -168,6 +168,51 @@ Parse 6-field system crontabs
 containing a
 .B USER
 field.
+.TP
+.B \-\-backup
+Create an immutable, SHA-256 verified local snapshot of the crontab without
+requiring Git and exit (deduplicated unless
+.B \-\-force
+is passed; supports
+.BR \-\-json ).
+.TP
+.BR \-m " " \fINOTE\fR ", " \-\-message " " \fINOTE\fR
+Attach an optional descriptive note to a snapshot created with
+.BR \-\-backup .
+.TP
+.B \-\-force
+Force creating a new backup snapshot even when identical to the latest backup.
+.TP
+.BI \-\-backup\-dir " PATH"
+Override the backup directory (default:
+.IR ~/.local/state/cronlens/backups ).
+.TP
+.BI \-\-backup\-keep " N"
+Maximum number of snapshots to retain (0 = unlimited, default: 50).
+.TP
+.B \-\-list\-backups
+List saved crontab snapshots and exit (supports
+.BR \-\-json ).
+.TP
+.BI \-\-diff " ID [ID2]"
+Display a unified diff between snapshot
+.I ID
+and the live crontab (or between two snapshots
+.I ID
+and
+.IR ID2 ).
+.TP
+.BI \-\-restore " ID"
+Verify SHA-256 integrity, preview diff, automatically create a pre-restore
+safety backup, and restore the live user crontab from snapshot
+.I ID
+(requires typing
+.B yes
+unless
+.B \-\-yes
+is passed; use
+.B \-\-dry\-run
+to preview without applying changes).
 .SH KEYBINDINGS
 .TP
 .BR Up / Down ", " j / k
@@ -201,6 +246,17 @@ to clear it).
 .B s
 Cycle sort order:
 .BR original " -> " time " -> " directory .
+.TP
+.B S
+Create an immediate local backup snapshot of the active crontab.
+.TP
+.BR v " / " V
+Open the Backups & Versioning modal to list snapshots, view colored diffs
+.RB ( Enter " / " d ),
+create snapshots
+.RB ( n ),
+or perform double-confirmed guided recovery
+.RB ( R " then " Y ).
 .TP
 .B f
 Toggle between compact view and 5-field cron view.

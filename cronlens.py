@@ -23,6 +23,10 @@ Usage:
   python3 cronlens.py --ascii           # use ASCII borders (+-|)
   python3 cronlens.py --json            # export crontab as JSON (no TTY needed)
   python3 cronlens.py --system /etc/crontab  # view 6-field system crontab
+  python3 cronlens.py --backup -m "pre-deploy"  # snapshot active crontab (no Git)
+  python3 cronlens.py --list-backups    # list saved crontab snapshots
+  python3 cronlens.py --diff <ID>       # diff snapshot vs live crontab
+  python3 cronlens.py --restore <ID>    # restore snapshot (with pre-restore backup)
   python3 cronlens.py --config my.ini   # load/save a custom config file
   python3 cronlens.py --version         # print version and exit
 
@@ -32,6 +36,8 @@ Keyboard shortcuts:
   g / G           Jump to top / bottom (also inside modals)
   /               Filter by dir, script, time, expression, or comment (Esc to clear)
   s               Cycle sort order (original / time / directory)
+  S               Create immediate backup snapshot of current crontab
+  v / V           Open Backups & Versioning modal (history, diff, guided restore)
   f               Toggle compact view / 5-field cron view
   r               Toggle cleaned command / raw command (--raw)
   e               Show crontab environment variables (if any)
@@ -52,6 +58,9 @@ import calendar
 import configparser
 import curses
 import datetime
+import difflib
+import getpass
+import hashlib
 import json
 import locale
 import os
@@ -66,7 +75,7 @@ import textwrap
 import threading
 from dataclasses import dataclass
 
-__version__ = "1.5.0"
+__version__ = "1.6.0"
 
 
 # ---------------------------------------------------------------------------
@@ -213,7 +222,7 @@ class CronEntry:
 
 @dataclass
 class AppConfig:
-    """Persistent user interface preferences."""
+    """Persistent user interface and backup preferences."""
 
     theme: str = "Classic"
     color: bool = True
@@ -222,6 +231,38 @@ class AppConfig:
     raw: bool = False
     sort: str = "original"  # original | time | directory
     config_path: str = ""
+    backup_dir: str = ""
+    backup_keep: int = 50
+
+
+@dataclass(frozen=True)
+class BackupRecord:
+    """Metadata for a single immutable crontab snapshot."""
+
+    snapshot_id: str
+    created_at: str
+    sha256: str
+    user: str
+    source: str
+    job_count: int
+    env_count: int
+    size_bytes: int
+    message: str = ""
+    cron_path: str = ""
+    meta_path: str = ""
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "id": self.snapshot_id,
+            "created_at": self.created_at,
+            "sha256": self.sha256,
+            "user": self.user,
+            "source": self.source,
+            "job_count": self.job_count,
+            "env_count": self.env_count,
+            "size_bytes": self.size_bytes,
+            "message": self.message,
+        }
 
 
 @dataclass(frozen=True)
@@ -445,37 +486,47 @@ class ConfigStore:
             TextSanitizer.stderr(f"Warning: invalid configuration in {cfg_path}: {exc}")
             return cfg
 
-        if not parser.has_section("ui"):
-            return cfg
+        if parser.has_section("ui"):
+            ui = parser["ui"]
+            theme_val = ui.get("theme", fallback="").strip()
+            if theme_val:
+                cfg.theme = theme_val
 
-        ui = parser["ui"]
-        theme_val = ui.get("theme", fallback="").strip()
-        if theme_val:
-            cfg.theme = theme_val
+            try:
+                cfg.color = ui.getboolean("color", fallback=cfg.color)
+            except ValueError:
+                pass
 
-        try:
-            cfg.color = ui.getboolean("color", fallback=cfg.color)
-        except ValueError:
-            pass
+            borders_val = ui.get("borders", fallback=cfg.borders).strip().lower()
+            if borders_val in cls.VALID_BORDERS:
+                cfg.borders = borders_val
 
-        borders_val = ui.get("borders", fallback=cfg.borders).strip().lower()
-        if borders_val in cls.VALID_BORDERS:
-            cfg.borders = borders_val
+            view_val = ui.get("view", fallback="").strip().lower()
+            if view_val in ("full", "full-cron", "5-fields"):
+                cfg.full_cron = True
+            elif view_val == "compact":
+                cfg.full_cron = False
 
-        view_val = ui.get("view", fallback="").strip().lower()
-        if view_val in ("full", "full-cron", "5-fields"):
-            cfg.full_cron = True
-        elif view_val == "compact":
-            cfg.full_cron = False
+            try:
+                cfg.raw = ui.getboolean("raw", fallback=cfg.raw)
+            except ValueError:
+                pass
 
-        try:
-            cfg.raw = ui.getboolean("raw", fallback=cfg.raw)
-        except ValueError:
-            pass
+            sort_val = ui.get("sort", fallback=cfg.sort).strip().lower()
+            if sort_val in cls.SORT_ALIASES:
+                cfg.sort = cls.SORT_ALIASES[sort_val]
 
-        sort_val = ui.get("sort", fallback=cfg.sort).strip().lower()
-        if sort_val in cls.SORT_ALIASES:
-            cfg.sort = cls.SORT_ALIASES[sort_val]
+        if parser.has_section("backup"):
+            bk = parser["backup"]
+            bk_dir = bk.get("dir", fallback="").strip()
+            if bk_dir:
+                cfg.backup_dir = bk_dir
+            try:
+                keep_val = bk.getint("keep", fallback=cfg.backup_keep)
+                if keep_val >= 0:
+                    cfg.backup_keep = keep_val
+            except ValueError:
+                pass
 
         return cfg
 
@@ -487,7 +538,7 @@ class ConfigStore:
         raw_out = "true" if config.raw else "false"
         borders_out = config.borders if config.borders in cls.VALID_BORDERS else "auto"
 
-        return (
+        base = (
             "# cronlens configuration file\n"
             "# Priority: defaults < config.ini < CLI flags\n\n"
             "[ui]\n"
@@ -504,6 +555,12 @@ class ConfigStore:
             "# Initial sort order: original | time | directory\n"
             f"sort = {sort_out}\n"
         )
+        if config.backup_dir or config.backup_keep != 50:
+            base += "\n[backup]\n"
+            if config.backup_dir:
+                base += f"dir = {config.backup_dir}\n"
+            base += f"keep = {max(0, config.backup_keep)}\n"
+        return base
 
     @classmethod
     def save(cls, config: AppConfig) -> tuple[bool, str]:
@@ -739,6 +796,477 @@ class CrontabLoader:
             sys.exit(1)
 
         return BoundedReader.split_cron_lines(raw_stdout.decode("utf-8", errors="replace"))
+
+    @classmethod
+    def read_system_crontab_optional(cls) -> tuple[bool, str, str]:
+        """Reads live `crontab -l` without exiting; handles empty/'no crontab' gracefully.
+
+        Returns (ok, raw_text, error_msg). If the user currently has no crontab (e.g. after
+        `crontab -r`), returns (True, "", "").
+        """
+        crontab_bin = cls.find_crontab_binary()
+        if not crontab_bin:
+            return False, "", "'crontab' command not found in PATH."
+
+        try:
+            proc = subprocess.Popen(
+                [crontab_bin, "-l"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        except FileNotFoundError:
+            return False, "", "'crontab' command not found in PATH."
+        except OSError as exc:
+            return False, "", f"Error executing 'crontab -l': {exc}"
+
+        timed_out = threading.Event()
+
+        def _on_timeout() -> None:
+            timed_out.set()
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+        stderr_chunks: list[bytes] = []
+
+        def _drain_stderr() -> None:
+            if proc.stderr is None:
+                return
+            captured = 0
+            try:
+                while True:
+                    chunk = proc.stderr.read(4096)
+                    if not chunk:
+                        break
+                    if captured < cls.MAX_STDERR_BYTES:
+                        take = chunk[: cls.MAX_STDERR_BYTES - captured]
+                        stderr_chunks.append(take)
+                        captured += len(take)
+            except OSError:
+                pass
+
+        timer = threading.Timer(cls.TIMEOUT_SEC, _on_timeout)
+        timer.daemon = True
+        stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+        timer.start()
+        stderr_thread.start()
+
+        oversized_msg: str | None = None
+        read_error: str | None = None
+        raw_stdout = b""
+        try:
+            if proc.stdout is not None:
+                raw_stdout = BoundedReader.read_bytes(
+                    proc.stdout, cls.MAX_CRONTAB_BYTES, "'crontab -l' output"
+                )
+        except ValueError as exc:
+            oversized_msg = str(exc)
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        except OSError as exc:
+            read_error = str(exc)
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        finally:
+            try:
+                proc.wait()
+            except OSError:
+                pass
+            timer.cancel()
+            stderr_thread.join(timeout=1.0)
+            for stream in (proc.stdout, proc.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+
+        if oversized_msg is not None:
+            return False, "", oversized_msg
+        if timed_out.is_set():
+            return False, "", f"timeout ({cls.TIMEOUT_SEC}s) while reading 'crontab -l'."
+        if read_error is not None:
+            return False, "", read_error
+        if proc.returncode != 0:
+            err_text = b"".join(stderr_chunks).decode("utf-8", errors="replace").strip()
+            if "no crontab for" in err_text.lower():
+                return True, "", ""
+            return False, "", err_text or f"exit code {proc.returncode}"
+        return True, raw_stdout.decode("utf-8", errors="replace"), ""
+
+    @classmethod
+    def write_system_crontab(cls, raw_text: str) -> tuple[bool, str]:
+        """Applies raw_text to the current user's crontab via `crontab -` safely."""
+        crontab_bin = cls.find_crontab_binary()
+        if not crontab_bin:
+            return False, "Error: 'crontab' command not found in PATH."
+        payload = raw_text
+        if payload and not payload.endswith("\n"):
+            payload += "\n"
+        try:
+            res = subprocess.run(
+                [crontab_bin, "-"],
+                input=payload.encode("utf-8"),
+                capture_output=True,
+                timeout=cls.TIMEOUT_SEC,
+            )
+        except subprocess.TimeoutExpired:
+            return False, f"Error: timeout ({cls.TIMEOUT_SEC}s) while applying 'crontab -'."
+        except FileNotFoundError:
+            return False, "Error: 'crontab' command not found in PATH."
+        except OSError as exc:
+            return False, f"Error executing 'crontab -': {exc}"
+
+        if res.returncode != 0:
+            err_msg = res.stderr.decode("utf-8", errors="replace").strip() or (
+                f"exit code {res.returncode}"
+            )
+            return False, f"Error applying crontab: {err_msg}"
+        return True, "Crontab restored successfully."
+
+
+# ---------------------------------------------------------------------------
+# Local Git-Free Crontab Backup, Versioning & Recovery Store
+# ---------------------------------------------------------------------------
+
+
+class BackupStore:
+    """Manages immutable, SHA-256 verified crontab snapshots without Git."""
+
+    DEFAULT_KEEP = 50
+    MAX_META_BYTES = 256 * 1024  # 256 KiB
+    SNAPSHOT_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+
+    @staticmethod
+    def default_dir() -> str:
+        xdg_state = os.environ.get("XDG_STATE_HOME", "").strip()
+        default_base = os.path.join(os.path.expanduser("~"), ".local", "state")
+        if xdg_state:
+            expanded = os.path.expanduser(xdg_state)
+            base_dir = expanded if os.path.isabs(expanded) else default_base
+        else:
+            base_dir = default_base
+        return os.path.join(base_dir, "cronlens", "backups")
+
+    @classmethod
+    def resolve_dir(cls, explicit_dir: str | None) -> str:
+        if explicit_dir and explicit_dir.strip():
+            return os.path.abspath(os.path.expanduser(explicit_dir.strip()))
+        return os.path.abspath(cls.default_dir())
+
+    @classmethod
+    def validate_id(cls, snapshot_id: str) -> bool:
+        if not snapshot_id or snapshot_id in (".", "..") or ".." in snapshot_id:
+            return False
+        if "/" in snapshot_id or "\\" in snapshot_id:
+            return False
+        return bool(cls.SNAPSHOT_ID_RE.match(snapshot_id))
+
+    @staticmethod
+    def _atomic_write_text(path: str, content: str) -> None:
+        abs_path = os.path.abspath(path)
+        if os.path.islink(abs_path):
+            raise OSError("target path is a symlink")
+        parent = os.path.dirname(abs_path)
+        if parent:
+            os.makedirs(parent, mode=0o700, exist_ok=True)
+        tmp_path: str | None = None
+        try:
+            fd, tmp_path = tempfile.mkstemp(prefix=".cronlens-bk.", suffix=".tmp", dir=parent)
+            try:
+                os.chmod(fd, 0o600)
+            except OSError:
+                pass
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(content)
+                fh.flush()
+                os.fsync(fh.fileno())
+            if os.path.islink(abs_path):
+                raise OSError("target path is a symlink")
+            os.replace(tmp_path, abs_path)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+
+    @classmethod
+    def _parse_meta(
+        cls, meta_path: str, cron_path: str
+    ) -> BackupRecord | None:
+        if os.path.islink(meta_path) or os.path.islink(cron_path):
+            return None
+        if not (os.path.isfile(meta_path) and os.path.isfile(cron_path)):
+            return None
+        try:
+            with open(meta_path, "rb") as fh:
+                raw_meta = BoundedReader.read_bytes(fh, cls.MAX_META_BYTES, meta_path)
+            data = json.loads(raw_meta.decode("utf-8", errors="replace"))
+            if not isinstance(data, dict):
+                return None
+            sid = str(data.get("id", "")).strip()
+            if not cls.validate_id(sid):
+                return None
+            return BackupRecord(
+                snapshot_id=sid,
+                created_at=str(data.get("created_at", "")),
+                sha256=str(data.get("sha256", "")),
+                user=str(data.get("user", "")),
+                source=str(data.get("source", "")),
+                job_count=int(data.get("job_count", 0)),
+                env_count=int(data.get("env_count", 0)),
+                size_bytes=int(data.get("size_bytes", 0)),
+                message=TextSanitizer.sanitize(str(data.get("message", ""))),
+                cron_path=cron_path,
+                meta_path=meta_path,
+            )
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            return None
+
+    @classmethod
+    def list_snapshots(cls, backup_dir: str) -> list[BackupRecord]:
+        """Lists all valid snapshots in backup_dir, newest first."""
+        abs_dir = os.path.abspath(backup_dir)
+        if not os.path.isdir(abs_dir) or os.path.islink(abs_dir):
+            return []
+        records: list[BackupRecord] = []
+        try:
+            names = os.listdir(abs_dir)
+        except OSError:
+            return []
+        for name in names:
+            if not name.endswith(".json"):
+                continue
+            sid = name[:-5]
+            if not cls.validate_id(sid):
+                continue
+            meta_path = os.path.join(abs_dir, name)
+            cron_path = os.path.join(abs_dir, f"{sid}.cron")
+            rec = cls._parse_meta(meta_path, cron_path)
+            if rec is not None and rec.snapshot_id == sid:
+                records.append(rec)
+        records.sort(key=lambda r: (r.created_at, r.snapshot_id), reverse=True)
+        return records
+
+    @classmethod
+    def load_snapshot(
+        cls, backup_dir: str, snapshot_id: str
+    ) -> tuple[BackupRecord, str]:
+        """Loads a snapshot and verifies its SHA-256 checksum."""
+        if not cls.validate_id(snapshot_id):
+            raise ValueError(f"Invalid snapshot ID: '{snapshot_id}'")
+        abs_dir = os.path.abspath(backup_dir)
+        if os.path.islink(abs_dir):
+            raise ValueError("Backup directory cannot be a symlink.")
+        meta_path = os.path.join(abs_dir, f"{snapshot_id}.json")
+        cron_path = os.path.join(abs_dir, f"{snapshot_id}.cron")
+        if os.path.islink(meta_path) or os.path.islink(cron_path):
+            raise ValueError(f"Snapshot '{snapshot_id}' points to a symlink.")
+        rec = cls._parse_meta(meta_path, cron_path)
+        if rec is None:
+            raise FileNotFoundError(f"Snapshot not found or corrupted: '{snapshot_id}'")
+        with open(cron_path, "rb") as fh:
+            raw_bytes = BoundedReader.read_bytes(
+                fh, CrontabLoader.MAX_CRONTAB_BYTES, cron_path
+            )
+        actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+        if not rec.sha256 or actual_sha != rec.sha256:
+            raise ValueError(
+                f"Integrity check failed for '{snapshot_id}': "
+                f"expected SHA-256 {rec.sha256[:12]}, got {actual_sha[:12]}."
+            )
+        return rec, raw_bytes.decode("utf-8", errors="replace")
+
+    @classmethod
+    def _prune(cls, backup_dir: str, keep: int) -> None:
+        if keep <= 0:
+            return
+        records = cls.list_snapshots(backup_dir)
+        for old in records[keep:]:
+            for path in (old.cron_path, old.meta_path):
+                if path and not os.path.islink(path):
+                    try:
+                        os.unlink(path)
+                    except OSError:
+                        pass
+
+    @classmethod
+    def create_snapshot(
+        cls,
+        backup_dir: str,
+        raw_text: str,
+        source_label: str = "crontab -l",
+        message: str = "",
+        keep: int = DEFAULT_KEEP,
+        force: bool = False,
+        system_crontab: bool = False,
+        now: datetime.datetime | None = None,
+    ) -> tuple[BackupRecord, bool, str]:
+        """Creates an immutable crontab snapshot (deduplicating if unchanged unless force=True)."""
+        abs_dir = os.path.abspath(backup_dir)
+        if os.path.islink(abs_dir):
+            raise OSError("Backup directory cannot be a symlink.")
+        os.makedirs(abs_dir, mode=0o700, exist_ok=True)
+
+        normalized = raw_text
+        if normalized and not normalized.endswith("\n"):
+            normalized += "\n"
+        raw_bytes = normalized.encode("utf-8")
+        sha = hashlib.sha256(raw_bytes).hexdigest()
+
+        existing = cls.list_snapshots(abs_dir)
+        if not force and existing and existing[0].sha256 == sha:
+            latest = existing[0]
+            return latest, False, f"Unchanged since latest backup {latest.snapshot_id}"
+
+        ref = now if now is not None else datetime.datetime.now()
+        base_id = f"{ref.strftime('%Y%m%d-%H%M%S')}-{sha[:8]}"
+        sid = base_id
+        suffix = 2
+        while (
+            os.path.exists(os.path.join(abs_dir, f"{sid}.cron"))
+            or os.path.exists(os.path.join(abs_dir, f"{sid}.json"))
+        ):
+            sid = f"{base_id}-{suffix}"
+            suffix += 1
+
+        lines = BoundedReader.split_cron_lines(normalized)
+        job_count = len(CronParser.parse_entries(lines, system_crontab=system_crontab))
+        env_count = len(CronParser.parse_env_vars(lines))
+        try:
+            current_user = getpass.getuser()
+        except Exception:
+            current_user = os.environ.get("USER", "unknown")
+
+        cron_path = os.path.join(abs_dir, f"{sid}.cron")
+        meta_path = os.path.join(abs_dir, f"{sid}.json")
+        record = BackupRecord(
+            snapshot_id=sid,
+            created_at=ref.isoformat(timespec="seconds"),
+            sha256=sha,
+            user=TextSanitizer.sanitize(current_user),
+            source=TextSanitizer.sanitize(source_label),
+            job_count=job_count,
+            env_count=env_count,
+            size_bytes=len(raw_bytes),
+            message=TextSanitizer.sanitize(message.strip()),
+            cron_path=cron_path,
+            meta_path=meta_path,
+        )
+
+        cls._atomic_write_text(cron_path, normalized)
+        cls._atomic_write_text(
+            meta_path, json.dumps(record.to_dict(), indent=2, ensure_ascii=False) + "\n"
+        )
+        cls._prune(abs_dir, keep)
+        return record, True, f"Backup created: {record.snapshot_id}"
+
+    @staticmethod
+    def diff_texts(
+        old_text: str, new_text: str, from_label: str, to_label: str
+    ) -> list[str]:
+        old_lines = BoundedReader.split_cron_lines(old_text)
+        new_lines = BoundedReader.split_cron_lines(new_text)
+        return list(
+            difflib.unified_diff(
+                old_lines,
+                new_lines,
+                fromfile=from_label,
+                tofile=to_label,
+                lineterm="",
+            )
+        )
+
+    @staticmethod
+    def format_list_table(records: list[BackupRecord], backup_dir: str) -> str:
+        if not records:
+            return f"No backups found in {backup_dir}."
+        lines: list[str] = [
+            f"Saved crontab backups ({len(records)}) in {backup_dir}:",
+            f"  {'ID':<26}  {'CREATED':<19}  {'JOBS':>4}  {'SHA-256':<12}  MESSAGE",
+            f"  {'-' * 26}  {'-' * 19}  {'-' * 4}  {'-' * 12}  {'-' * 20}",
+        ]
+        for rec in records:
+            created = rec.created_at.replace("T", " ")[:19]
+            msg = rec.message or "-"
+            lines.append(
+                f"  {rec.snapshot_id:<26}  {created:<19}  {rec.job_count:>4}  "
+                f"{rec.sha256[:12]:<12}  {msg}"
+            )
+        return "\n".join(lines)
+
+    @classmethod
+    def restore_snapshot(
+        cls,
+        backup_dir: str,
+        snapshot_id: str,
+        current_raw_text: str,
+        keep: int = DEFAULT_KEEP,
+        dry_run: bool = False,
+        writer: object | None = None,
+    ) -> tuple[bool, str, list[str], str | None]:
+        """Verifies integrity, creates a pre-restore safety backup, and restores crontab."""
+        try:
+            target_rec, target_text = cls.load_snapshot(backup_dir, snapshot_id)
+        except (OSError, ValueError) as exc:
+            return False, f"Error: {exc}", [], None
+
+        diff_lines = cls.diff_texts(
+            current_raw_text,
+            target_text,
+            from_label="current crontab",
+            to_label=f"backup:{target_rec.snapshot_id}",
+        )
+        if dry_run:
+            return (
+                True,
+                f"Dry run: verified {target_rec.snapshot_id} (SHA-256 {target_rec.sha256[:12]}); "
+                f"no changes applied.",
+                diff_lines,
+                None,
+            )
+
+        try:
+            pre_rec, _created, _pre_msg = cls.create_snapshot(
+                backup_dir=backup_dir,
+                raw_text=current_raw_text,
+                source_label="crontab -l",
+                message=f"auto pre-restore before {target_rec.snapshot_id}",
+                keep=keep,
+                force=False,
+            )
+        except OSError as exc:
+            return (
+                False,
+                f"Restore aborted: unable to create pre-restore backup: {exc}",
+                diff_lines,
+                None,
+            )
+
+        apply_fn = writer if callable(writer) else CrontabLoader.write_system_crontab
+        ok, write_msg = apply_fn(target_text)  # type: ignore[operator]
+        if not ok:
+            return (
+                False,
+                f"{write_msg} (pre-restore backup saved: {pre_rec.snapshot_id})",
+                diff_lines,
+                pre_rec.snapshot_id,
+            )
+
+        return (
+            True,
+            f"Restored {target_rec.snapshot_id} (SHA-256 {target_rec.sha256[:12]}); "
+            f"pre-restore backup: {pre_rec.snapshot_id}",
+            diff_lines,
+            pre_rec.snapshot_id,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -2368,6 +2896,8 @@ class CursesRenderer:
             ("Enter / Space", "Open Job Details modal"),
             ("/", "Live filter (dir, cmd, time, expr, comment)"),
             ("s", "Cycle sort order (original / time / directory)"),
+            ("S", "Create immediate backup snapshot of current crontab"),
+            ("v / V", "Open Backups & Versioning modal (diff & restore)"),
             ("f", "Toggle compact view / 5-field cron view"),
             ("r", "Toggle cleaned command / raw command"),
             ("e / E", "Inspect crontab environment variables"),
@@ -2451,6 +2981,216 @@ class CursesRenderer:
             del win
         return clamped_offset, max_scroll, max_content_rows
 
+    @classmethod
+    def draw_backup_modal(
+        cls,
+        stdscr: curses.window,
+        records: list[BackupRecord],
+        cursor_idx: int,
+        view_mode: str,
+        diff_lines: list[str],
+        diff_title: str,
+        confirm_restore_id: str,
+        notice_msg: str,
+        ascii_mode: bool,
+        theme: Theme,
+        scroll_offset: int = 0,
+    ) -> tuple[int, int, int]:
+        max_y, max_x = stdscr.getmaxyx()
+        if max_y < 10 or max_x < 40:
+            return 0, 0, 1
+
+        modal_w = min(max(68, max_x - 6), 104, max_x - 2)
+        inner_w = modal_w - 4
+
+        if view_mode == "diff":
+            rendered_diff = diff_lines if diff_lines else ["No differences vs current crontab."]
+            total_lines = len(rendered_diff)
+            desired_h = total_lines + 6
+            modal_h = min(desired_h, max_y - 2)
+            start_y = max(0, (max_y - modal_h) // 2)
+            start_x = max(0, (max_x - modal_w) // 2)
+            max_content_rows = max(1, modal_h - 5)
+            max_scroll = max(0, total_lines - max_content_rows)
+            clamped_offset = max(0, min(scroll_offset, max_scroll))
+            try:
+                win = curses.newwin(modal_h, modal_w, start_y, start_x)
+            except curses.error:
+                return clamped_offset, max_scroll, max_content_rows
+            try:
+                win.erase()
+                cls.draw_box(win, modal_h, modal_w, ascii_mode=ascii_mode, attr=theme.dim)
+                if max_scroll > 0:
+                    first_row = clamped_offset + 1
+                    last_row = min(total_lines, clamped_offset + max_content_rows)
+                    title = f" Diff: {diff_title} ({first_row}-{last_row}/{total_lines}) "
+                else:
+                    title = f" Diff: {diff_title} "
+                cls.safe_addnstr(
+                    win,
+                    0,
+                    2,
+                    TextSanitizer.truncate(title, modal_w - 4, ascii_mode=ascii_mode),
+                    modal_w - 4,
+                    theme.title,
+                )
+                for row_i, line in enumerate(
+                    rendered_diff[clamped_offset : clamped_offset + max_content_rows]
+                ):
+                    if line.startswith("+++") or line.startswith("---"):
+                        attr = theme.title
+                    elif line.startswith("@@"):
+                        attr = theme.time
+                    elif line.startswith("+"):
+                        attr = theme.command
+                    elif line.startswith("-"):
+                        attr = theme.accent
+                    else:
+                        attr = theme.dim
+                    cls.safe_addnstr(
+                        win,
+                        2 + row_i,
+                        2,
+                        TextSanitizer.truncate(line, inner_w, ascii_mode=ascii_mode),
+                        inner_w,
+                        attr,
+                    )
+                nav_keys = "Up/Dn" if ascii_mode else "↑↓"
+                footer_txt = f"Esc/q/d: back to backups  {nav_keys}/jk/PgUp/PgDn: scroll"
+                cls.safe_addnstr(
+                    win,
+                    modal_h - 2,
+                    2,
+                    TextSanitizer.truncate(footer_txt, inner_w, ascii_mode=ascii_mode),
+                    inner_w,
+                    theme.dim,
+                )
+                win.noutrefresh()
+            finally:
+                del win
+            return clamped_offset, max_scroll, max_content_rows
+
+        # List view
+        total_lines = max(1, len(records))
+        extra_banner = 1 if (confirm_restore_id or notice_msg) else 0
+        desired_h = total_lines + 6 + extra_banner
+        modal_h = min(desired_h, max_y - 2)
+        start_y = max(0, (max_y - modal_h) // 2)
+        start_x = max(0, (max_x - modal_w) // 2)
+
+        max_content_rows = max(1, modal_h - 5 - extra_banner)
+        max_scroll = max(0, total_lines - max_content_rows)
+        safe_cursor = max(0, min(cursor_idx, total_lines - 1))
+        clamped_offset = max(0, min(scroll_offset, max_scroll))
+        if records:
+            if safe_cursor < clamped_offset:
+                clamped_offset = safe_cursor
+            elif safe_cursor >= clamped_offset + max_content_rows:
+                clamped_offset = safe_cursor - max_content_rows + 1
+
+        try:
+            win = curses.newwin(modal_h, modal_w, start_y, start_x)
+        except curses.error:
+            return clamped_offset, max_scroll, max_content_rows
+        try:
+            win.erase()
+            cls.draw_box(win, modal_h, modal_w, ascii_mode=ascii_mode, attr=theme.dim)
+            if max_scroll > 0 and records:
+                first_row = clamped_offset + 1
+                last_row = min(total_lines, clamped_offset + max_content_rows)
+                title = f" Crontab Backups ({len(records)}) [{first_row}-{last_row}/{total_lines}] "
+            else:
+                title = f" Crontab Backups ({len(records)}) "
+            cls.safe_addnstr(
+                win,
+                0,
+                2,
+                TextSanitizer.truncate(title, modal_w - 4, ascii_mode=ascii_mode),
+                modal_w - 4,
+                theme.title,
+            )
+
+            if not records:
+                cls.safe_addnstr(
+                    win,
+                    2,
+                    2,
+                    TextSanitizer.truncate(
+                        "No backups yet. Press 'n' to create a snapshot of the current crontab.",
+                        inner_w,
+                        ascii_mode=ascii_mode,
+                    ),
+                    inner_w,
+                    theme.dim,
+                )
+            else:
+                for row_i in range(max_content_rows):
+                    rec_idx = clamped_offset + row_i
+                    if rec_idx >= len(records):
+                        break
+                    rec = records[rec_idx]
+                    created = rec.created_at.replace("T", " ")[:19]
+                    msg = f"  {rec.message}" if rec.message else ""
+                    line = (
+                        f" {rec.snapshot_id:<24}  {created}  "
+                        f"{rec.job_count:>3}j  {rec.sha256[:8]}{msg}"
+                    )
+                    y = 2 + row_i
+                    if rec_idx == safe_cursor:
+                        padded = TextSanitizer.truncate(
+                            line, inner_w, ascii_mode=ascii_mode
+                        ).ljust(inner_w)
+                        cls.safe_addnstr(win, y, 2, padded, inner_w, theme.selected)
+                    else:
+                        cls.safe_addnstr(
+                            win,
+                            y,
+                            2,
+                            TextSanitizer.truncate(line, inner_w, ascii_mode=ascii_mode),
+                            inner_w,
+                            theme.command,
+                        )
+
+            if confirm_restore_id:
+                banner = (
+                    f"[!] CONFIRM RESTORE '{confirm_restore_id}'? "
+                    f"Auto pre-restore backup will be created. Press Y to apply, any key to cancel."
+                )
+                cls.safe_addnstr(
+                    win,
+                    modal_h - 3,
+                    2,
+                    TextSanitizer.truncate(banner, inner_w, ascii_mode=ascii_mode),
+                    inner_w,
+                    theme.accent,
+                )
+            elif notice_msg:
+                cls.safe_addnstr(
+                    win,
+                    modal_h - 3,
+                    2,
+                    TextSanitizer.truncate(notice_msg, inner_w, ascii_mode=ascii_mode),
+                    inner_w,
+                    theme.accent,
+                )
+
+            nav_keys = "Up/Dn" if ascii_mode else "↑↓"
+            footer_txt = (
+                f"n: new backup  Enter/d: diff  R: restore  {nav_keys}/jk: select  Esc/q/v: close"
+            )
+            cls.safe_addnstr(
+                win,
+                modal_h - 2,
+                2,
+                TextSanitizer.truncate(footer_txt, inner_w, ascii_mode=ascii_mode),
+                inner_w,
+                theme.dim,
+            )
+            win.noutrefresh()
+        finally:
+            del win
+        return clamped_offset, max_scroll, max_content_rows
+
 
 # ---------------------------------------------------------------------------
 # TUI Application Controller
@@ -2475,11 +3215,21 @@ class CronLensApp:
         ascii_mode: bool,
         skipped_lines: list[tuple[int, str]] | None = None,
         system_crontab: bool = False,
+        raw_lines: list[str] | None = None,
+        source: str | None = None,
     ) -> None:
         self.entries = entries
         self.env_vars = env_vars
         self.skipped_lines: list[tuple[int, str]] = list(skipped_lines) if skipped_lines else []
         self.system_crontab = system_crontab
+        self.source = source
+        self.raw_text: str = (
+            ("\n".join(raw_lines) + "\n")
+            if raw_lines
+            else ("\n".join(e.raw_line for e in entries) + ("\n" if entries else ""))
+        )
+        self.backup_dir = BackupStore.resolve_dir(config.backup_dir)
+        self.backup_keep = config.backup_keep
         self.has_sensitive_env = any(CronParser.is_sensitive_env(v) for v in env_vars)
         self.config_path = config.config_path
         self.borders_setting = config.borders
@@ -2498,6 +3248,7 @@ class CronLensApp:
         self.show_env_modal = False
         self.show_theme_modal = False
         self.show_help_modal = False
+        self.show_backup_modal = False
         self.detail_modal_offset = 0
         self.detail_modal_max_scroll = 0
         self.detail_modal_page = 1
@@ -2512,6 +3263,16 @@ class CronLensApp:
         self.help_modal_offset = 0
         self.help_modal_max_scroll = 0
         self.help_modal_page = 1
+        self.backup_records: list[BackupRecord] = []
+        self.backup_modal_cursor = 0
+        self.backup_modal_offset = 0
+        self.backup_modal_max_scroll = 0
+        self.backup_modal_page = 1
+        self.backup_modal_view = "list"  # list | diff
+        self.backup_diff_lines: list[str] = []
+        self.backup_diff_title = ""
+        self.backup_confirm_restore_id = ""
+        self.backup_notice_msg = ""
         self.selected = 0
         self.offset = 0
         self.status_msg = ""
@@ -2564,6 +3325,9 @@ class CronLensApp:
                 continue
             if self.show_help_modal:
                 self._handle_help_modal_key(key)
+                continue
+            if self.show_backup_modal:
+                self._handle_backup_modal_key(key)
                 continue
             if self.show_theme_modal:
                 self._handle_theme_modal_key(key)
@@ -2731,6 +3495,22 @@ class CronLensApp:
                     scroll_offset=self.help_modal_offset,
                 )
             )
+        elif self.show_backup_modal:
+            self.backup_modal_offset, self.backup_modal_max_scroll, self.backup_modal_page = (
+                CursesRenderer.draw_backup_modal(
+                    stdscr,
+                    records=self.backup_records,
+                    cursor_idx=self.backup_modal_cursor,
+                    view_mode=self.backup_modal_view,
+                    diff_lines=self.backup_diff_lines,
+                    diff_title=self.backup_diff_title,
+                    confirm_restore_id=self.backup_confirm_restore_id,
+                    notice_msg=self.backup_notice_msg,
+                    ascii_mode=self.ascii_mode,
+                    theme=theme,
+                    scroll_offset=self.backup_modal_offset,
+                )
+            )
         elif self.show_theme_modal:
             self.theme_modal_offset, _, self.theme_modal_page = (
                 CursesRenderer.draw_theme_modal(
@@ -2796,7 +3576,7 @@ class CronLensApp:
             nav_keys = "Up/Dn" if self.ascii_mode else "↑↓"
             help_line = (
                 f" {nav_keys}/jk: move  /: filter  s: sort  f: view  r: raw{env_hint}  "
-                f"t: themes  c/C: cycle  b: B&W  w: save  ?: help  Enter: details  q: quit{filter_info}"
+                f"v: backups  t: themes  b: B&W  w: save  ?: help  Enter: details  q: quit{filter_info}"
             )
             CursesRenderer.safe_addnstr(
                 stdscr,
@@ -2837,6 +3617,163 @@ class CronLensApp:
         if force_clear or key in (12, curses.KEY_F5):
             stdscr.clear()
             self.theme_manager.invalidate_cache()
+
+    def _reload_from_text(self, raw_text: str) -> None:
+        """Reloads parsed entries/env/skipped state after a live restore."""
+        self.raw_text = raw_text
+        lines = BoundedReader.split_cron_lines(raw_text)
+        self.env_vars = CronParser.parse_env_vars(lines)
+        self.has_sensitive_env = any(CronParser.is_sensitive_env(v) for v in self.env_vars)
+        self.entries = CronParser.parse_entries(lines, system_crontab=self.system_crontab)
+        self.skipped_lines = CronParser.parse_skipped_lines(
+            lines, system_crontab=self.system_crontab
+        )
+        self.selected = 0
+        self.offset = 0
+        self._visible_cache_key = None
+        self._layout_cache_key = None
+
+    def _create_tui_backup(self, message: str = "") -> tuple[bool, str]:
+        source_label = "stdin" if self.source == "-" else (self.source or "crontab -l")
+        try:
+            _rec, _created, msg = BackupStore.create_snapshot(
+                backup_dir=self.backup_dir,
+                raw_text=self.raw_text,
+                source_label=source_label,
+                message=message,
+                keep=self.backup_keep,
+                system_crontab=self.system_crontab,
+            )
+            return True, msg
+        except OSError as exc:
+            return False, f"Error creating backup: {exc}"
+
+    def _open_backup_modal(self) -> None:
+        self.backup_records = BackupStore.list_snapshots(self.backup_dir)
+        self.backup_modal_cursor = 0
+        self.backup_modal_offset = 0
+        self.backup_modal_view = "list"
+        self.backup_diff_lines = []
+        self.backup_diff_title = ""
+        self.backup_confirm_restore_id = ""
+        self.backup_notice_msg = ""
+        self.show_backup_modal = True
+
+    def _handle_backup_modal_key(self, key: int | str) -> None:
+        if self.backup_modal_view == "diff":
+            if key in (27, "q", "Q", "d", "D", curses.KEY_BACKSPACE, 127, 8):
+                self.backup_modal_view = "list"
+                self.backup_modal_offset = 0
+            elif key in (curses.KEY_DOWN, "j"):
+                self.backup_modal_offset = min(
+                    self.backup_modal_max_scroll, self.backup_modal_offset + 1
+                )
+            elif key in (curses.KEY_UP, "k"):
+                self.backup_modal_offset = max(0, self.backup_modal_offset - 1)
+            elif key == curses.KEY_NPAGE:
+                self.backup_modal_offset = min(
+                    self.backup_modal_max_scroll,
+                    self.backup_modal_offset + self.backup_modal_page,
+                )
+            elif key == curses.KEY_PPAGE:
+                self.backup_modal_offset = max(
+                    0, self.backup_modal_offset - self.backup_modal_page
+                )
+            elif key == "g":
+                self.backup_modal_offset = 0
+            elif key == "G":
+                self.backup_modal_offset = self.backup_modal_max_scroll
+            return
+
+        # Double-confirmation state for restore
+        if self.backup_confirm_restore_id:
+            target_id = self.backup_confirm_restore_id
+            self.backup_confirm_restore_id = ""
+            if key == "Y":
+                ok, msg, _diff, _pre_id = BackupStore.restore_snapshot(
+                    backup_dir=self.backup_dir,
+                    snapshot_id=target_id,
+                    current_raw_text=self.raw_text,
+                    keep=self.backup_keep,
+                    dry_run=False,
+                )
+                if ok:
+                    try:
+                        _rec, restored_text = BackupStore.load_snapshot(
+                            self.backup_dir, target_id
+                        )
+                        self._reload_from_text(restored_text)
+                    except (OSError, ValueError):
+                        pass
+                    self.show_backup_modal = False
+                    self.status_msg = msg
+                    self.status_is_error = False
+                else:
+                    self.backup_notice_msg = msg
+            else:
+                self.backup_notice_msg = "Restore cancelled."
+            return
+
+        self.backup_notice_msg = ""
+        count = len(self.backup_records)
+
+        if key in (27, "q", "Q", "v", "V"):
+            self.show_backup_modal = False
+            self.backup_modal_offset = 0
+        elif key in ("n", "N"):
+            ok, msg = self._create_tui_backup(message="manual TUI snapshot")
+            self.backup_records = BackupStore.list_snapshots(self.backup_dir)
+            self.backup_modal_cursor = 0
+            self.backup_modal_offset = 0
+            self.backup_notice_msg = msg if ok else f"Error: {msg}"
+        elif key in (curses.KEY_DOWN, "j"):
+            if count and self.backup_modal_cursor < count - 1:
+                self.backup_modal_cursor += 1
+        elif key in (curses.KEY_UP, "k"):
+            if self.backup_modal_cursor > 0:
+                self.backup_modal_cursor -= 1
+        elif key == curses.KEY_NPAGE:
+            if count:
+                self.backup_modal_cursor = min(
+                    count - 1, self.backup_modal_cursor + self.backup_modal_page
+                )
+        elif key == curses.KEY_PPAGE:
+            self.backup_modal_cursor = max(
+                0, self.backup_modal_cursor - self.backup_modal_page
+            )
+        elif key == "g":
+            self.backup_modal_cursor = 0
+        elif key == "G":
+            if count:
+                self.backup_modal_cursor = count - 1
+        elif key in (10, 13, curses.KEY_ENTER, " ", "d", "D"):
+            if count:
+                rec = self.backup_records[self.backup_modal_cursor]
+                try:
+                    _loaded_rec, snap_text = BackupStore.load_snapshot(
+                        self.backup_dir, rec.snapshot_id
+                    )
+                    self.backup_diff_lines = BackupStore.diff_texts(
+                        snap_text,
+                        self.raw_text,
+                        from_label=f"backup:{rec.snapshot_id}",
+                        to_label="current crontab",
+                    )
+                    self.backup_diff_title = f"{rec.snapshot_id} -> current"
+                    self.backup_modal_view = "diff"
+                    self.backup_modal_offset = 0
+                except (OSError, ValueError) as exc:
+                    self.backup_notice_msg = f"Error: {exc}"
+        elif key == "R":
+            if not count:
+                return
+            if self.source is not None or self.system_crontab:
+                self.backup_notice_msg = (
+                    "Restore is only available when viewing live 'crontab -l'."
+                )
+                return
+            rec = self.backup_records[self.backup_modal_cursor]
+            self.backup_confirm_restore_id = rec.snapshot_id
 
     def _handle_help_modal_key(self, key: int | str) -> None:
         if key in (27, 10, 13, curses.KEY_ENTER, " ", "?", "h", "H", "q", "Q"):
@@ -3016,6 +3953,12 @@ class CronLensApp:
             self.sort_idx = (self.sort_idx + 1) % len(self.SORT_MODES)
             self.selected = 0
             self.offset = 0
+        elif key == "S":
+            ok, msg = self._create_tui_backup(message="quick TUI snapshot")
+            self.status_msg = msg
+            self.status_is_error = not ok
+        elif key in ("v", "V"):
+            self._open_backup_modal()
         elif key in ("w", "W"):
             self._save_preferences()
         elif key in (10, 13, curses.KEY_ENTER, " "):
@@ -3035,6 +3978,8 @@ class CronLensApp:
             raw=self.raw_mode,
             sort=self.SORT_MODES[self.sort_idx],
             config_path=self.config_path,
+            backup_dir=self.backup_dir if self.backup_dir != os.path.abspath(BackupStore.default_dir()) else "",
+            backup_keep=self.backup_keep,
         )
         ok, msg = ConfigStore.save(cfg)
         self.status_msg = msg
@@ -3176,6 +4121,59 @@ def main() -> None:
         help="Parse 6-field system crontabs (/etc/crontab, /etc/cron.d/*) with a USER column",
     )
     parser.add_argument(
+        "--backup",
+        action="store_true",
+        help="Create an immutable local snapshot of the crontab (no Git required) and exit",
+    )
+    parser.add_argument(
+        "-m",
+        "--message",
+        default="",
+        help="Optional note attached to a snapshot created with --backup",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Force creating a new backup snapshot even if content is unchanged",
+    )
+    parser.add_argument(
+        "--backup-dir",
+        default=None,
+        help="Directory for crontab backups (default: ~/.local/state/cronlens/backups)",
+    )
+    parser.add_argument(
+        "--backup-keep",
+        type=int,
+        default=None,
+        help="Maximum number of backup snapshots to retain (0 = unlimited, default: 50)",
+    )
+    parser.add_argument(
+        "--list-backups",
+        action="store_true",
+        help="List saved crontab backup snapshots and exit (supports --json)",
+    )
+    parser.add_argument(
+        "--diff",
+        nargs="+",
+        metavar="ID",
+        help="Show unified diff for a backup ID vs live crontab (or between two backup IDs)",
+    )
+    parser.add_argument(
+        "--restore",
+        metavar="ID",
+        help="Restore live crontab from a verified backup snapshot (creates pre-restore backup)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview --restore verification and diff without modifying crontab",
+    )
+    parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="Skip interactive confirmation prompt for --restore",
+    )
+    parser.add_argument(
         "-v",
         "-V",
         "--version",
@@ -3187,6 +4185,13 @@ def main() -> None:
 
     cfg = ConfigStore.load(args.config)
 
+    effective_backup_dir = BackupStore.resolve_dir(
+        args.backup_dir if args.backup_dir is not None else cfg.backup_dir
+    )
+    effective_backup_keep = (
+        max(0, args.backup_keep) if args.backup_keep is not None else cfg.backup_keep
+    )
+
     if args.list_themes:
         active_theme = args.theme if args.theme else cfg.theme
         no_color_env = bool(os.environ.get("NO_COLOR", ""))
@@ -3197,6 +4202,167 @@ def main() -> None:
         else:
             use_ansi = cfg.color and sys.stdout.isatty()
         print(ThemeManager.format_theme_list(active_theme=active_theme, use_ansi=use_ansi))
+        return
+
+    if args.list_backups:
+        records = BackupStore.list_snapshots(effective_backup_dir)
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "version": __version__,
+                        "backup_dir": effective_backup_dir,
+                        "backups": [r.to_dict() for r in records],
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+        else:
+            print(BackupStore.format_list_table(records, effective_backup_dir))
+        return
+
+    if args.backup:
+        lines = CrontabLoader.load_lines(args.source, require_tty=False)
+        raw_text = ("\n".join(lines) + "\n") if lines else ""
+        source_label = "stdin" if args.source == "-" else (args.source or "crontab -l")
+        try:
+            rec, created, msg = BackupStore.create_snapshot(
+                backup_dir=effective_backup_dir,
+                raw_text=raw_text,
+                source_label=source_label,
+                message=args.message,
+                keep=effective_backup_keep,
+                force=args.force,
+                system_crontab=args.system,
+            )
+        except OSError as exc:
+            TextSanitizer.stderr(f"Error creating backup: {exc}")
+            sys.exit(1)
+        if args.json:
+            print(
+                json.dumps(
+                    {"created": created, "message": msg, "backup": rec.to_dict()},
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+        else:
+            print(f"{msg}  (jobs: {rec.job_count}, sha256: {rec.sha256[:12]})")
+        return
+
+    if args.diff:
+        if len(args.diff) > 2:
+            TextSanitizer.stderr("Error: --diff accepts 1 or 2 backup IDs.")
+            sys.exit(1)
+        try:
+            rec1, text1 = BackupStore.load_snapshot(effective_backup_dir, args.diff[0])
+            if len(args.diff) == 2:
+                rec2, text2 = BackupStore.load_snapshot(effective_backup_dir, args.diff[1])
+                diff_lines = BackupStore.diff_texts(
+                    text1,
+                    text2,
+                    from_label=f"backup:{rec1.snapshot_id}",
+                    to_label=f"backup:{rec2.snapshot_id}",
+                )
+            else:
+                if args.source:
+                    live_lines = CrontabLoader.load_lines(args.source, require_tty=False)
+                    live_text = ("\n".join(live_lines) + "\n") if live_lines else ""
+                    to_lbl = args.source
+                else:
+                    ok_live, live_text, live_err = CrontabLoader.read_system_crontab_optional()
+                    if not ok_live:
+                        TextSanitizer.stderr(f"Error reading crontab -l: {live_err}")
+                        sys.exit(1)
+                    to_lbl = "current crontab"
+                diff_lines = BackupStore.diff_texts(
+                    text1,
+                    live_text,
+                    from_label=f"backup:{rec1.snapshot_id}",
+                    to_label=to_lbl,
+                )
+        except (OSError, ValueError) as exc:
+            TextSanitizer.stderr(f"Error: {exc}")
+            sys.exit(1)
+        if diff_lines:
+            print("\n".join(diff_lines))
+        else:
+            print("No differences.")
+        return
+
+    if args.restore:
+        if args.system:
+            TextSanitizer.stderr(
+                "Error: --restore only applies to user crontabs (not --system /etc/crontab)."
+            )
+            sys.exit(1)
+        ok_live, current_text, live_err = CrontabLoader.read_system_crontab_optional()
+        if not ok_live:
+            TextSanitizer.stderr(f"Error reading crontab -l: {live_err}")
+            sys.exit(1)
+
+        if args.dry_run:
+            ok, msg, diff_lines, _pre = BackupStore.restore_snapshot(
+                backup_dir=effective_backup_dir,
+                snapshot_id=args.restore,
+                current_raw_text=current_text,
+                keep=effective_backup_keep,
+                dry_run=True,
+            )
+            if not ok:
+                TextSanitizer.stderr(msg)
+                sys.exit(1)
+            if diff_lines:
+                print("\n".join(diff_lines))
+            else:
+                print("No differences.")
+            print(msg)
+            return
+
+        # Preview diff and require explicit confirmation unless --yes
+        ok_prev, prev_msg, diff_lines, _ = BackupStore.restore_snapshot(
+            backup_dir=effective_backup_dir,
+            snapshot_id=args.restore,
+            current_raw_text=current_text,
+            keep=effective_backup_keep,
+            dry_run=True,
+        )
+        if not ok_prev:
+            TextSanitizer.stderr(prev_msg)
+            sys.exit(1)
+        if diff_lines:
+            print("\n".join(diff_lines))
+        else:
+            print("No differences between current crontab and target snapshot.")
+
+        if not args.yes:
+            if not sys.stdin.isatty():
+                TextSanitizer.stderr(
+                    "Error: --restore requires interactive confirmation (or pass --yes)."
+                )
+                sys.exit(1)
+            try:
+                answer = input(
+                    f"Restore crontab from '{args.restore}'? Type 'yes' to confirm: "
+                ).strip()
+            except EOFError:
+                answer = ""
+            if answer != "yes":
+                print("Restore cancelled.")
+                return
+
+        ok, msg, _diff, _pre = BackupStore.restore_snapshot(
+            backup_dir=effective_backup_dir,
+            snapshot_id=args.restore,
+            current_raw_text=current_text,
+            keep=effective_backup_keep,
+            dry_run=False,
+        )
+        if not ok:
+            TextSanitizer.stderr(msg)
+            sys.exit(1)
+        print(msg)
         return
 
     try:
@@ -3230,6 +4396,8 @@ def main() -> None:
         raw=cfg.raw if args.raw is None else args.raw,
         sort=effective_sort,
         config_path=cfg.config_path,
+        backup_dir=effective_backup_dir,
+        backup_keep=effective_backup_keep,
     )
 
     lines = CrontabLoader.load_lines(args.source, require_tty=not args.json)
@@ -3272,6 +4440,8 @@ def main() -> None:
         ascii_mode=ascii_mode,
         skipped_lines=skipped_lines,
         system_crontab=args.system,
+        raw_lines=lines,
+        source=args.source,
     )
 
     def _handle_signal(signum: int, _frame: object) -> None:

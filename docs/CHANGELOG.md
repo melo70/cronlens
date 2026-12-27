@@ -2,6 +2,17 @@
 
 All notable changes to **cronlens** (formerly `cron_pretty_curses`) are documented in this file.
 
+## [v1.6.0] - 2026-12-27
+
+### Added
+- **Local Git-Free Crontab Backup & Versioning (`BackupStore`)**: Immutable, SHA-256 verified crontab snapshots stored under `$XDG_STATE_HOME/cronlens/backups/` (fallback `~/.local/state/cronlens/backups/`, configurable via `--backup-dir` or `[backup]` in `config.ini`) with restrictive `0700`/`0600` permissions, atomic writes (`fsync` + `os.replace`), symlink & path-traversal rejection, automatic SHA-256 deduplication, and configurable retention (`--backup-keep`, default `50`).
+- **CLI Backup, Diff & Safe Recovery Commands**:
+  - `--backup [-m|--message "..."] [--force]` to snapshot the active crontab without requiring Git or a TTY (supports `--json`).
+  - `--list-backups` to inspect version history (supports `--json`).
+  - `--diff <ID> [ID2]` to display unified diffs against live production or between two snapshots.
+  - `--restore <ID> [--dry-run] [--yes]` to verify SHA-256 integrity, preview the unified diff, automatically create a **pre-restore safety backup**, require explicit confirmation (unless `--yes`), and safely restore via `crontab -` (including recovery after an accidental `crontab -r`).
+- **TUI Backup & Guided Recovery (`S` and `v` / `V`)**: Press `S` for an instant snapshot or `v`/`V` to open the centered Backups & Versioning modal with snapshot history, colored unified diff view (`Enter`/`d`), new snapshot (`n`), and double-confirmed guided restore (`R` then `Y`) that reloads the live view automatically.
+
 ## [v1.5.0] - 2026-12-27
 
 ### Added

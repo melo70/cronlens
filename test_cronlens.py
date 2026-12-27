@@ -1306,6 +1306,268 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
         self.assertIn("daily at 05:30", modal_text)
         self.assertIn("Next run", modal_text)
 
+    def test_v160_backup_create_dedup_force_and_retention(self) -> None:
+        import datetime
+        from cronlens import BackupStore
+
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": "relative/state"}, clear=False):
+            default_bk = BackupStore.default_dir()
+            self.assertTrue(
+                default_bk.endswith(os.path.join(".local", "state", "cronlens", "backups"))
+            )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bk_dir = os.path.join(tmpdir, "backups")
+            t1 = datetime.datetime(2026, 12, 27, 16, 0, 0)
+            cron_v1 = "SHELL=/bin/bash\n30 05 * * * /usr/bin/backup.sh\n"
+
+            rec1, created1, msg1 = BackupStore.create_snapshot(
+                bk_dir, cron_v1, source_label="crontab -l", message="initial", now=t1
+            )
+            self.assertTrue(created1)
+            self.assertIn("Backup created", msg1)
+            self.assertEqual(rec1.job_count, 1)
+            self.assertEqual(rec1.env_count, 1)
+            self.assertEqual(rec1.message, "initial")
+
+            # Identical content without --force is deduplicated
+            rec_dup, created_dup, msg_dup = BackupStore.create_snapshot(
+                bk_dir, cron_v1, source_label="crontab -l", force=False, now=t1
+            )
+            self.assertFalse(created_dup)
+            self.assertEqual(rec_dup.snapshot_id, rec1.snapshot_id)
+            self.assertIn("Unchanged", msg_dup)
+
+            # Identical content with --force creates a distinct snapshot ID
+            rec_forced, created_forced, _ = BackupStore.create_snapshot(
+                bk_dir, cron_v1, source_label="crontab -l", force=True, now=t1
+            )
+            self.assertTrue(created_forced)
+            self.assertNotEqual(rec_forced.snapshot_id, rec1.snapshot_id)
+
+            # Retention keep=2 prunes oldest snapshots
+            t2 = datetime.datetime(2026, 12, 27, 16, 1, 0)
+            t3 = datetime.datetime(2026, 12, 27, 16, 2, 0)
+            rec2, _, _ = BackupStore.create_snapshot(
+                bk_dir, "00 06 * * * /bin/v2.sh\n", keep=2, now=t2
+            )
+            rec3, _, _ = BackupStore.create_snapshot(
+                bk_dir, "00 07 * * * /bin/v3.sh\n", keep=2, now=t3
+            )
+            remaining = BackupStore.list_snapshots(bk_dir)
+            self.assertEqual([r.snapshot_id for r in remaining], [rec3.snapshot_id, rec2.snapshot_id])
+
+    def test_v160_backup_integrity_tamper_and_path_traversal(self) -> None:
+        from cronlens import BackupStore
+
+        for bad_id in ("", ".", "..", "../etc/passwd", "a/b", "a\\b", "foo..bar", "bad id"):
+            self.assertFalse(BackupStore.validate_id(bad_id), f"Should reject {bad_id!r}")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bk_dir = os.path.join(tmpdir, "backups")
+            rec, _, _ = BackupStore.create_snapshot(
+                bk_dir, "30 05 * * * /usr/bin/backup.sh\n"
+            )
+            loaded_rec, loaded_text = BackupStore.load_snapshot(bk_dir, rec.snapshot_id)
+            self.assertEqual(loaded_rec.sha256, rec.sha256)
+            self.assertIn("/usr/bin/backup.sh", loaded_text)
+
+            # Path traversal rejected
+            with self.assertRaises(ValueError):
+                BackupStore.load_snapshot(bk_dir, "../config")
+
+            # Tampering with .cron file fails SHA-256 verification and blocks restore
+            with open(rec.cron_path, "a", encoding="utf-8") as fh:
+                fh.write("* * * * * /tmp/evil.sh\n")
+            with self.assertRaises(ValueError) as cm:
+                BackupStore.load_snapshot(bk_dir, rec.snapshot_id)
+            self.assertIn("integrity", str(cm.exception).lower())
+
+            writer_called = []
+            ok, msg, _diff, pre_id = BackupStore.restore_snapshot(
+                bk_dir,
+                rec.snapshot_id,
+                current_raw_text="00 01 * * * /bin/live.sh\n",
+                writer=lambda txt: writer_called.append(txt) or (True, "ok"),
+            )
+            self.assertFalse(ok)
+            self.assertIn("integrity", msg.lower())
+            self.assertIsNone(pre_id)
+            self.assertEqual(writer_called, [])
+
+            # Symlink target rejected
+            with mock.patch.object(os.path, "islink", return_value=True):
+                with self.assertRaises(ValueError):
+                    BackupStore.load_snapshot(bk_dir, rec.snapshot_id)
+
+    def test_v160_backup_diff_dry_run_and_pre_restore_safety(self) -> None:
+        import datetime
+        from cronlens import BackupStore
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bk_dir = os.path.join(tmpdir, "backups")
+            old_cron = "30 05 * * * /usr/bin/old_job.sh\n"
+            live_cron = "00 06 * * * /usr/bin/new_job.sh\n"
+            rec_old, _, _ = BackupStore.create_snapshot(
+                bk_dir, old_cron, message="good release", now=datetime.datetime(2026, 12, 27, 10, 0)
+            )
+
+            # Dry run returns diff without writing or creating pre-restore backup
+            applied: list[str] = []
+            ok_dry, msg_dry, diff_dry, pre_dry = BackupStore.restore_snapshot(
+                bk_dir,
+                rec_old.snapshot_id,
+                current_raw_text=live_cron,
+                dry_run=True,
+                writer=lambda txt: applied.append(txt) or (True, "ok"),
+            )
+            self.assertTrue(ok_dry)
+            self.assertIn("Dry run", msg_dry)
+            self.assertIsNone(pre_dry)
+            self.assertEqual(applied, [])
+            self.assertTrue(any("-00 06 * * * /usr/bin/new_job.sh" in d for d in diff_dry))
+            self.assertTrue(any("+30 05 * * * /usr/bin/old_job.sh" in d for d in diff_dry))
+
+            # Real restore creates pre-restore safety backup and applies target snapshot
+            ok_res, msg_res, _diff_res, pre_id = BackupStore.restore_snapshot(
+                bk_dir,
+                rec_old.snapshot_id,
+                current_raw_text=live_cron,
+                dry_run=False,
+                writer=lambda txt: applied.append(txt) or (True, "Crontab restored."),
+            )
+            self.assertTrue(ok_res)
+            self.assertIsNotNone(pre_id)
+            self.assertIn("Restored", msg_res)
+            self.assertEqual(applied, [old_cron])
+
+            # Pre-restore backup contains the live crontab and passes SHA-256 verification
+            assert pre_id is not None
+            pre_rec, pre_text = BackupStore.load_snapshot(bk_dir, pre_id)
+            self.assertEqual(pre_text, live_cron)
+            self.assertIn("pre-restore", pre_rec.message)
+
+    def test_v160_cli_backup_list_diff_restore_and_tui_modal(self) -> None:
+        import json
+        from cronlens import BackupStore
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bk_dir = os.path.join(tmpdir, "backups")
+            f1 = os.path.join(tmpdir, "v1.cron")
+            f2 = os.path.join(tmpdir, "v2.cron")
+            with open(f1, "w", encoding="utf-8") as fh:
+                fh.write("30 05 * * * /usr/bin/job_v1.sh\n")
+            with open(f2, "w", encoding="utf-8") as fh:
+                fh.write("00 06 * * * /usr/bin/job_v2.sh\n")
+
+            # CLI --backup for v1 and v2
+            buf1 = io.StringIO()
+            with mock.patch.object(
+                sys, "argv", ["cronlens", "--backup", "-m", "rel-1", "--backup-dir", bk_dir, "--json", f1]
+            ), mock.patch.object(sys, "stdout", buf1):
+                cronlens.main()
+            id1 = json.loads(buf1.getvalue())["backup"]["id"]
+
+            buf2 = io.StringIO()
+            with mock.patch.object(
+                sys, "argv", ["cronlens", "--backup", "-m", "rel-2", "--backup-dir", bk_dir, "--json", f2]
+            ), mock.patch.object(sys, "stdout", buf2):
+                cronlens.main()
+            id2 = json.loads(buf2.getvalue())["backup"]["id"]
+
+            # CLI --list-backups --json
+            buf_list = io.StringIO()
+            with mock.patch.object(
+                sys, "argv", ["cronlens", "--list-backups", "--backup-dir", bk_dir, "--json"]
+            ), mock.patch.object(sys, "stdout", buf_list):
+                cronlens.main()
+            listed = json.loads(buf_list.getvalue())["backups"]
+            self.assertEqual(len(listed), 2)
+
+            # CLI --diff id1 id2
+            buf_diff = io.StringIO()
+            with mock.patch.object(
+                sys, "argv", ["cronlens", "--diff", id1, id2, "--backup-dir", bk_dir]
+            ), mock.patch.object(sys, "stdout", buf_diff):
+                cronlens.main()
+            self.assertIn("-30 05 * * * /usr/bin/job_v1.sh", buf_diff.getvalue())
+            self.assertIn("+00 06 * * * /usr/bin/job_v2.sh", buf_diff.getvalue())
+
+            # CLI --restore --yes after simulated `crontab -r` (empty live crontab)
+            written_payloads: list[str] = []
+            buf_rest = io.StringIO()
+            with mock.patch.object(
+                sys, "argv", ["cronlens", "--restore", id1, "--yes", "--backup-dir", bk_dir]
+            ), mock.patch.object(
+                CrontabLoader, "read_system_crontab_optional", return_value=(True, "", "")
+            ), mock.patch.object(
+                CrontabLoader,
+                "write_system_crontab",
+                side_effect=lambda txt: written_payloads.append(txt) or (True, "ok"),
+            ), mock.patch.object(sys, "stdout", buf_rest):
+                cronlens.main()
+            self.assertEqual(written_payloads, ["30 05 * * * /usr/bin/job_v1.sh\n"])
+            self.assertIn("Restored", buf_rest.getvalue())
+
+            # ConfigStore [backup] round-trip
+            ini_path = os.path.join(tmpdir, "config.ini")
+            ok_cfg, _ = ConfigStore.save(
+                AppConfig(config_path=ini_path, backup_dir=bk_dir, backup_keep=25)
+            )
+            self.assertTrue(ok_cfg)
+            loaded_cfg = ConfigStore.load(ini_path)
+            self.assertEqual(loaded_cfg.backup_dir, bk_dir)
+            self.assertEqual(loaded_cfg.backup_keep, 25)
+
+            # TUI backup & guided double-confirm restore
+            live_lines = ["00 06 * * * /usr/bin/job_v2.sh"]
+            entries = CronParser.parse_entries(live_lines)
+            app = CronLensApp(
+                entries=entries,
+                env_vars=[],
+                config=AppConfig(backup_dir=bk_dir, backup_keep=50),
+                ascii_mode=True,
+                raw_lines=live_lines,
+                source=None,
+            )
+            # Instant backup via Shift+S
+            app._handle_main_key("S", 1, 10)
+            self.assertFalse(app.status_is_error)
+
+            # Open backup modal via v, inspect diff via d, back via Esc, double-confirm R -> Y
+            app._handle_main_key("v", 1, 10)
+            self.assertTrue(app.show_backup_modal)
+            self.assertGreaterEqual(len(app.backup_records), 2)
+            # Select id1
+            target_idx = next(
+                i for i, r in enumerate(app.backup_records) if r.snapshot_id == id1
+            )
+            app.backup_modal_cursor = target_idx
+            app._handle_backup_modal_key("d")
+            self.assertEqual(app.backup_modal_view, "diff")
+            app._handle_backup_modal_key(27)  # back to list
+            self.assertEqual(app.backup_modal_view, "list")
+
+            # First R asks for confirmation; non-'Y' cancels
+            app._handle_backup_modal_key("R")
+            self.assertEqual(app.backup_confirm_restore_id, id1)
+            app._handle_backup_modal_key("n")
+            self.assertEqual(app.backup_confirm_restore_id, "")
+            self.assertIn("cancelled", app.backup_notice_msg.lower())
+
+            # R then Y restores and reloads live entries in TUI
+            tui_written: list[str] = []
+            with mock.patch.object(
+                CrontabLoader,
+                "write_system_crontab",
+                side_effect=lambda txt: tui_written.append(txt) or (True, "ok"),
+            ):
+                app._handle_backup_modal_key("R")
+                app._handle_backup_modal_key("Y")
+            self.assertFalse(app.show_backup_modal)
+            self.assertEqual(tui_written, ["30 05 * * * /usr/bin/job_v1.sh\n"])
+            self.assertEqual(app.entries[0].executable, "/usr/bin/job_v1.sh")
+
 
 if __name__ == "__main__":
     unittest.main()
