@@ -27,6 +27,7 @@ Usage:
   python3 cronlens.py --list-backups    # list saved crontab snapshots
   python3 cronlens.py --diff <ID>       # diff snapshot vs live crontab
   python3 cronlens.py --restore <ID>    # restore snapshot (with pre-restore backup)
+  python3 cronlens.py --log --tail 30   # view recent audit log entries
   python3 cronlens.py --config my.ini   # load/save a custom config file
   python3 cronlens.py --version         # print version and exit
 
@@ -38,6 +39,7 @@ Keyboard shortcuts:
   s               Cycle sort order (original / time / directory)
   S               Create immediate backup snapshot of current crontab
   v / V           Open Backups & Versioning modal (history, diff, guided restore)
+  l / L           Open read-only Audit Log modal
   f               Toggle compact view / 5-field cron view
   r               Toggle cleaned command / raw command (--raw)
   e               Show crontab environment variables (if any)
@@ -75,7 +77,7 @@ import textwrap
 import threading
 from dataclasses import dataclass
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 
 
 # ---------------------------------------------------------------------------
@@ -222,7 +224,7 @@ class CronEntry:
 
 @dataclass
 class AppConfig:
-    """Persistent user interface and backup preferences."""
+    """Persistent user interface, backup, and audit log preferences."""
 
     theme: str = "Classic"
     color: bool = True
@@ -233,6 +235,10 @@ class AppConfig:
     config_path: str = ""
     backup_dir: str = ""
     backup_keep: int = 50
+    audit_log_file: str = ""
+    audit_enabled: bool = True
+    audit_max_bytes: int = 5 * 1024 * 1024
+    audit_verbose: bool = False
 
 
 @dataclass(frozen=True)
@@ -528,6 +534,26 @@ class ConfigStore:
             except ValueError:
                 pass
 
+        if parser.has_section("audit"):
+            au = parser["audit"]
+            log_path = au.get("log_file", fallback="").strip()
+            if log_path:
+                cfg.audit_log_file = log_path
+            try:
+                cfg.audit_enabled = au.getboolean("enabled", fallback=cfg.audit_enabled)
+            except ValueError:
+                pass
+            try:
+                max_b = au.getint("max_bytes", fallback=cfg.audit_max_bytes)
+                if max_b >= 0:
+                    cfg.audit_max_bytes = max_b
+            except ValueError:
+                pass
+            try:
+                cfg.audit_verbose = au.getboolean("verbose", fallback=cfg.audit_verbose)
+            except ValueError:
+                pass
+
         return cfg
 
     @classmethod
@@ -560,6 +586,18 @@ class ConfigStore:
             if config.backup_dir:
                 base += f"dir = {config.backup_dir}\n"
             base += f"keep = {max(0, config.backup_keep)}\n"
+        if (
+            config.audit_log_file
+            or not config.audit_enabled
+            or config.audit_max_bytes != 5 * 1024 * 1024
+            or config.audit_verbose
+        ):
+            base += "\n[audit]\n"
+            if config.audit_log_file:
+                base += f"log_file = {config.audit_log_file}\n"
+            base += f"enabled = {'true' if config.audit_enabled else 'false'}\n"
+            base += f"max_bytes = {max(0, config.audit_max_bytes)}\n"
+            base += f"verbose = {'true' if config.audit_verbose else 'false'}\n"
         return base
 
     @classmethod
@@ -1267,6 +1305,189 @@ class BackupStore:
             diff_lines,
             pre_rec.snapshot_id,
         )
+
+
+# ---------------------------------------------------------------------------
+# Persistent User & Recovery Audit Logger
+# ---------------------------------------------------------------------------
+
+
+class AuditLogger:
+    """Append-only, sanitized, size-rotating audit logger for user & recovery operations."""
+
+    DEFAULT_MAX_BYTES = 5 * 1024 * 1024  # 5 MiB
+    MAX_ROTATED_FILES = 3
+    MAX_READ_BYTES = 10 * 1024 * 1024  # 10 MiB
+
+    def __init__(
+        self,
+        log_path: str | None = None,
+        enabled: bool = True,
+        max_bytes: int = DEFAULT_MAX_BYTES,
+        verbose: bool = False,
+    ) -> None:
+        self.log_path = self.resolve_path(log_path)
+        self.enabled = enabled
+        self.max_bytes = max(0, max_bytes)
+        self.verbose = verbose
+
+    @staticmethod
+    def default_path() -> str:
+        xdg_state = os.environ.get("XDG_STATE_HOME", "").strip()
+        default_base = os.path.join(os.path.expanduser("~"), ".local", "state")
+        if xdg_state:
+            expanded = os.path.expanduser(xdg_state)
+            base_dir = expanded if os.path.isabs(expanded) else default_base
+        else:
+            base_dir = default_base
+        return os.path.join(base_dir, "cronlens", "audit.log")
+
+    @classmethod
+    def resolve_path(cls, explicit_path: str | None) -> str:
+        if explicit_path and explicit_path.strip():
+            return os.path.abspath(os.path.expanduser(explicit_path.strip()))
+        return os.path.abspath(cls.default_path())
+
+    @staticmethod
+    def _clean_field(value: str) -> str:
+        cleaned = TextSanitizer.sanitize(value).replace("|", "/").strip()
+        return cleaned if cleaned else "-"
+
+    @classmethod
+    def format_entry(
+        cls,
+        action: str,
+        target: str = "-",
+        result: str = "ok",
+        details: str = "",
+        now: datetime.datetime | None = None,
+        user: str | None = None,
+        pid: int | None = None,
+    ) -> str:
+        ref = now if now is not None else datetime.datetime.now()
+        ts = ref.isoformat(timespec="seconds")
+        if user is None:
+            try:
+                user_val = getpass.getuser()
+            except Exception:
+                user_val = os.environ.get("USER", "unknown")
+        else:
+            user_val = user
+        pid_val = os.getpid() if pid is None else pid
+        return (
+            f"{ts} | {cls._clean_field(user_val)} | {pid_val} | "
+            f"{cls._clean_field(action)} | {cls._clean_field(target)} | "
+            f"{cls._clean_field(result)} | {cls._clean_field(details)}"
+        )
+
+    @staticmethod
+    def parse_entry(line: str) -> dict[str, str]:
+        parts = [p.strip() for p in line.split("|", 6)]
+        if len(parts) == 7:
+            return {
+                "timestamp": parts[0],
+                "user": parts[1],
+                "pid": parts[2],
+                "action": parts[3],
+                "target": parts[4],
+                "result": parts[5],
+                "details": parts[6],
+            }
+        return {"raw": line}
+
+    @classmethod
+    def _rotate_if_needed(cls, abs_path: str, max_bytes: int) -> None:
+        if max_bytes <= 0 or not os.path.isfile(abs_path) or os.path.islink(abs_path):
+            return
+        try:
+            size = os.path.getsize(abs_path)
+        except OSError:
+            return
+        if size < max_bytes:
+            return
+
+        for idx in range(cls.MAX_ROTATED_FILES - 1, 0, -1):
+            src = f"{abs_path}.{idx}"
+            dst = f"{abs_path}.{idx + 1}"
+            if os.path.islink(src) or os.path.islink(dst):
+                raise OSError("rotated audit log path is a symlink")
+            if os.path.isfile(src):
+                os.replace(src, dst)
+        first_rot = f"{abs_path}.1"
+        if os.path.islink(first_rot):
+            raise OSError("rotated audit log path is a symlink")
+        os.replace(abs_path, first_rot)
+
+    def log(
+        self,
+        action: str,
+        target: str = "-",
+        result: str = "ok",
+        details: str = "",
+        now: datetime.datetime | None = None,
+    ) -> tuple[bool, str]:
+        """Appends a sanitized audit record safely. Never raises on I/O errors."""
+        if not self.enabled:
+            return True, ""
+        line = self.format_entry(
+            action=action,
+            target=target,
+            result=result,
+            details=details,
+            now=now,
+        )
+        try:
+            abs_path = os.path.abspath(self.log_path)
+            if os.path.islink(abs_path):
+                return False, "Error writing audit log: target path is a symlink"
+            parent = os.path.dirname(abs_path)
+            if parent:
+                os.makedirs(parent, mode=0o700, exist_ok=True)
+            self._rotate_if_needed(abs_path, self.max_bytes)
+            flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+            if hasattr(os, "O_NOFOLLOW"):
+                flags |= os.O_NOFOLLOW
+            fd = os.open(abs_path, flags, 0o600)
+            try:
+                try:
+                    os.chmod(fd, 0o600)
+                except OSError:
+                    pass
+                with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as fh:
+                    fh.write(line + "\n")
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                    fd = -1
+            finally:
+                if fd >= 0:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+            return True, line
+        except OSError as exc:
+            return False, f"Error writing audit log: {exc}"
+
+    @classmethod
+    def read_entries(cls, log_path: str, tail: int = 50) -> list[str]:
+        """Reads sanitized audit log entries (last `tail` lines, or all if tail <= 0)."""
+        abs_path = os.path.abspath(log_path)
+        if os.path.islink(abs_path):
+            raise ValueError("Audit log path cannot be a symlink.")
+        if not os.path.isfile(abs_path):
+            return []
+        with open(abs_path, "rb") as fh:
+            raw_bytes = BoundedReader.read_bytes(fh, cls.MAX_READ_BYTES, abs_path)
+        lines = [
+            TextSanitizer.sanitize(ln)
+            for ln in BoundedReader.split_cron_lines(
+                raw_bytes.decode("utf-8", errors="replace")
+            )
+            if ln.strip()
+        ]
+        if tail > 0:
+            return lines[-tail:]
+        return lines
 
 
 # ---------------------------------------------------------------------------
@@ -2898,6 +3119,7 @@ class CursesRenderer:
             ("s", "Cycle sort order (original / time / directory)"),
             ("S", "Create immediate backup snapshot of current crontab"),
             ("v / V", "Open Backups & Versioning modal (diff & restore)"),
+            ("l / L", "Open read-only Audit Log modal"),
             ("f", "Toggle compact view / 5-field cron view"),
             ("r", "Toggle cleaned command / raw command"),
             ("e / E", "Inspect crontab environment variables"),
@@ -3191,6 +3413,106 @@ class CursesRenderer:
             del win
         return clamped_offset, max_scroll, max_content_rows
 
+    @classmethod
+    def draw_log_modal(
+        cls,
+        stdscr: curses.window,
+        entries: list[str],
+        log_path: str,
+        ascii_mode: bool,
+        theme: Theme,
+        scroll_offset: int = 0,
+    ) -> tuple[int, int, int]:
+        max_y, max_x = stdscr.getmaxyx()
+        if max_y < 10 or max_x < 40:
+            return 0, 0, 1
+
+        modal_w = min(max(72, max_x - 4), 116, max_x - 2)
+        inner_w = modal_w - 4
+
+        # Display newest entries first for immediate incident/recovery visibility
+        display_lines: list[tuple[str, int]] = []
+        if not entries:
+            display_lines.append((f"No audit log entries found in {log_path}.", theme.dim))
+        else:
+            for raw_line in reversed(entries):
+                parsed = AuditLogger.parse_entry(raw_line)
+                res_val = parsed.get("result", "").lower()
+                act_val = parsed.get("action", "").lower()
+                if res_val in ("error", "failed", "cancelled"):
+                    attr = theme.accent
+                elif act_val in ("restore", "backup", "restore_dry_run"):
+                    attr = theme.time
+                elif res_val == "ok":
+                    attr = theme.command
+                else:
+                    attr = theme.env
+                wrapped = textwrap.wrap(
+                    raw_line,
+                    width=inner_w,
+                    break_long_words=True,
+                    break_on_hyphens=False,
+                ) or [raw_line]
+                for chunk in wrapped:
+                    display_lines.append((chunk, attr))
+
+        total_lines = len(display_lines)
+        desired_h = total_lines + 6
+        modal_h = min(desired_h, max_y - 2)
+        start_y = max(0, (max_y - modal_h) // 2)
+        start_x = max(0, (max_x - modal_w) // 2)
+
+        max_content_rows = max(1, modal_h - 5)
+        max_scroll = max(0, total_lines - max_content_rows)
+        clamped_offset = max(0, min(scroll_offset, max_scroll))
+
+        try:
+            win = curses.newwin(modal_h, modal_w, start_y, start_x)
+        except curses.error:
+            return clamped_offset, max_scroll, max_content_rows
+        try:
+            win.erase()
+            cls.draw_box(win, modal_h, modal_w, ascii_mode=ascii_mode, attr=theme.dim)
+            if max_scroll > 0:
+                first_row = clamped_offset + 1
+                last_row = min(total_lines, clamped_offset + max_content_rows)
+                title = (
+                    f" Audit Log ({len(entries)} events, newest first) "
+                    f"[{first_row}-{last_row}/{total_lines}] "
+                )
+            else:
+                title = f" Audit Log ({len(entries)} events, newest first) "
+            cls.safe_addnstr(
+                win,
+                0,
+                2,
+                TextSanitizer.truncate(title, modal_w - 4, ascii_mode=ascii_mode),
+                modal_w - 4,
+                theme.title,
+            )
+
+            for row_i, (chunk, attr) in enumerate(
+                display_lines[clamped_offset : clamped_offset + max_content_rows]
+            ):
+                cls.safe_addnstr(win, 2 + row_i, 2, chunk, inner_w, attr)
+
+            nav_keys = "Up/Dn" if ascii_mode else "↑↓"
+            footer_txt = (
+                f"Esc/Enter/l/q: close  r: refresh  {nav_keys}/jk/PgUp/PgDn: scroll"
+            )
+            cls.safe_addnstr(
+                win,
+                modal_h - 2,
+                2,
+                TextSanitizer.truncate(footer_txt, inner_w, ascii_mode=ascii_mode),
+                inner_w,
+                theme.dim,
+            )
+            win.noutrefresh()
+        finally:
+            del win
+        return clamped_offset, max_scroll, max_content_rows
+
 
 # ---------------------------------------------------------------------------
 # TUI Application Controller
@@ -3217,6 +3539,7 @@ class CronLensApp:
         system_crontab: bool = False,
         raw_lines: list[str] | None = None,
         source: str | None = None,
+        audit_logger: AuditLogger | None = None,
     ) -> None:
         self.entries = entries
         self.env_vars = env_vars
@@ -3230,6 +3553,16 @@ class CronLensApp:
         )
         self.backup_dir = BackupStore.resolve_dir(config.backup_dir)
         self.backup_keep = config.backup_keep
+        self.audit_logger = (
+            audit_logger
+            if audit_logger is not None
+            else AuditLogger(
+                log_path=config.audit_log_file,
+                enabled=config.audit_enabled,
+                max_bytes=config.audit_max_bytes,
+                verbose=config.audit_verbose,
+            )
+        )
         self.has_sensitive_env = any(CronParser.is_sensitive_env(v) for v in env_vars)
         self.config_path = config.config_path
         self.borders_setting = config.borders
@@ -3249,6 +3582,7 @@ class CronLensApp:
         self.show_theme_modal = False
         self.show_help_modal = False
         self.show_backup_modal = False
+        self.show_log_modal = False
         self.detail_modal_offset = 0
         self.detail_modal_max_scroll = 0
         self.detail_modal_page = 1
@@ -3273,6 +3607,10 @@ class CronLensApp:
         self.backup_diff_title = ""
         self.backup_confirm_restore_id = ""
         self.backup_notice_msg = ""
+        self.log_modal_entries: list[str] = []
+        self.log_modal_offset = 0
+        self.log_modal_max_scroll = 0
+        self.log_modal_page = 1
         self.selected = 0
         self.offset = 0
         self.status_msg = ""
@@ -3325,6 +3663,9 @@ class CronLensApp:
                 continue
             if self.show_help_modal:
                 self._handle_help_modal_key(key)
+                continue
+            if self.show_log_modal:
+                self._handle_log_modal_key(key)
                 continue
             if self.show_backup_modal:
                 self._handle_backup_modal_key(key)
@@ -3495,6 +3836,17 @@ class CronLensApp:
                     scroll_offset=self.help_modal_offset,
                 )
             )
+        elif self.show_log_modal:
+            self.log_modal_offset, self.log_modal_max_scroll, self.log_modal_page = (
+                CursesRenderer.draw_log_modal(
+                    stdscr,
+                    entries=self.log_modal_entries,
+                    log_path=self.audit_logger.log_path,
+                    ascii_mode=self.ascii_mode,
+                    theme=theme,
+                    scroll_offset=self.log_modal_offset,
+                )
+            )
         elif self.show_backup_modal:
             self.backup_modal_offset, self.backup_modal_max_scroll, self.backup_modal_page = (
                 CursesRenderer.draw_backup_modal(
@@ -3576,7 +3928,7 @@ class CronLensApp:
             nav_keys = "Up/Dn" if self.ascii_mode else "↑↓"
             help_line = (
                 f" {nav_keys}/jk: move  /: filter  s: sort  f: view  r: raw{env_hint}  "
-                f"v: backups  t: themes  b: B&W  w: save  ?: help  Enter: details  q: quit{filter_info}"
+                f"v: backups  l: log  t: themes  b: B&W  w: save  ?: help  q: quit{filter_info}"
             )
             CursesRenderer.safe_addnstr(
                 stdscr,
@@ -3636,7 +3988,7 @@ class CronLensApp:
     def _create_tui_backup(self, message: str = "") -> tuple[bool, str]:
         source_label = "stdin" if self.source == "-" else (self.source or "crontab -l")
         try:
-            _rec, _created, msg = BackupStore.create_snapshot(
+            rec, created, msg = BackupStore.create_snapshot(
                 backup_dir=self.backup_dir,
                 raw_text=self.raw_text,
                 source_label=source_label,
@@ -3644,12 +3996,64 @@ class CronLensApp:
                 keep=self.backup_keep,
                 system_crontab=self.system_crontab,
             )
+            self.audit_logger.log(
+                action="backup",
+                target=rec.snapshot_id,
+                result="created" if created else "unchanged",
+                details=(
+                    f"mode=tui source={source_label} jobs={rec.job_count} "
+                    f"sha256={rec.sha256[:12]} msg={message or '-'}"
+                ),
+            )
             return True, msg
         except OSError as exc:
+            self.audit_logger.log(
+                action="backup",
+                target=source_label,
+                result="error",
+                details=f"mode=tui err={exc}",
+            )
             return False, f"Error creating backup: {exc}"
+
+    def _open_log_modal(self) -> None:
+        try:
+            self.log_modal_entries = AuditLogger.read_entries(
+                self.audit_logger.log_path, tail=200
+            )
+        except (OSError, ValueError) as exc:
+            self.log_modal_entries = [f"Error reading audit log: {exc}"]
+        self.log_modal_offset = 0
+        self.show_log_modal = True
+
+    def _handle_log_modal_key(self, key: int | str) -> None:
+        if key in (27, 10, 13, curses.KEY_ENTER, " ", "l", "L", "q", "Q"):
+            self.show_log_modal = False
+            self.log_modal_offset = 0
+        elif key in ("r", "R"):
+            self._open_log_modal()
+        elif key in (curses.KEY_DOWN, "j"):
+            self.log_modal_offset = min(self.log_modal_max_scroll, self.log_modal_offset + 1)
+        elif key in (curses.KEY_UP, "k"):
+            self.log_modal_offset = max(0, self.log_modal_offset - 1)
+        elif key == curses.KEY_NPAGE:
+            self.log_modal_offset = min(
+                self.log_modal_max_scroll, self.log_modal_offset + self.log_modal_page
+            )
+        elif key == curses.KEY_PPAGE:
+            self.log_modal_offset = max(0, self.log_modal_offset - self.log_modal_page)
+        elif key == "g":
+            self.log_modal_offset = 0
+        elif key == "G":
+            self.log_modal_offset = self.log_modal_max_scroll
 
     def _open_backup_modal(self) -> None:
         self.backup_records = BackupStore.list_snapshots(self.backup_dir)
+        self.audit_logger.log(
+            action="list_backups",
+            target=self.backup_dir,
+            result="ok",
+            details=f"mode=tui count={len(self.backup_records)}",
+        )
         self.backup_modal_cursor = 0
         self.backup_modal_offset = 0
         self.backup_modal_view = "list"
@@ -3690,7 +4094,7 @@ class CronLensApp:
             target_id = self.backup_confirm_restore_id
             self.backup_confirm_restore_id = ""
             if key == "Y":
-                ok, msg, _diff, _pre_id = BackupStore.restore_snapshot(
+                ok, msg, _diff, pre_id = BackupStore.restore_snapshot(
                     backup_dir=self.backup_dir,
                     snapshot_id=target_id,
                     current_raw_text=self.raw_text,
@@ -3698,19 +4102,39 @@ class CronLensApp:
                     dry_run=False,
                 )
                 if ok:
+                    restored_sha = "-"
                     try:
-                        _rec, restored_text = BackupStore.load_snapshot(
+                        rec_loaded, restored_text = BackupStore.load_snapshot(
                             self.backup_dir, target_id
                         )
+                        restored_sha = rec_loaded.sha256[:12]
                         self._reload_from_text(restored_text)
                     except (OSError, ValueError):
                         pass
+                    self.audit_logger.log(
+                        action="restore",
+                        target=target_id,
+                        result="ok",
+                        details=f"mode=tui pre_backup={pre_id or '-'} sha256={restored_sha}",
+                    )
                     self.show_backup_modal = False
                     self.status_msg = msg
                     self.status_is_error = False
                 else:
+                    self.audit_logger.log(
+                        action="restore",
+                        target=target_id,
+                        result="error",
+                        details=f"mode=tui pre_backup={pre_id or '-'} msg={msg}",
+                    )
                     self.backup_notice_msg = msg
             else:
+                self.audit_logger.log(
+                    action="restore",
+                    target=target_id,
+                    result="cancelled",
+                    details="mode=tui user declined confirmation",
+                )
                 self.backup_notice_msg = "Restore cancelled."
             return
 
@@ -3759,10 +4183,22 @@ class CronLensApp:
                         from_label=f"backup:{rec.snapshot_id}",
                         to_label="current crontab",
                     )
+                    self.audit_logger.log(
+                        action="diff",
+                        target=rec.snapshot_id,
+                        result="ok",
+                        details=f"mode=tui lines={len(self.backup_diff_lines)}",
+                    )
                     self.backup_diff_title = f"{rec.snapshot_id} -> current"
                     self.backup_modal_view = "diff"
                     self.backup_modal_offset = 0
                 except (OSError, ValueError) as exc:
+                    self.audit_logger.log(
+                        action="diff",
+                        target=rec.snapshot_id,
+                        result="error",
+                        details=f"mode=tui err={exc}",
+                    )
                     self.backup_notice_msg = f"Error: {exc}"
         elif key == "R":
             if not count:
@@ -3929,11 +4365,25 @@ class CronLensApp:
             self.filtering = True
         elif key == "f":
             self.full_cron = not self.full_cron
+            if self.audit_logger.verbose:
+                self.audit_logger.log(
+                    "view_toggle",
+                    target="5-fields" if self.full_cron else "compact",
+                    details="mode=tui",
+                )
         elif key == "r":
             self.raw_mode = not self.raw_mode
+            if self.audit_logger.verbose:
+                self.audit_logger.log(
+                    "raw_toggle",
+                    target="raw" if self.raw_mode else "clean",
+                    details="mode=tui",
+                )
         elif key in ("e", "E"):
             self.env_modal_offset = 0
             self.show_env_modal = True
+        elif key in ("l", "L"):
+            self._open_log_modal()
         elif key in ("t", "T"):
             self._theme_orig_idx = self.theme_manager.palette_idx
             self._theme_orig_color = self.theme_manager.color_enabled
@@ -3978,10 +4428,28 @@ class CronLensApp:
             raw=self.raw_mode,
             sort=self.SORT_MODES[self.sort_idx],
             config_path=self.config_path,
-            backup_dir=self.backup_dir if self.backup_dir != os.path.abspath(BackupStore.default_dir()) else "",
+            backup_dir=(
+                self.backup_dir
+                if self.backup_dir != os.path.abspath(BackupStore.default_dir())
+                else ""
+            ),
             backup_keep=self.backup_keep,
+            audit_log_file=(
+                self.audit_logger.log_path
+                if self.audit_logger.log_path != os.path.abspath(AuditLogger.default_path())
+                else ""
+            ),
+            audit_enabled=self.audit_logger.enabled,
+            audit_max_bytes=self.audit_logger.max_bytes,
+            audit_verbose=self.audit_logger.verbose,
         )
         ok, msg = ConfigStore.save(cfg)
+        self.audit_logger.log(
+            action="save_config",
+            target=self.config_path,
+            result="ok" if ok else "error",
+            details=f"theme={cfg.theme} sort={cfg.sort}",
+        )
         self.status_msg = msg
         self.status_is_error = not ok
 
@@ -4174,6 +4642,29 @@ def main() -> None:
         help="Skip interactive confirmation prompt for --restore",
     )
     parser.add_argument(
+        "--log",
+        "--show-log",
+        dest="show_log",
+        action="store_true",
+        help="Show recent audit log entries and exit (supports --tail and --json)",
+    )
+    parser.add_argument(
+        "--tail",
+        type=int,
+        default=50,
+        help="Number of recent audit log lines to show with --log (0 = all, default: 50)",
+    )
+    parser.add_argument(
+        "--log-file",
+        default=None,
+        help="Override audit log path (default: ~/.local/state/cronlens/audit.log)",
+    )
+    parser.add_argument(
+        "--no-log",
+        action="store_true",
+        help="Disable audit logging for this run",
+    )
+    parser.add_argument(
         "-v",
         "-V",
         "--version",
@@ -4191,6 +4682,36 @@ def main() -> None:
     effective_backup_keep = (
         max(0, args.backup_keep) if args.backup_keep is not None else cfg.backup_keep
     )
+    audit_logger = AuditLogger(
+        log_path=args.log_file if args.log_file is not None else cfg.audit_log_file,
+        enabled=(False if args.no_log else cfg.audit_enabled),
+        max_bytes=cfg.audit_max_bytes,
+        verbose=cfg.audit_verbose,
+    )
+
+    if args.show_log:
+        try:
+            log_entries = AuditLogger.read_entries(audit_logger.log_path, tail=max(0, args.tail))
+        except (OSError, ValueError) as exc:
+            TextSanitizer.stderr(f"Error reading audit log: {exc}")
+            sys.exit(1)
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "version": __version__,
+                        "log_file": audit_logger.log_path,
+                        "entries": [AuditLogger.parse_entry(ln) for ln in log_entries],
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+        elif log_entries:
+            print("\n".join(log_entries))
+        else:
+            print(f"No audit log entries found in {audit_logger.log_path}.")
+        return
 
     if args.list_themes:
         active_theme = args.theme if args.theme else cfg.theme
@@ -4206,6 +4727,12 @@ def main() -> None:
 
     if args.list_backups:
         records = BackupStore.list_snapshots(effective_backup_dir)
+        audit_logger.log(
+            action="list_backups",
+            target=effective_backup_dir,
+            result="ok",
+            details=f"mode=cli count={len(records)}",
+        )
         if args.json:
             print(
                 json.dumps(
@@ -4237,8 +4764,23 @@ def main() -> None:
                 system_crontab=args.system,
             )
         except OSError as exc:
+            audit_logger.log(
+                action="backup",
+                target=source_label,
+                result="error",
+                details=f"mode=cli err={exc}",
+            )
             TextSanitizer.stderr(f"Error creating backup: {exc}")
             sys.exit(1)
+        audit_logger.log(
+            action="backup",
+            target=rec.snapshot_id,
+            result="created" if created else "unchanged",
+            details=(
+                f"mode=cli source={source_label} jobs={rec.job_count} "
+                f"sha256={rec.sha256[:12]} msg={args.message or '-'}"
+            ),
+        )
         if args.json:
             print(
                 json.dumps(
@@ -4265,6 +4807,7 @@ def main() -> None:
                     from_label=f"backup:{rec1.snapshot_id}",
                     to_label=f"backup:{rec2.snapshot_id}",
                 )
+                diff_target = f"{rec1.snapshot_id}..{rec2.snapshot_id}"
             else:
                 if args.source:
                     live_lines = CrontabLoader.load_lines(args.source, require_tty=False)
@@ -4273,6 +4816,12 @@ def main() -> None:
                 else:
                     ok_live, live_text, live_err = CrontabLoader.read_system_crontab_optional()
                     if not ok_live:
+                        audit_logger.log(
+                            action="diff",
+                            target=rec1.snapshot_id,
+                            result="error",
+                            details=f"mode=cli err={live_err}",
+                        )
                         TextSanitizer.stderr(f"Error reading crontab -l: {live_err}")
                         sys.exit(1)
                     to_lbl = "current crontab"
@@ -4282,9 +4831,22 @@ def main() -> None:
                     from_label=f"backup:{rec1.snapshot_id}",
                     to_label=to_lbl,
                 )
+                diff_target = f"{rec1.snapshot_id}..{to_lbl}"
         except (OSError, ValueError) as exc:
+            audit_logger.log(
+                action="diff",
+                target=args.diff[0],
+                result="error",
+                details=f"mode=cli err={exc}",
+            )
             TextSanitizer.stderr(f"Error: {exc}")
             sys.exit(1)
+        audit_logger.log(
+            action="diff",
+            target=diff_target,
+            result="ok",
+            details=f"mode=cli lines={len(diff_lines)}",
+        )
         if diff_lines:
             print("\n".join(diff_lines))
         else:
@@ -4299,6 +4861,12 @@ def main() -> None:
             sys.exit(1)
         ok_live, current_text, live_err = CrontabLoader.read_system_crontab_optional()
         if not ok_live:
+            audit_logger.log(
+                action="restore",
+                target=args.restore,
+                result="error",
+                details=f"mode=cli err={live_err}",
+            )
             TextSanitizer.stderr(f"Error reading crontab -l: {live_err}")
             sys.exit(1)
 
@@ -4309,6 +4877,12 @@ def main() -> None:
                 current_raw_text=current_text,
                 keep=effective_backup_keep,
                 dry_run=True,
+            )
+            audit_logger.log(
+                action="restore_dry_run",
+                target=args.restore,
+                result="ok" if ok else "error",
+                details=f"mode=cli diff_lines={len(diff_lines)} msg={msg}",
             )
             if not ok:
                 TextSanitizer.stderr(msg)
@@ -4329,6 +4903,12 @@ def main() -> None:
             dry_run=True,
         )
         if not ok_prev:
+            audit_logger.log(
+                action="restore",
+                target=args.restore,
+                result="error",
+                details=f"mode=cli msg={prev_msg}",
+            )
             TextSanitizer.stderr(prev_msg)
             sys.exit(1)
         if diff_lines:
@@ -4338,6 +4918,12 @@ def main() -> None:
 
         if not args.yes:
             if not sys.stdin.isatty():
+                audit_logger.log(
+                    action="restore",
+                    target=args.restore,
+                    result="error",
+                    details="mode=cli non-interactive stdin without --yes",
+                )
                 TextSanitizer.stderr(
                     "Error: --restore requires interactive confirmation (or pass --yes)."
                 )
@@ -4349,15 +4935,27 @@ def main() -> None:
             except EOFError:
                 answer = ""
             if answer != "yes":
+                audit_logger.log(
+                    action="restore",
+                    target=args.restore,
+                    result="cancelled",
+                    details="mode=cli user declined confirmation",
+                )
                 print("Restore cancelled.")
                 return
 
-        ok, msg, _diff, _pre = BackupStore.restore_snapshot(
+        ok, msg, _diff, pre_id = BackupStore.restore_snapshot(
             backup_dir=effective_backup_dir,
             snapshot_id=args.restore,
             current_raw_text=current_text,
             keep=effective_backup_keep,
             dry_run=False,
+        )
+        audit_logger.log(
+            action="restore",
+            target=args.restore,
+            result="ok" if ok else "error",
+            details=f"mode=cli pre_backup={pre_id or '-'} msg={msg}",
         )
         if not ok:
             TextSanitizer.stderr(msg)
@@ -4407,6 +5005,12 @@ def main() -> None:
 
     if args.json:
         source_label = "stdin" if args.source == "-" else (args.source or "crontab -l")
+        audit_logger.log(
+            action="export_json",
+            target=source_label,
+            result="ok",
+            details=f"jobs={len(entries)} system={args.system}",
+        )
         print(
             format_json_export(
                 entries=entries,
@@ -4442,6 +5046,7 @@ def main() -> None:
         system_crontab=args.system,
         raw_lines=lines,
         source=args.source,
+        audit_logger=audit_logger,
     )
 
     def _handle_signal(signum: int, _frame: object) -> None:
@@ -4457,15 +5062,34 @@ def main() -> None:
                 pass
 
     os.environ.setdefault("ESCDELAY", "25")
+    tui_source = "stdin" if args.source == "-" else (args.source or "crontab -l")
+    audit_logger.log(
+        action="session_start",
+        target=tui_source,
+        result="ok",
+        details=f"mode=tui jobs={len(entries)} system={args.system}",
+    )
 
     try:
         curses.wrapper(app.run)
     except (KeyboardInterrupt, _SignalExit):
         pass
     except curses.error as exc:
+        audit_logger.log(
+            action="session_end",
+            target=tui_source,
+            result="error",
+            details=f"mode=tui err={exc}",
+        )
         TextSanitizer.stderr(f"Error initializing curses terminal: {exc}")
         sys.exit(1)
     finally:
+        audit_logger.log(
+            action="session_end",
+            target=tui_source,
+            result="ok",
+            details="mode=tui",
+        )
         for sig, prev in prev_handlers.items():
             try:
                 signal.signal(sig, prev)

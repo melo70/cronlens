@@ -3,7 +3,7 @@
 *Language: **English** · [Italiano](./ROADMAP.it.md)*
 
 **Last updated:** 2026-12-27  
-**Baseline version:** `v1.6.0`  
+**Baseline version:** `v1.7.0`  
 **Related documents:** [Code Review (`CODE_REVIEW.md`)](./CODE_REVIEW.md) · [Security Audit (`SECURITY_AUDIT.md`)](./SECURITY_AUDIT.md) · [Code Guide (`code-guide-cronlens.md`)](./code-guide-cronlens.md)
 
 This document tracks the incremental plan of bugfixes, hardening, and new features for `cronlens`, preserving the project's core constraints (*single-file*, *zero-dependency*, *read-only* by default, Python 3.7+).
@@ -21,7 +21,7 @@ This document tracks the incremental plan of bugfixes, hardening, and new featur
 | **5** | `v1.4.0` *(partial `v1.2.1`)* | New CLI features (`--version`, `--list-themes`, `--json`, `--system`, inverse flags) | `REV-12` (remaining) + CLI enhancement | **Completed** |
 | **6** | `v1.5.0` | Human-readable schedule & next-run calculation (`Next run`) | Domain enhancement | **Completed** |
 | **7** | `v1.6.0` | Local backup, Git-free versioning & recovery of production jobs (CLI + TUI) | Production / Disaster Recovery | **Completed** |
-| **8** | `v1.7.0` | User activity, backup & recovery audit logging (CLI + TUI) | Audit / Traceability | Pending |
+| **8** | `v1.7.0` | User activity, backup & recovery audit logging (CLI + TUI) | Audit / Traceability | **Completed** |
 | **9** | `v1.8.0` | TUI mouse support (left-click selection, theme picker & scroll) | TUI usability | Pending |
 
 > **Versioning policy ([SemVer](https://semver.org/)):** `PATCH` (`1.2.x`) for bugfixes, hardening, performance, and minor operational additions (`v1.2.1`: `-v`/`--version` and Italian man page); `MINOR` (`1.x.0`) for each new block of backwards-compatible features. *(Items 7 and 8 are tightly coupled: audit logging may be implemented ahead of or shipped alongside backup/recovery.)*
@@ -135,20 +135,19 @@ Native, zero-dependency versioning (Python stdlib only: `hashlib`, `difflib`, `d
 
 ---
 
-## Item 8 — User Activity, Backup & Recovery Audit Logging (`v1.7.0`)
+## Item 8 — User Activity, Backup & Recovery Audit Logging (`v1.7.0`) ✅ *(Completed)*
 
 Persistent, verifiable audit trail of all user operations, with primary focus on backup, versioning, and recovery events.
 
-- [ ] **Audit logging engine (`AuditLogger`):**
-  - Append-only log (sanitized against log injection via `TextSanitizer.sanitize`) in `$XDG_STATE_HOME/cronlens/audit.log` (fallback `~/.local/state/cronlens/audit.log`, overridable via `--log-file` or `config.ini`), `0600` permissions, symlink rejection, and automatic size-based rotation.
-  - Clean structured format (`ISO-8601 | user | pid | action | target | result | details`), easily queryable with standard Unix tools (`grep`, `awk`).
-- [ ] **Tracked events:**
-  - Session start/end (input source, CLI/TUI mode), preference saves (`w`), and configurable verbosity for interactive view/filter actions.
-  - **Full traceability for backup/versioning/recovery:** every `--backup`, `--list-backups`, `--diff`, and `--restore` (including `--dry-run`, aborted confirmations, pre-restore safety backups, snapshot IDs, before/after `SHA-256` hashes, and failure reasons).
-- [ ] **CLI & TUI inspection:**
-  - CLI: `--log` / `--show-log [--tail N]` to inspect recent audit entries directly in the terminal.
-  - TUI: read-only scrollable modal to review the user activity and recovery log inside the interface.
-- [ ] **Unit tests:** record format, control-char/newline sanitization, `0600` permissions, symlink rejection, log rotation, and end-to-end backup/restore log verification.
+- [x] **Audit logging engine (`AuditLogger`):**
+  - Append-only sanitized log (anti-log-injection via `TextSanitizer.sanitize` + `|` escaping) under `$XDG_STATE_HOME/cronlens/audit.log` (fallback `~/.local/state/cronlens/audit.log`, overridable via `--log-file` or `[audit]` in `config.ini`), `0700`/`0600` permissions, `O_NOFOLLOW`/symlink rejection, and automatic size-based rotation (`5 MiB`, up to 3 rotated files).
+  - Structured format `ISO-8601 | user | pid | action | target | result | details`, parseable via `AuditLogger.parse_entry()` and standard Unix tools (`grep`, `awk`).
+- [x] **Tracked events:**
+  - `session_start`/`session_end`, `export_json`, `save_config` (`w`), optional verbose TUI toggles (`verbose = true`), and full traceability for `backup`, `list_backups`, `diff`, `restore_dry_run`, and `restore` (including cancelled confirmations, `pre_backup` IDs, `SHA-256`, and errors).
+- [x] **CLI & TUI inspection:**
+  - CLI: `--log` / `--show-log [--tail N]` (supports `--json`), `--log-file <PATH>`, and `--no-log`.
+  - TUI: read-only scrollable Audit Log modal (`l` / `L`, `CursesRenderer.draw_log_modal()`, newest entries first, `r` to refresh).
+- [x] **Unit tests:** added `test_v170_audit_logger_format_sanitization_symlink_and_rotation`, `test_v170_cli_audit_trail_for_backup_diff_restore_and_show_log`, and `test_v170_tui_audit_modal_and_config_roundtrip` in `test_cronlens.py`.
 
 ---
 

@@ -2,7 +2,7 @@
 
 *Language: **English** · [Italiano](./guida-al-codice-cronlens.md)*
 
-**Documented version:** `v1.6.0`  
+**Documented version:** `v1.7.0`  
 **Related documents:** [Roadmap (`ROADMAP.md`)](./ROADMAP.md) · [Code Review (`CODE_REVIEW.md`)](./CODE_REVIEW.md) · [Security Audit (`SECURITY_AUDIT.md`)](./SECURITY_AUDIT.md) · [Changelog (`CHANGELOG.md`)](./CHANGELOG.md)
 
 This document explains the object-oriented architecture, classes, execution workflow, and Python constructs used in `cronlens.py`. Its goal is twofold: to provide a deep understanding of how a production-hardened, zero-dependency `curses` application works, and to show you exactly where to make changes when customizing parsing, configuration, schedule evaluation, backup/recovery, colors, keybindings, or layout without introducing regressions.
@@ -13,7 +13,7 @@ This document explains the object-oriented architecture, classes, execution work
 
 `cronlens.py` is structured as a single-file, zero-dependency application compatible with **Python 3.7+**, organized into cohesive classes following the **Single Responsibility Principle (SRP)** with `main()` as the sole CLI entry point. Keeping data models, safe I/O, backup/versioning, schedule evaluation, parsing, theme management, and `curses` rendering cleanly separated makes every layer independently testable (`test_cronlens.py`) and safe to extend.
 
-### Full `cronlens` Execution Workflow (`v1.6.0`)
+### Full `cronlens` Execution Workflow (`v1.7.0`)
 
 ```mermaid
 flowchart TD
@@ -22,20 +22,21 @@ flowchart TD
 
     START --> CFG
 
-    CFG -->|"--version"| OUT_VER["Print cronlens v1.6.0 and exit"]:::cli
+    CFG -->|"--version"| OUT_VER["Print cronlens v1.7.0 and exit"]:::cli
     CFG -->|"--list-themes"| OUT_THEMES["ThemeManager.format_theme_list() - ANSI preview / plain"]:::tui
-    CFG -->|"--list-backups"| BK_LIST["BackupStore.list_snapshots() - Table or JSON"]:::backup
-    CFG -->|"--backup"| BK_CREATE["CrontabLoader + BackupStore.create_snapshot() - SHA-256 & dedup"]:::backup
-    CFG -->|"--diff"| BK_DIFF["BackupStore.load_snapshot() + diff_texts() - Unified diff"]:::backup
-    CFG -->|"--restore"| BK_RESTORE["Verify SHA-256 -> Diff -> Confirm -> Pre-restore -> crontab -"]:::backup
+    CFG -->|"--log / --show-log"| OUT_LOG["AuditLogger.read_entries() - Last N lines or JSON"]:::audit
+    CFG -->|"--list-backups"| BK_LIST["BackupStore.list_snapshots() + AuditLogger"]:::backup
+    CFG -->|"--backup"| BK_CREATE["CrontabLoader + BackupStore.create_snapshot() + AuditLogger"]:::backup
+    CFG -->|"--diff"| BK_DIFF["BackupStore.load_snapshot() + diff_texts() + AuditLogger"]:::backup
+    CFG -->|"--restore"| BK_RESTORE["SHA-256 -> Diff -> Confirm -> Pre-restore -> crontab - + AuditLogger"]:::backup
 
     CFG -->|"Viewer / --json"| LOADER["CrontabLoader.load_lines() - Bounded Popen 10 MiB / file / stdin"]:::io
     LOADER --> SAN["TextSanitizer & BoundedReader - Strict LF, anti-OOM, C0/C1/BiDi"]:::io
     SAN --> PARSER["CronParser - parse_env_vars, parse_entries (+comments/--system), parse_skipped_lines"]:::parser
     PARSER --> SCHED["CronSchedule - describe() & next_run() in pure datetime/calendar"]:::parser
 
-    SCHED -->|"--json (no TTY)"| OUT_JSON["format_json_export() - JSON with schedule.human, next_run, env, skipped"]:::parser
-    SCHED -->|"Interactive TUI (TTY)"| SIG["SIGTERM/SIGHUP handlers + ESCDELAY=25 + curses.wrapper()"]:::tui
+    SCHED -->|"--json (no TTY)"| OUT_JSON["format_json_export() + AuditLogger"]:::parser
+    SCHED -->|"Interactive TUI (TTY)"| SIG["SIGTERM/SIGHUP handlers + ESCDELAY=25 + AuditLogger + curses.wrapper()"]:::tui
 
     SIG --> APP["CronLensApp.run() - Cached _visible_entries & _table_layout"]:::tui
     APP --> RENDER["CursesRenderer - Adaptive table (column_gap / compute_widths) + Footer"]:::tui
@@ -44,8 +45,9 @@ flowchart TD
     APP -->|"e / E"| M_ENV["Environment Modal - Sensitive [!] highlight, scrollable"]:::modal
     APP -->|"t / T"| M_THEME["Theme Picker Modal - Live preview, Enter applies, Esc restores"]:::modal
     APP -->|"? / h"| M_HELP["Help Modal - Scrollable keyboard shortcuts reference"]:::modal
-    APP -->|"S / v / V"| M_BK["TUI Backups & Versioning - Snapshot, colored diff, restore (R -> Y)"]:::backup
-    APP -->|"w / W"| SAVE_CFG["ConfigStore.save() - Atomic 0600 symlink-safe write"]:::cli
+    APP -->|"l / L"| M_LOG["Audit Log Modal - Read-only, newest first, refresh with r"]:::audit
+    APP -->|"S / v / V"| M_BK["TUI Backups & Versioning - Snapshot, diff, restore (R -> Y) + AuditLogger"]:::backup
+    APP -->|"w / W"| SAVE_CFG["ConfigStore.save() - Atomic 0600 write + AuditLogger"]:::cli
 
     M_BK -->|"Confirmed restore"| RELOAD["Reload live entries/env/skipped + invalidate caches"]:::tui
     RELOAD --> APP
@@ -54,6 +56,7 @@ flowchart TD
     classDef io fill:#cffafe,stroke:#0891b2,color:#164e63,stroke-width:2px
     classDef parser fill:#fef3c7,stroke:#d97706,color:#78350f,stroke-width:2px
     classDef backup fill:#ffe4e6,stroke:#e11d48,color:#881337,stroke-width:2px
+    classDef audit fill:#fed7aa,stroke:#ea580c,color:#7c2d12,stroke-width:2px
     classDef tui fill:#dcfce7,stroke:#16a34a,color:#14532d,stroke-width:2px
     classDef modal fill:#f3e8ff,stroke:#9333ea,color:#581c87,stroke-width:2px
 ```
@@ -65,7 +68,7 @@ flowchart TD
 | **Domain & Models** | `_SignalExit`, `CronEntry`, `AppConfig`, `BackupRecord`, `ColorPalette`, `Theme` | Structured data representations, shared sorting (`sort_entries`), filtering (`matches_filter`), JSON serialization (`to_dict`), and signal exit exception. |
 | **Sanitization & Safe I/O** | `TextSanitizer`, `BoundedReader` | Terminal/Unicode sanitization (C0/C1/BiDi/zero-width), Unicode/ASCII truncation, sanitized `stderr`, memory-bounded binary reads, and strict LF line splitting. |
 | **Configuration** | `ConfigStore` | XDG/legacy path resolution, defensive INI loading (`[ui]` and `[backup]`), and atomic symlink-safe saving (`0700`/`0600`). |
-| **Input & Backup/Recovery** | `CrontabLoader`, `BackupStore` | Bounded reading from `stdin` (`-`), local files, or `crontab -l` (`Popen` + `Timer`), safe `crontab -` writes, Git-free `SHA-256` snapshot store with deduplication, retention, unified diff, and pre-restore recovery. |
+| **Input, Backup & Audit** | `CrontabLoader`, `BackupStore`, `AuditLogger` | Bounded reading from `stdin` (`-`), local files, or `crontab -l` (`Popen` + `Timer`), safe `crontab -` writes, Git-free `SHA-256` snapshots (dedup, retention, diff, recovery), and sanitized append-only audit logging (`0600`, symlink-safe, size-rotating). |
 | **Schedule & Parsing** | `CronSchedule`, `CronParser` | Pure-Python cron schedule evaluator (`describe`, `next_run`, `format_next_run`); job parsing (5-field user & 6-field `--system`), contiguous comments, environment variables, and skipped malformed lines. |
 | **Theming & Rendering** | `ThemeManager`, `CursesRenderer` | 18-palette catalog, CLI ANSI preview (`format_theme_list`), color-pair caching, adaptive narrow-terminal layout (`column_gap`, `compute_widths`), and 5 scrollable centered modals. |
 | **TUI Controller, Export & CLI** | `CronLensApp`, `format_json_export()`, `main()` | Interactive state machine with filter/layout caches, `--json` export, inverse CLI flags, signal protection, and `curses.wrapper`. |
@@ -78,7 +81,7 @@ flowchart TD
 #!/usr/bin/env python3
 from __future__ import annotations
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 ```
 
 The **shebang** (`#!/usr/bin/env python3`) runs the script with the first `python3` interpreter in `PATH`. `from __future__ import annotations` defers evaluation of type annotations (such as `str | None` or `list[CronEntry]`) at runtime, preserving compatibility with **Python 3.7+** (including **Python 3.9** on enterprise Linux). `__version__` acts as the single source of truth exposed via `-v`/`-V`/`--version` and verified against `pyproject.toml` in the test suite.

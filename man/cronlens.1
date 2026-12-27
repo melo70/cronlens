@@ -1,4 +1,4 @@
-.TH CRONLENS 1 "December 2026" "cronlens 1.6.0" "User Commands"
+.TH CRONLENS 1 "December 2026" "cronlens 1.7.0" "User Commands"
 .SH NAME
 cronlens \- minimal, read-only curses TUI viewer for crontab
 .SH SYNOPSIS
@@ -55,6 +55,24 @@ Read crontab entries from standard input (requires an interactive
 for keyboard control).
 .RE
 .SH OPTIONS
+.TP
+.BR \-\-log ", " \-\-show\-log
+Print recent entries from the persistent audit log and exit (supports
+.B \-\-tail
+and
+.BR \-\-json ).
+.TP
+.BI \-\-tail " N"
+Number of recent audit log lines to display with
+.B \-\-log
+(0 = all, default: 50).
+.TP
+.BI \-\-log\-file " PATH"
+Override the audit log file path (default:
+.IR ~/.local/state/cronlens/audit.log ).
+.TP
+.B \-\-no\-log
+Disable audit logging for this run.
 .TP
 .BR \-h ", " \-\-help
 Show a summary of command-line options and exit.
@@ -257,6 +275,12 @@ create snapshots
 .RB ( n ),
 or perform double-confirmed guided recovery
 .RB ( R " then " Y ).
+.TP
+.BR l " / " L
+Open the read-only Audit Log modal showing recent operations (newest first;
+press
+.B r
+to refresh).
 .TP
 .B f
 Toggle between compact view and 5-field cron view.

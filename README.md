@@ -135,6 +135,7 @@ python3 cronlens.py --backup -m "pre-rel" # Create a Git-free SHA-256 crontab sn
 python3 cronlens.py --list-backups        # List saved snapshots (also supports --json)
 python3 cronlens.py --diff <ID>           # Diff snapshot against live crontab (or <ID1> <ID2>)
 python3 cronlens.py --restore <ID>        # Restore snapshot (auto pre-restore backup; --dry-run / --yes)
+python3 cronlens.py --log --tail 30       # View recent user/backup/recovery audit log (--json supported)
 python3 cronlens.py --config ./my.ini     # Use a custom config file
 python3 cronlens.py --version             # Print version and exit
 ```
@@ -184,6 +185,7 @@ sort = time
 | `s` | Cycle sort order (`original` → `time` → `directory`) |
 | `S` | Create an immediate local backup snapshot of the current crontab |
 | `v` / `V` | Open Backups & Versioning modal (`n` new, `d`/`Enter` diff, `R` + `Y` guided restore) |
+| `l` / `L` | Open read-only Audit Log modal (`r` refresh, newest entries first) |
 | `f` | Toggle compact view / 5-field cron view |
 | `r` | Toggle cleaned command / raw command |
 | `e` | Inspect crontab environment variables (`SHELL`, `PATH`, etc.) |

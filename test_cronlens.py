@@ -1568,6 +1568,229 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
             self.assertEqual(tui_written, ["30 05 * * * /usr/bin/job_v1.sh\n"])
             self.assertEqual(app.entries[0].executable, "/usr/bin/job_v1.sh")
 
+    def test_v170_audit_logger_format_sanitization_symlink_and_rotation(self) -> None:
+        from cronlens import AuditLogger
+
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": "rel/state"}, clear=False):
+            self.assertTrue(
+                AuditLogger.default_path().endswith(
+                    os.path.join(".local", "state", "cronlens", "audit.log")
+                )
+            )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_file = os.path.join(tmpdir, "audit.log")
+            logger = AuditLogger(log_path=log_file, enabled=True, max_bytes=1024 * 1024)
+
+            # Anti-log-injection: newlines, ANSI escapes, BiDi, and pipes are neutralized
+            ok, line = logger.log(
+                action="backup",
+                target="snap\nFAKE | LINE",
+                result="created",
+                details="msg=\x1b[31minject\u202e|extra\r\nforged",
+            )
+            self.assertTrue(ok)
+            self.assertNotIn("\n", line)
+            self.assertNotIn("\r", line)
+            self.assertNotIn("\x1b", line)
+            self.assertNotIn("\u202e", line)
+            parsed = AuditLogger.parse_entry(line)
+            self.assertEqual(parsed["action"], "backup")
+            self.assertEqual(parsed["result"], "created")
+            self.assertNotIn("|", parsed["target"])
+
+            entries = AuditLogger.read_entries(log_file, tail=10)
+            self.assertEqual(len(entries), 1)
+
+            # Symlink target rejected on write and read
+            with mock.patch.object(os.path, "islink", return_value=True):
+                ok_sym, msg_sym = logger.log("backup", "x", "ok")
+                self.assertFalse(ok_sym)
+                self.assertIn("symlink", msg_sym.lower())
+                with self.assertRaises(ValueError):
+                    AuditLogger.read_entries(log_file)
+
+            # Size-based rotation creates audit.log.1 and audit.log.2
+            rot_log = os.path.join(tmpdir, "rot.log")
+            rot_logger = AuditLogger(log_path=rot_log, enabled=True, max_bytes=120)
+            for i in range(6):
+                ok_r, _ = rot_logger.log("backup", f"snap-{i}", "created", f"payload={'x' * 50}")
+                self.assertTrue(ok_r)
+            self.assertTrue(os.path.isfile(rot_log))
+            self.assertTrue(os.path.isfile(f"{rot_log}.1"))
+            self.assertTrue(os.path.isfile(f"{rot_log}.2"))
+
+    def test_v170_cli_audit_trail_for_backup_diff_restore_and_show_log(self) -> None:
+        import json
+        from cronlens import AuditLogger
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bk_dir = os.path.join(tmpdir, "backups")
+            log_file = os.path.join(tmpdir, "audit.log")
+            f1 = os.path.join(tmpdir, "prod.cron")
+            with open(f1, "w", encoding="utf-8") as fh:
+                fh.write("30 05 * * * /usr/bin/prod_job.sh\n")
+
+            # 1. --backup
+            buf = io.StringIO()
+            with mock.patch.object(
+                sys,
+                "argv",
+                ["cronlens", "--backup", "-m", "prod-v1", "--backup-dir", bk_dir, "--log-file", log_file, "--json", f1],
+            ), mock.patch.object(sys, "stdout", buf):
+                cronlens.main()
+            snap_id = json.loads(buf.getvalue())["backup"]["id"]
+
+            # 2. --list-backups
+            with mock.patch.object(
+                sys, "argv", ["cronlens", "--list-backups", "--backup-dir", bk_dir, "--log-file", log_file]
+            ), mock.patch.object(sys, "stdout", io.StringIO()):
+                cronlens.main()
+
+            # 3. --diff
+            with mock.patch.object(
+                sys, "argv", ["cronlens", "--diff", snap_id, "--backup-dir", bk_dir, "--log-file", log_file, f1]
+            ), mock.patch.object(sys, "stdout", io.StringIO()):
+                cronlens.main()
+
+            # 4. --restore --dry-run
+            with mock.patch.object(
+                sys, "argv", ["cronlens", "--restore", snap_id, "--dry-run", "--backup-dir", bk_dir, "--log-file", log_file]
+            ), mock.patch.object(
+                CrontabLoader, "read_system_crontab_optional", return_value=(True, "", "")
+            ), mock.patch.object(sys, "stdout", io.StringIO()):
+                cronlens.main()
+
+            # 5. --restore --yes
+            with mock.patch.object(
+                sys, "argv", ["cronlens", "--restore", snap_id, "--yes", "--backup-dir", bk_dir, "--log-file", log_file]
+            ), mock.patch.object(
+                CrontabLoader, "read_system_crontab_optional", return_value=(True, "00 01 * * * /bin/old\n", "")
+            ), mock.patch.object(
+                CrontabLoader, "write_system_crontab", return_value=(True, "ok")
+            ), mock.patch.object(sys, "stdout", io.StringIO()):
+                cronlens.main()
+
+            # 6. --show-log --json verifies all 5 tracked actions
+            buf_log = io.StringIO()
+            with mock.patch.object(
+                sys, "argv", ["cronlens", "--show-log", "--log-file", log_file, "--json"]
+            ), mock.patch.object(sys, "stdout", buf_log):
+                cronlens.main()
+            log_data = json.loads(buf_log.getvalue())
+            actions = [e["action"] for e in log_data["entries"]]
+            self.assertEqual(
+                actions,
+                ["backup", "list_backups", "diff", "restore_dry_run", "restore"],
+            )
+            self.assertEqual(log_data["entries"][-1]["result"], "ok")
+            self.assertIn("pre_backup=", log_data["entries"][-1]["details"])
+
+            # 7. --log --tail 2 returns only last 2 lines
+            buf_tail = io.StringIO()
+            with mock.patch.object(
+                sys, "argv", ["cronlens", "--log", "--tail", "2", "--log-file", log_file]
+            ), mock.patch.object(sys, "stdout", buf_tail):
+                cronlens.main()
+            self.assertEqual(len(buf_tail.getvalue().strip().splitlines()), 2)
+
+            # 8. --no-log writes nothing
+            nolog_file = os.path.join(tmpdir, "disabled.log")
+            with mock.patch.object(
+                sys, "argv", ["cronlens", "--list-backups", "--backup-dir", bk_dir, "--log-file", nolog_file, "--no-log"]
+            ), mock.patch.object(sys, "stdout", io.StringIO()):
+                cronlens.main()
+            self.assertFalse(os.path.exists(nolog_file))
+
+    def test_v170_tui_audit_modal_and_config_roundtrip(self) -> None:
+        from cronlens import AuditLogger
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bk_dir = os.path.join(tmpdir, "backups")
+            log_file = os.path.join(tmpdir, "audit.log")
+            ini_path = os.path.join(tmpdir, "config.ini")
+
+            # [audit] config round-trip
+            ok_cfg, _ = ConfigStore.save(
+                AppConfig(
+                    config_path=ini_path,
+                    audit_log_file=log_file,
+                    audit_enabled=True,
+                    audit_max_bytes=2048,
+                    audit_verbose=True,
+                )
+            )
+            self.assertTrue(ok_cfg)
+            loaded = ConfigStore.load(ini_path)
+            self.assertEqual(loaded.audit_log_file, log_file)
+            self.assertTrue(loaded.audit_enabled)
+            self.assertEqual(loaded.audit_max_bytes, 2048)
+            self.assertTrue(loaded.audit_verbose)
+
+            # TUI actions write to audit log and open read-only Audit Log modal via 'l'
+            lines = ["30 05 * * * /usr/bin/job.sh"]
+            entries = CronParser.parse_entries(lines)
+            app = CronLensApp(
+                entries=entries,
+                env_vars=[],
+                config=AppConfig(
+                    config_path=ini_path,
+                    backup_dir=bk_dir,
+                    audit_log_file=log_file,
+                    audit_enabled=True,
+                    audit_verbose=True,
+                ),
+                ascii_mode=True,
+                raw_lines=lines,
+                source=None,
+            )
+            app._handle_main_key("S", 1, 10)  # backup
+            app._handle_main_key("w", 1, 10)  # save_config
+            app._handle_main_key("f", 1, 10)  # verbose view_toggle
+            app._handle_main_key("l", 1, 10)  # open Audit Log modal
+            self.assertTrue(app.show_log_modal)
+            self.assertGreaterEqual(len(app.log_modal_entries), 3)
+
+            class _FakeWin:
+                def __init__(self, h: int, w: int) -> None:
+                    self.h = h
+                    self.w = w
+                    self.lines: list[str] = []
+
+                def getmaxyx(self) -> tuple[int, int]:
+                    return self.h, self.w
+
+                def erase(self) -> None:
+                    self.lines.clear()
+
+                def addnstr(self, _y: int, _x: int, text: str, _max_len: int, _attr: int = 0) -> None:
+                    self.lines.append(text)
+
+                def insstr(self, _y: int, _x: int, text: str, _attr: int = 0) -> None:
+                    self.lines.append(text)
+
+                def noutrefresh(self) -> None:
+                    pass
+
+            created: list[_FakeWin] = []
+            with mock.patch.object(
+                cronlens.curses,
+                "newwin",
+                side_effect=lambda h, w, _sy, _sx: created.append(_FakeWin(h, w)) or created[-1],
+            ):
+                CursesRenderer.draw_log_modal(
+                    _FakeWin(20, 90),  # type: ignore[arg-type]
+                    entries=app.log_modal_entries,
+                    log_path=log_file,
+                    ascii_mode=True,
+                    theme=cronlens.Theme.monochrome(),
+                )
+            modal_text = "\n".join(created[-1].lines)
+            self.assertIn("Audit Log", modal_text)
+            self.assertIn("save_config", modal_text)
+            app._handle_log_modal_key("l")
+            self.assertFalse(app.show_log_modal)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,6 +2,13 @@
 
 All notable changes to **cronlens** (formerly `cron_pretty_curses`) are documented in this file.
 
+## [v1.7.0] - 2026-12-27
+
+### Added
+- **Persistent User & Recovery Audit Logging (`AuditLogger`)**: Append-only, sanitized (`TextSanitizer.sanitize`, pipe-escaped against log injection) audit log written to `$XDG_STATE_HOME/cronlens/audit.log` (fallback `~/.local/state/cronlens/audit.log`, configurable via `--log-file` or `[audit]` in `config.ini`) with restrictive `0700`/`0600` permissions, `O_NOFOLLOW`/symlink rejection, and automatic size-based rotation (`5 MiB`, up to 3 rotated files).
+- **Full Backup, Diff & Recovery Traceability**: Automatically records structured events (`ISO-8601 | user | pid | action | target | result | details`) for every CLI and TUI `backup`, `list_backups`, `diff`, `restore_dry_run`, `restore` (including cancelled confirmations, pre-restore backup IDs, and SHA-256), `export_json`, `save_config`, `session_start`/`session_end`, and optional verbose TUI toggles (`verbose = true`).
+- **CLI & TUI Log Inspection**: Added `--log` / `--show-log [--tail N]` (also supports `--json`), `--log-file <PATH>`, `--no-log`, and the read-only scrollable **Audit Log modal (`l` / `L`)** in the TUI (newest first, with `r` live refresh and color-coded status).
+
 ## [v1.6.0] - 2026-12-27
 
 ### Added
