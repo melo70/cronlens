@@ -1,0 +1,320 @@
+.TH CRONLENS 1 "Dicembre 2026" "cronlens 1.2.1" "Comandi Utente"
+.SH NOME
+cronlens \- visualizzatore TUI minimale in sola lettura (curses) per crontab
+.SH SINOSSI
+.B cronlens
+.RI [ OPZIONI ]
+.RI [ SORGENTE ]
+.SH DESCRIZIONE
+.B cronlens
+è un'interfaccia testuale da terminale
+.RB ( curses )
+priva di dipendenze esterne e rigorosamente in sola lettura per ispezionare,
+filtrare, ordinare e verificare i job di
+.BR crontab (5).
+.PP
+Per impostazione predefinita,
+.B cronlens
+legge la crontab dell'utente corrente tramite
+.BR "crontab \-l" ,
+rimuove il boilerplate ripetitivo come il caricamento di
+.IR .bash_profile ,
+le clausole iniziali
+.BI cd " dir" " &&"
+e i redirect finali dell'output suddividendoli in colonne strutturate, e mostra
+ogni job attivo in una tabella pulita con un modale di dettaglio centrato.
+.PP
+Le direttive di ambiente
+.RI ( CHIAVE=VALORE )
+definite nella crontab vengono estratte e possono essere ispezionate in un
+modale dedicato che segnala le variabili critiche per l'esecuzione come
+.BR SHELL ,
+.BR PATH ,
+.BR LD_PRELOAD
+e
+.BR BASH_ENV .
+.SH ARGOMENTI
+.TP
+.I SORGENTE
+Sorgente opzionale della crontab:
+.RS
+.TP
+.I (omessa)
+Esegue
+.B crontab \-l
+(privilegiando i percorsi di sistema
+.I /usr/bin:/bin
+con timeout di 10 secondi).
+.TP
+.I FILE
+Legge le voci della crontab da un file locale.
+.TP
+.B \-
+Legge le voci della crontab da standard input (richiede un
+.I /dev/tty
+interattivo per il controllo da tastiera).
+.RE
+.SH OPZIONI
+.TP
+.BR \-h ", " \-\-help
+Mostra il riepilogo delle opzioni da riga di comando ed esce.
+.TP
+.BR \-v ", " \-V ", " \-\-version
+Mostra la stringa di versione di
+.B cronlens
+ed esce.
+.TP
+.BI \-\-config " PERCORSO"
+Carica e salva le preferenze usando il file di configurazione INI specificato
+invece del percorso predefinito XDG o legacy.
+.TP
+.BI \-\-theme " NOME"
+Avvia con la palette colori indicata (case-insensitive).
+Palette universali a 8 colori disponibili:
+.IR Classic ,
+.IR Ocean ,
+.IR Forest ,
+.IR Sunset ,
+.IR Cyberpunk ,
+.IR Matrix ,
+.IR "Retro Amber" ,
+.IR Fire ,
+.IR Ice ,
+.IR Royal ,
+.IR Emerald ,
+.IR "High Contrast" .
+Palette estese a 256 colori (quando supportate dal terminale):
+.IR Nord ,
+.IR Dracula ,
+.IR Gruvbox ,
+.IR Solarized ,
+.IR Pastel ,
+.IR Synthwave .
+.TP
+.B \-\-raw
+Mostra i comandi grezzi senza rimuovere
+.IR .bash_profile ,
+.B cd
+o i redirect dell'output.
+.TP
+.B \-\-full\-cron
+Avvia nel layout cron a 5 campi
+.RB ( MIN ,
+.BR HOUR ,
+.BR DOM ,
+.BR MON ,
+.BR DOW ,
+.BR DIR ,
+.BR COMMAND )
+invece del layout compatto.
+.TP
+.B \-\-ascii
+Usa caratteri ASCII
+.RB ( +\-| )
+per i bordi e i separatori invece dei caratteri Unicode.
+.TP
+.B \-\-no\-color
+Avvia in modalità Bianco e Nero.
+.SH SCORCIATOIE DA TASTIERA
+.TP
+.BR Su / Giù ", " j / k
+Sposta la selezione verso l'alto o verso il basso (cambia job nel modale
+Dettagli Job; scorre le righe nel modale Variabili d'Ambiente).
+.TP
+.BR PagSu / PagGiù
+Scorre una pagina verso l'alto o verso il basso (funziona anche nei modali
+Dettagli Job e Variabili d'Ambiente).
+.TP
+.BR g " / " G
+Salta al primo o all'ultimo job visibile (oppure in cima/in fondo nei modali).
+.TP
+.BR Invio " / " Spazio
+Apre il modale centrato Dettagli Job (premere
+.BR Esc ,
+.BR Invio ,
+.BR Spazio
+o
+.B q
+per chiudere).
+.TP
+.B /
+Attiva il filtro interattivo UTF-8 su directory, comando, orario, frequenza ed
+espressione cron (premere
+.B Invio
+per mantenere il filtro,
+.B Esc
+per azzerarlo).
+.TP
+.B s
+Cicla l'ordine di ordinamento:
+.BR original " -> " time " -> " directory .
+.TP
+.B f
+Alterna tra vista compatta e vista cron a 5 campi.
+.TP
+.B r
+Alterna tra vista comandi puliti e vista comandi grezzi.
+.TP
+.BR e " / " E
+Apre il modale Variabili d'Ambiente della crontab, segnalando con
+.B [!]
+le variabili sensibili per l'esecuzione.
+.TP
+.BR b " / " B
+Attiva o disattiva la modalità Bianco e Nero (anche nel modale Dettagli Job).
+.TP
+.BR c " / " C
+Cicla i temi colore in avanti o indietro (anche nel modale Dettagli Job).
+.TP
+.BR w " / " W
+Salva atomicamente le preferenze UI correnti in
+.I config.ini
+(con permessi
+.BR 0600 ;
+i percorsi symlink vengono rifiutati).
+.TP
+.BR Ctrl+L " / " F5
+Forza il ridisegno completo dello schermo e la reinizializzazione delle coppie
+colore (utile dopo il cambio profilo su client SSH).
+.TP
+.BR q " / " Q ", " Ctrl+C
+Esce da
+.BR cronlens .
+.SH CONFIGURAZIONE
+Le preferenze vengono salvate in un file INI nella sezione
+.BR [ui] .
+L'ordine di precedenza è:
+.IR "default < config.ini < flag CLI" .
+.PP
+.RS
+.nf
+[ui]
+theme = Nord
+color = true
+borders = auto
+view = compact
+raw = false
+sort = time
+.fi
+.RE
+.PP
+Chiavi supportate:
+.TP
+.B theme
+Nome della palette colori (predefinito:
+.IR Classic ).
+.TP
+.B color
+Booleano
+.RB ( true " / " false ).
+.TP
+.B borders
+Uno tra
+.BR auto ,
+.BR ascii
+o
+.BR unicode .
+.TP
+.B view
+Uno tra
+.BR compact ,
+.BR full ,
+.BR full\-cron
+o
+.BR 5\-fields .
+.TP
+.B raw
+Booleano
+.RB ( true " / " false ).
+.TP
+.B sort
+Uno tra
+.BR original ,
+.BR time ,
+.BR directory
+o
+.BR dir .
+.SH AMBIENTE
+.TP
+.B XDG_CONFIG_HOME
+Directory base per la configurazione utente.
+Deve essere un percorso assoluto; i valori relativi vengono ignorati secondo la
+specifica XDG Base Directory.
+.TP
+.B TERM
+Determina le capacità del terminale, inclusa la disponibilità delle palette a
+256 colori.
+.TP
+.BR LC_ALL ", " LANG
+Usate per rilevare il supporto UTF-8 nella scelta automatica tra bordi Unicode
+e ASCII.
+.TP
+.B ESCDELAY
+Millisecondi di attesa di
+.B curses
+dopo la pressione di
+.B Esc
+(predefinito:
+.B 25
+se non impostata).
+.SH FILE
+.TP
+.I ~/.config/cronlens/config.ini
+File di configurazione predefinito (oppure
+.IR $XDG_CONFIG_HOME/cronlens/config.ini ).
+.TP
+.I ~/.cronlens.ini
+Percorso legacy di fallback se il file XDG non esiste.
+.SH ESEMPI
+Ispezionare la crontab dell'utente corrente:
+.PP
+.RS
+.nf
+cronlens
+.fi
+.RE
+.PP
+Ispezionare un file crontab con tema Nord e layout a 5 campi:
+.PP
+.RS
+.nf
+cronlens \-\-theme Nord \-\-full\-cron sample_crontab.txt
+.fi
+.RE
+.PP
+Passare l'output di crontab tramite standard input:
+.PP
+.RS
+.nf
+crontab \-l | cronlens \-
+.fi
+.RE
+.PP
+Verificare la versione installata:
+.PP
+.RS
+.nf
+cronlens \-\-version
+.fi
+.RE
+.SH STATO DI USCITA
+.TP
+.B 0
+Uscita normale, visualizzazione versione/aiuto, oppure nessun job attivo nella
+crontab.
+.TP
+.B 1
+Si è verificato un errore (file o configurazione esplicita mancante, output non
+su TTY, superamento del limite di dimensione input, errore o timeout di
+.BR "crontab \-l" ,
+oppure errore di inizializzazione
+.BR curses ).
+.SH AUTORE
+Scritto da Carmelo Gargano (melo70).
+.SH LICENZA
+Rilasciato sotto licenza GNU General Public License v3.0 o successiva
+(GPL-3.0-or-later).
+.SH VEDERE ANCHE
+.BR crontab (1),
+.BR crontab (5),
+.BR cron (8)

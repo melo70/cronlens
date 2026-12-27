@@ -59,3 +59,4 @@ py-modules = ["cronlens"]
 
 [tool.setuptools.data-files]
 "share/man/man1" = ["man/cronlens.1"]
+"share/man/it/man1" = ["man/it/cronlens.1"]

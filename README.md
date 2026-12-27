@@ -219,7 +219,8 @@ For the incremental improvement checklist and planned features:
 
 For offline Unix/Linux reference:
 
-* **Manual page**: [`man/cronlens.1`](https://github.com/melo70/cronlens/blob/main/man/cronlens.1) (`man ./man/cronlens.1`)
+* **English**: [`man/cronlens.1`](https://github.com/melo70/cronlens/blob/main/man/cronlens.1) (`man ./man/cronlens.1`)
+* **Italiano**: [`man/it/cronlens.1`](https://github.com/melo70/cronlens/blob/main/man/it/cronlens.1) (`man ./man/it/cronlens.1`)
 
 ---
 

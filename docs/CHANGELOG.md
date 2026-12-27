@@ -6,6 +6,7 @@ All notable changes to **cronlens** (formerly `cron_pretty_curses`) are document
 
 ### Added
 - **CLI Version Flag (`-v` / `-V` / `--version`)**: Added `__version__` inside `cronlens.py` and `-v`, `-V`, `--version` flags to inspect the installed version directly in production environments (including standalone single-file installs) without requiring a TTY.
+- **Italian Unix Manual Page (`man/it/cronlens.1`)**: Added a localized Italian section-1 man page installed to `share/man/it/man1/cronlens.1` (automatically selected under `LANG=it_IT.UTF-8` or `man -L it cronlens`).
 
 ## [v1.2.0] - 2026-12-27
 

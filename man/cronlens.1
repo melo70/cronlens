@@ -1,4 +1,4 @@
-.TH CRONLENS 1 "December 2026" "cronlens 1.2" "User Commands"
+.TH CRONLENS 1 "December 2026" "cronlens 1.2.1" "User Commands"
 .SH NAME
 cronlens \- minimal, read-only curses TUI viewer for crontab
 .SH SYNOPSIS
@@ -138,8 +138,8 @@ or
 to close).
 .TP
 .B /
-Enter interactive UTF-8 filter mode across directory, command, time, and
-frequency (press
+Enter interactive UTF-8 filter mode across directory, command, time,
+frequency, and cron expression (press
 .B Enter
 to keep the filter,
 .B Esc
@@ -248,6 +248,15 @@ Determines terminal capabilities, including 256-color palette availability.
 .TP
 .BR LC_ALL ", " LANG
 Used to detect UTF-8 support for automatic Unicode vs.\& ASCII border selection.
+.TP
+.B ESCDELAY
+Milliseconds
+.B curses
+waits after pressing
+.B Esc
+(defaults to
+.B 25
+if unset).
 .SH FILES
 .TP
 .I ~/.config/cronlens/config.ini
