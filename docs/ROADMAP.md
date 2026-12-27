@@ -23,6 +23,7 @@ This document tracks the incremental plan of bugfixes, hardening, and new featur
 | **7** | `v1.6.0` | Local backup, Git-free versioning & recovery of production jobs (CLI + TUI) | Production / Disaster Recovery | **Completed** |
 | **8** | `v1.7.0` | User activity, backup & recovery audit logging (CLI + TUI) | Audit / Traceability | **Completed** |
 | **9** | `v1.8.0` | TUI mouse support (left-click selection, theme picker & scroll) | TUI usability | Pending |
+| **10** | `v1.9.0` | Interactive Help menu with detail view & practical examples | Usability / In-app docs | Pending |
 
 > **Versioning policy ([SemVer](https://semver.org/)):** `PATCH` (`1.2.x`) for bugfixes, hardening, performance, and minor operational additions (`v1.2.1`: `-v`/`--version` and Italian man page); `MINOR` (`1.x.0`) for each new block of backwards-compatible features. *(Items 7 and 8 are tightly coupled: audit logging may be implemented ahead of or shipped alongside backup/recovery.)*
 
@@ -166,3 +167,19 @@ Native mouse pointing support via `curses.mousemask` / `curses.KEY_MOUSE` (zero 
   - Mouse wheel: scroll the main table and scroll vertically inside detail, environment (`e`), help (`?`), backup, and audit log modals.
   - Click outside an open modal frame: close the modal.
 - [ ] **Unit tests:** coordinate `(x, y)` hit-testing for the main table, theme picker, and outside-frame clicks, plus safe `curses.getmouse()` error handling.
+
+---
+
+## Item 10 — Interactive Help Menu with Detail View & Examples (`v1.9.0`)
+
+Upgrades the Help modal (`?` / `h`) from a static reference list into an interactive in-app guide usable directly on production servers without leaving the TUI.
+
+- [ ] **Cursor-navigable Help list:**
+  - Highlight the focused shortcut/topic row inside the Help modal (`↑`/`↓`, `j`/`k`, `PgUp`/`PgDn`, `g`/`G`, plus left-click/double-click mouse selection).
+  - Display clear footer guidance (`Enter: details & examples  Esc/q/?: close`).
+- [ ] **Descriptive detail sub-window with practical examples (`Enter` / `Space`):**
+  - Pressing `Enter` or `Space` on any Help entry opens a scrollable detail pane containing:
+    - an extended explanation of the feature, related shortcuts, and corresponding CLI flags / `config.ini` keys;
+    - **2–3 practical examples** (e.g., live filter queries with `/`, backup/diff/recovery workflow with `v`, interpreting `env: N!` with `e`, toggling views `f`/`r`, saving preferences with `w`).
+  - `Esc`, `Backspace`, or `q` returns to the Help list preserving the selected entry (while `?` closes the Help modal).
+- [ ] **Unit tests:** cursor navigation, list ↔ detail transitions, detail scrolling, and validation that every Help item provides both an extended description and examples.

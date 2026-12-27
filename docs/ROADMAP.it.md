@@ -23,6 +23,7 @@ Questo documento traccia il piano incrementale di bugfix, hardening e nuove funz
 | **7** | `v1.6.0` | Backup, versioning locale (senza Git) e recovery dei job (CLI + TUI) | Produzione / Disaster Recovery | **Completato** |
 | **8** | `v1.7.0` | Audit logging delle operazioni utente, backup e recovery (CLI + TUI) | Audit / Tracciabilità | **Completato** |
 | **9** | `v1.8.0` | Supporto mouse nella TUI (click sinistro, selezione temi e scroll) | Usabilità TUI | Da fare |
+| **10** | `v1.9.0` | Help interattivo navigabile con finestra descrittiva ed esempi | Usabilità / Documentazione in-app | Da fare |
 
 > **Convenzione di versioning ([SemVer](https://semver.org/)):** `PATCH` (`1.2.x`) per bugfix, hardening, prestazioni e opzioni di servizio minori (`v1.2.1`: `-v`/`--version` e man page italiana); `MINOR` (`1.x.0`) per ogni nuovo blocco di funzionalità retrocompatibili. *(I punti 7 e 8 sono strettamente correlati: l'audit logging può essere anticipato o rilasciato insieme a backup/recovery.)*
 
@@ -166,3 +167,19 @@ Supporto nativo al puntamento tramite mouse via `curses.mousemask` / `curses.KEY
   - Rotellina del mouse: scorrimento della tabella principale e scorrimento verticale nei modali dettaglio, ambiente (`e`), aiuto (`?`), backup e audit log.
   - Click fuori dal riquadro di un modale aperto: chiude il modale.
 - [ ] **Test unitari:** test di mapping coordinate `(x, y)` per tabella principale, modale temi e click fuori dai bordi, oltre a gestione sicura di `curses.getmouse()` in caso di `curses.error`.
+
+---
+
+## Punto 10 — Help interattivo con finestra descrittiva ed esempi (`v1.9.0`)
+
+Evoluzione del modale di aiuto (`?` / `h`) da semplice elenco statico a guida interattiva consultabile direttamente in produzione senza uscire dalla TUI.
+
+- [ ] **Lista Help navigabile con cursore:**
+  - Evidenziare la voce corrente nel modale Help (`↑`/`↓`, `j`/`k`, `PgUp`/`PgDn`, `g`/`G`, più click sinistro/doppio click col mouse).
+  - Indicazione chiara nel footer (`Enter: details & examples  Esc/q/?: close`).
+- [ ] **Sotto-finestra descrittiva con esempi pratici (`Enter` / `Space`):**
+  - Premendo `Invio` o `Spazio` su una voce dell'Help, aprire una vista di dettaglio scrollabile dedicata che mostra:
+    - descrizione estesa della funzionalità, scorciatoie correlate ed eventuali flag CLI/chiavi `config.ini` collegati;
+    - **2–3 esempi pratici** pronti all'uso (es. filtri con `/`, uso di backup/diff/restore con `v`, interpretazione di `env: N!` con `e`, viste `f`/`r`, salvataggio preferenze con `w`).
+  - `Esc`, `Backspace` o `q` riportano all'elenco principale dell'Help preservando la voce selezionata (mentre `?` chiude l'intero Help).
+- [ ] **Test unitari:** test su spostamento cursore, transizione lista → dettaglio → lista, scroll della scheda descrittiva e verifica che ogni voce dell'Help includa descrizione estesa ed esempi.
