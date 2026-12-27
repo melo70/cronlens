@@ -22,6 +22,7 @@ Questo documento traccia il piano incrementale di bugfix, hardening e nuove funz
 | **6** | `v1.5.0` | Schedule leggibile e calcolo prossima esecuzione (`Next run`) | Miglioramento dominio | Da fare |
 | **7** | `v1.6.0` | Backup, versioning locale (senza Git) e recovery dei job (CLI + TUI) | Produzione / Disaster Recovery | Da fare |
 | **8** | `v1.7.0` | Audit logging delle operazioni utente, backup e recovery (CLI + TUI) | Audit / Tracciabilità | Da fare |
+| **9** | `v1.8.0` | Supporto mouse nella TUI (click sinistro, selezione temi e scroll) | Usabilità TUI | Da fare |
 
 > **Convenzione di versioning ([SemVer](https://semver.org/)):** `PATCH` (`1.2.x`) per bugfix, hardening, prestazioni e opzioni di servizio minori (`v1.2.1`: `-v`/`--version` e man page italiana); `MINOR` (`1.x.0`) per ogni nuovo blocco di funzionalità retrocompatibili. *(I punti 7 e 8 sono strettamente correlati: l'audit logging può essere anticipato o rilasciato insieme a backup/recovery.)*
 
@@ -151,3 +152,21 @@ Tracciamento persistente e verificabile di tutte le attività svolte dall'utente
   - CLI: `--log` / `--show-log [--tail N]` per visualizzare rapidamente gli ultimi eventi di audit a terminale.
   - TUI: modale scrollabile in sola lettura per consultare il log delle operazioni direttamente dall'interfaccia.
 - [ ] **Test unitari:** test su formato record, sanitizzazione newline/caratteri di controllo, permessi `0600`, rifiuto symlink, rotazione del file e tracciamento end-to-end di backup e restore.
+
+---
+
+## Punto 9 — Supporto mouse nella TUI (`v1.8.0`)
+
+Supporto nativo al puntamento tramite mouse via `curses.mousemask` / `curses.KEY_MOUSE` (zero dipendenze, con degradazione sicura sui terminali che non lo supportano).
+
+- [ ] **Abilitazione sicura e configurabile:**
+  - Attivazione automatica di `curses.mousemask(...)` all'avvio della TUI (catturando eventuali errori sui terminali legacy).
+  - Opzione `mouse = true|false` in `config.ini` e flag CLI `--no-mouse` / `--mouse` per disabilitare rapidamente la cattura mouse quando si preferisce la selezione testo nativa del terminale (es. copia/incolla SSH senza `Shift`).
+- [ ] **Selettore temi (`t` / `T`) e menu interattivi:**
+  - Click sinistro su una voce del menu temi: seleziona e applica subito l'anteprima live; doppio click (o secondo click sulla voce già evidenziata): conferma e chiude il modale.
+  - Rotellina del mouse: scorrimento su/giù nella lista; click esterno al riquadro del modale: annulla e chiude.
+- [ ] **Tabella principale e modali:**
+  - Click sinistro su una riga job: sposta la selezione; doppio click sinistro: apre il modale Dettagli Job.
+  - Rotellina del mouse: scorrimento della tabella principale e scorrimento verticale nei modali dettaglio, ambiente (`e`), aiuto (`?`), backup e audit log.
+  - Click fuori dal riquadro di un modale aperto: chiude il modale.
+- [ ] **Test unitari:** test di mapping coordinate `(x, y)` per tabella principale, modale temi e click fuori dai bordi, oltre a gestione sicura di `curses.getmouse()` in caso di `curses.error`.

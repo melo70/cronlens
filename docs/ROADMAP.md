@@ -22,6 +22,7 @@ This document tracks the incremental plan of bugfixes, hardening, and new featur
 | **6** | `v1.5.0` | Human-readable schedule & next-run calculation (`Next run`) | Domain enhancement | Pending |
 | **7** | `v1.6.0` | Local backup, Git-free versioning & recovery of production jobs (CLI + TUI) | Production / Disaster Recovery | Pending |
 | **8** | `v1.7.0` | User activity, backup & recovery audit logging (CLI + TUI) | Audit / Traceability | Pending |
+| **9** | `v1.8.0` | TUI mouse support (left-click selection, theme picker & scroll) | TUI usability | Pending |
 
 > **Versioning policy ([SemVer](https://semver.org/)):** `PATCH` (`1.2.x`) for bugfixes, hardening, performance, and minor operational additions (`v1.2.1`: `-v`/`--version` and Italian man page); `MINOR` (`1.x.0`) for each new block of backwards-compatible features. *(Items 7 and 8 are tightly coupled: audit logging may be implemented ahead of or shipped alongside backup/recovery.)*
 
@@ -151,3 +152,21 @@ Persistent, verifiable audit trail of all user operations, with primary focus on
   - CLI: `--log` / `--show-log [--tail N]` to inspect recent audit entries directly in the terminal.
   - TUI: read-only scrollable modal to review the user activity and recovery log inside the interface.
 - [ ] **Unit tests:** record format, control-char/newline sanitization, `0600` permissions, symlink rejection, log rotation, and end-to-end backup/restore log verification.
+
+---
+
+## Item 9 — TUI Mouse Support (`v1.8.0`)
+
+Native mouse pointing support via `curses.mousemask` / `curses.KEY_MOUSE` (zero dependencies, graceful fallback on terminals without mouse reporting).
+
+- [ ] **Safe, configurable activation:**
+  - Automatically enable `curses.mousemask(...)` on TUI startup (catching errors on legacy terminals).
+  - Add `mouse = true|false` in `config.ini` and `--no-mouse` / `--mouse` CLI flags so users can disable mouse capture whenever they prefer native terminal text selection (e.g., copy/paste over SSH without holding `Shift`).
+- [ ] **Theme picker (`t` / `T`) & interactive menus:**
+  - Left-click on a theme entry: select and trigger live preview immediately; double-click (or second click on the already-highlighted item): confirm and close the modal.
+  - Mouse wheel: scroll the theme list; click outside the modal frame: cancel and close.
+- [ ] **Main table & modals:**
+  - Left-click on a job row: move selection; double-click: open the Job Details modal.
+  - Mouse wheel: scroll the main table and scroll vertically inside detail, environment (`e`), help (`?`), backup, and audit log modals.
+  - Click outside an open modal frame: close the modal.
+- [ ] **Unit tests:** coordinate `(x, y)` hit-testing for the main table, theme picker, and outside-frame clicks, plus safe `curses.getmouse()` error handling.
