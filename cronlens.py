@@ -77,7 +77,7 @@ import textwrap
 import threading
 from dataclasses import dataclass
 
-__version__ = "1.7.0"
+__version__ = "1.8.0"
 
 
 # ---------------------------------------------------------------------------
@@ -232,6 +232,7 @@ class AppConfig:
     full_cron: bool = False
     raw: bool = False
     sort: str = "original"  # original | time | directory
+    mouse: bool = True
     config_path: str = ""
     backup_dir: str = ""
     backup_keep: int = 50
@@ -522,6 +523,11 @@ class ConfigStore:
             if sort_val in cls.SORT_ALIASES:
                 cfg.sort = cls.SORT_ALIASES[sort_val]
 
+            try:
+                cfg.mouse = ui.getboolean("mouse", fallback=cfg.mouse)
+            except ValueError:
+                pass
+
         if parser.has_section("backup"):
             bk = parser["backup"]
             bk_dir = bk.get("dir", fallback="").strip()
@@ -563,6 +569,7 @@ class ConfigStore:
         color_out = "true" if config.color else "false"
         raw_out = "true" if config.raw else "false"
         borders_out = config.borders if config.borders in cls.VALID_BORDERS else "auto"
+        mouse_out = "true" if config.mouse else "false"
 
         base = (
             "# cronlens configuration file\n"
@@ -579,7 +586,9 @@ class ConfigStore:
             "# Show uncleaned raw commands on startup (true / false)\n"
             f"raw = {raw_out}\n\n"
             "# Initial sort order: original | time | directory\n"
-            f"sort = {sort_out}\n"
+            f"sort = {sort_out}\n\n"
+            "# Enable mouse click & wheel support in TUI (true / false)\n"
+            f"mouse = {mouse_out}\n"
         )
         if config.backup_dir or config.backup_keep != 50:
             base += "\n[backup]\n"
@@ -2634,6 +2643,8 @@ class ThemeManager:
 class CursesRenderer:
     """Stateless curses drawing primitives for tables, boxes, and modal windows."""
 
+    last_modal_rect: tuple[int, int, int, int] | None = None
+
     @staticmethod
     def safe_addnstr(
         win: curses.window,
@@ -2836,6 +2847,7 @@ class CursesRenderer:
         modal_h = min(desired_h, max_y - 2)
         start_y = max(0, (max_y - modal_h) // 2)
         start_x = max(0, (max_x - modal_w) // 2)
+        cls.last_modal_rect = (start_y, start_x, modal_h, modal_w)
 
         total_lines = len(rendered_lines)
         max_content_rows = max(1, modal_h - 5)
@@ -2938,6 +2950,7 @@ class CursesRenderer:
         modal_h = min(desired_h, max_y - 2)
         start_y = max(0, (max_y - modal_h) // 2)
         start_x = max(0, (max_x - modal_w) // 2)
+        cls.last_modal_rect = (start_y, start_x, modal_h, modal_w)
 
         total_lines = len(rendered_lines)
         max_content_rows = max(1, modal_h - 5)
@@ -3018,6 +3031,7 @@ class CursesRenderer:
         modal_h = min(desired_h, max_y - 2)
         start_y = max(0, (max_y - modal_h) // 2)
         start_x = max(0, (max_x - modal_w) // 2)
+        cls.last_modal_rect = (start_y, start_x, modal_h, modal_w)
 
         max_content_rows = max(1, modal_h - 5)
         max_scroll = max(0, total_lines - max_content_rows)
@@ -3129,6 +3143,7 @@ class CursesRenderer:
             ("w / W", "Save current preferences to config.ini"),
             ("Ctrl+L / F5", "Force full screen redraw & color reinit"),
             ("? / h", "Show / close this keyboard shortcuts help"),
+            ("Mouse", "Click row/theme/backup, double-click details/apply, wheel scroll"),
             ("q / Ctrl+C", "Quit cronlens"),
         ]
 
@@ -3151,6 +3166,7 @@ class CursesRenderer:
         modal_h = min(desired_h, max_y - 2)
         start_y = max(0, (max_y - modal_h) // 2)
         start_x = max(0, (max_x - modal_w) // 2)
+        cls.last_modal_rect = (start_y, start_x, modal_h, modal_w)
 
         max_content_rows = max(1, modal_h - 5)
         max_scroll = max(0, total_lines - max_content_rows)
@@ -3232,6 +3248,7 @@ class CursesRenderer:
             modal_h = min(desired_h, max_y - 2)
             start_y = max(0, (max_y - modal_h) // 2)
             start_x = max(0, (max_x - modal_w) // 2)
+            cls.last_modal_rect = (start_y, start_x, modal_h, modal_w)
             max_content_rows = max(1, modal_h - 5)
             max_scroll = max(0, total_lines - max_content_rows)
             clamped_offset = max(0, min(scroll_offset, max_scroll))
@@ -3299,6 +3316,7 @@ class CursesRenderer:
         modal_h = min(desired_h, max_y - 2)
         start_y = max(0, (max_y - modal_h) // 2)
         start_x = max(0, (max_x - modal_w) // 2)
+        cls.last_modal_rect = (start_y, start_x, modal_h, modal_w)
 
         max_content_rows = max(1, modal_h - 5 - extra_banner)
         max_scroll = max(0, total_lines - max_content_rows)
@@ -3461,6 +3479,7 @@ class CursesRenderer:
         modal_h = min(desired_h, max_y - 2)
         start_y = max(0, (max_y - modal_h) // 2)
         start_x = max(0, (max_x - modal_w) // 2)
+        cls.last_modal_rect = (start_y, start_x, modal_h, modal_w)
 
         max_content_rows = max(1, modal_h - 5)
         max_scroll = max(0, total_lines - max_content_rows)
@@ -3569,6 +3588,7 @@ class CronLensApp:
         self.ascii_mode = ascii_mode
         self.full_cron = config.full_cron
         self.raw_mode = config.raw
+        self.mouse_enabled = config.mouse
         self.sort_idx = self.SORT_INIT_MAP.get(config.sort, 0)
         self.theme_manager = ThemeManager(
             initial_theme=config.theme,
@@ -3611,6 +3631,8 @@ class CronLensApp:
         self.log_modal_offset = 0
         self.log_modal_max_scroll = 0
         self.log_modal_page = 1
+        self._table_list_top = 4
+        self._active_modal_rect: tuple[int, int, int, int] | None = None
         self.selected = 0
         self.offset = 0
         self.status_msg = ""
@@ -3631,6 +3653,7 @@ class CronLensApp:
         except curses.error:
             pass
         stdscr.keypad(True)
+        self._init_mouse()
         self.theme_manager.init_curses_colors()
 
         while True:
@@ -3660,6 +3683,9 @@ class CronLensApp:
                 break
             if key in (curses.KEY_RESIZE, 12, curses.KEY_F5):
                 self._handle_resize_or_redraw(stdscr, key)
+                continue
+            if key == getattr(curses, "KEY_MOUSE", -999):
+                self._handle_mouse(len(visible), list_height)
                 continue
             if self.show_help_modal:
                 self._handle_help_modal_key(key)
@@ -3776,6 +3802,8 @@ class CronLensApp:
         footer_y = max_y - 1
         list_top = table_top + 2
         list_height = max(1, footer_y - list_top)
+        self._table_list_top = list_top
+        CursesRenderer.last_modal_rect = None
 
         if self.selected < self.offset:
             self.offset = self.selected
@@ -3899,6 +3927,7 @@ class CronLensApp:
                 )
             )
 
+        self._active_modal_rect = CursesRenderer.last_modal_rect
         return list_height
 
     def _render_footer(
@@ -3953,6 +3982,206 @@ class CronLensApp:
                 return curses.KEY_BACKSPACE
             return ch
         return ch
+
+    def _init_mouse(self) -> None:
+        """Enables safe curses mouse click & wheel reporting when enabled."""
+        if not self.mouse_enabled:
+            return
+        mousemask_fn = getattr(curses, "mousemask", None)
+        if not callable(mousemask_fn):
+            return
+        mask = (
+            getattr(curses, "BUTTON1_CLICKED", 0)
+            | getattr(curses, "BUTTON1_DOUBLE_CLICKED", 0)
+            | getattr(curses, "BUTTON4_PRESSED", 0x10000)
+            | getattr(curses, "BUTTON5_PRESSED", 0x200000)
+        )
+        if not mask:
+            return
+        try:
+            mousemask_fn(mask)
+            mouseinterval_fn = getattr(curses, "mouseinterval", None)
+            if callable(mouseinterval_fn):
+                mouseinterval_fn(200)
+        except curses.error:
+            pass
+
+    @staticmethod
+    def _point_in_rect(
+        mx: int, my: int, rect: tuple[int, int, int, int] | None
+    ) -> bool:
+        if rect is None:
+            return False
+        sy, sx, mh, mw = rect
+        return sy <= my < sy + mh and sx <= mx < sx + mw
+
+    def _handle_mouse(self, visible_count: int, list_height: int) -> None:
+        if not self.mouse_enabled:
+            return
+        getmouse_fn = getattr(curses, "getmouse", None)
+        if not callable(getmouse_fn):
+            return
+        try:
+            _id, mx, my, _mz, bstate = getmouse_fn()
+        except curses.error:
+            return
+        self._handle_mouse_event(mx, my, bstate, visible_count, list_height)
+
+    def _handle_mouse_event(
+        self,
+        mx: int,
+        my: int,
+        bstate: int,
+        visible_count: int,
+        list_height: int,
+    ) -> None:
+        wheel_up = bool(bstate & getattr(curses, "BUTTON4_PRESSED", 0x10000))
+        wheel_down = bool(bstate & getattr(curses, "BUTTON5_PRESSED", 0x200000))
+        double_click = bool(bstate & getattr(curses, "BUTTON1_DOUBLE_CLICKED", 0))
+        left_click = bool(
+            bstate
+            & (
+                getattr(curses, "BUTTON1_CLICKED", 0)
+                | getattr(curses, "BUTTON1_PRESSED", 0)
+            )
+        ) or double_click
+
+        if wheel_up or wheel_down:
+            step = -1 if wheel_up else 1
+            scroll_step = -3 if wheel_up else 3
+            if self.show_help_modal:
+                self.help_modal_offset = max(
+                    0, min(self.help_modal_max_scroll, self.help_modal_offset + scroll_step)
+                )
+            elif self.show_log_modal:
+                self.log_modal_offset = max(
+                    0, min(self.log_modal_max_scroll, self.log_modal_offset + scroll_step)
+                )
+            elif self.show_backup_modal:
+                if self.backup_modal_view == "diff":
+                    self.backup_modal_offset = max(
+                        0, min(self.backup_modal_max_scroll, self.backup_modal_offset + scroll_step)
+                    )
+                elif self.backup_records:
+                    self.backup_modal_cursor = max(
+                        0, min(len(self.backup_records) - 1, self.backup_modal_cursor + step)
+                    )
+            elif self.show_theme_modal:
+                pal_count = len(self.theme_manager.palettes)
+                if pal_count:
+                    self.theme_modal_cursor = max(
+                        0, min(pal_count - 1, self.theme_modal_cursor + step)
+                    )
+                    self.theme_manager.color_enabled = True
+                    self.theme_manager.palette_idx = self.theme_modal_cursor
+            elif self.show_env_modal:
+                self.env_modal_offset = max(
+                    0, min(self.env_modal_max_scroll, self.env_modal_offset + scroll_step)
+                )
+            elif self.show_modal:
+                if self.detail_modal_max_scroll > 0:
+                    self.detail_modal_offset = max(
+                        0, min(self.detail_modal_max_scroll, self.detail_modal_offset + scroll_step)
+                    )
+                elif visible_count:
+                    self.selected = max(0, min(visible_count - 1, self.selected + step))
+                    self.detail_modal_offset = 0
+            elif visible_count:
+                self.selected = max(0, min(visible_count - 1, self.selected + step))
+            return
+
+        if not left_click:
+            return
+
+        rect = self._active_modal_rect
+
+        # Active modals: clicking outside the frame closes/cancels
+        if self.show_help_modal:
+            if not self._point_in_rect(mx, my, rect):
+                self.show_help_modal = False
+                self.help_modal_offset = 0
+            return
+
+        if self.show_log_modal:
+            if not self._point_in_rect(mx, my, rect):
+                self.show_log_modal = False
+                self.log_modal_offset = 0
+            return
+
+        if self.show_env_modal:
+            if not self._point_in_rect(mx, my, rect):
+                self.show_env_modal = False
+                self.env_modal_offset = 0
+            return
+
+        if self.show_modal:
+            if not self._point_in_rect(mx, my, rect):
+                self.show_modal = False
+                self.detail_modal_offset = 0
+            return
+
+        if self.show_theme_modal:
+            if not self._point_in_rect(mx, my, rect):
+                self.theme_manager.palette_idx = self._theme_orig_idx
+                self.theme_manager.color_enabled = self._theme_orig_color
+                self.show_theme_modal = False
+                self.theme_modal_offset = 0
+                return
+            assert rect is not None
+            sy, sx, _mh, mw = rect
+            if sx + 1 <= mx < sx + mw - 1:
+                row_rel = my - (sy + 2)
+                if 0 <= row_rel < self.theme_modal_page:
+                    clicked_idx = self.theme_modal_offset + row_rel
+                    if 0 <= clicked_idx < len(self.theme_manager.palettes):
+                        if double_click or clicked_idx == self.theme_modal_cursor:
+                            self.theme_modal_cursor = clicked_idx
+                            self.theme_manager.color_enabled = True
+                            self.theme_manager.palette_idx = clicked_idx
+                            self.show_theme_modal = False
+                            self.theme_modal_offset = 0
+                        else:
+                            self.theme_modal_cursor = clicked_idx
+                            self.theme_manager.color_enabled = True
+                            self.theme_manager.palette_idx = clicked_idx
+            return
+
+        if self.show_backup_modal:
+            if not self._point_in_rect(mx, my, rect):
+                if self.backup_modal_view == "diff":
+                    self.backup_modal_view = "list"
+                    self.backup_modal_offset = 0
+                else:
+                    self.backup_confirm_restore_id = ""
+                    self.show_backup_modal = False
+                    self.backup_modal_offset = 0
+                return
+            if self.backup_modal_view == "list" and rect is not None:
+                sy, sx, _mh, mw = rect
+                if sx + 1 <= mx < sx + mw - 1:
+                    row_rel = my - (sy + 2)
+                    if 0 <= row_rel < self.backup_modal_page:
+                        clicked_idx = self.backup_modal_offset + row_rel
+                        if 0 <= clicked_idx < len(self.backup_records):
+                            self.backup_confirm_restore_id = ""
+                            if double_click or clicked_idx == self.backup_modal_cursor:
+                                self.backup_modal_cursor = clicked_idx
+                                self._handle_backup_modal_key("d")
+                            else:
+                                self.backup_modal_cursor = clicked_idx
+            return
+
+        # Main table row selection / double-click opens Job Details modal
+        if self.filtering or not visible_count:
+            return
+        row_rel = my - self._table_list_top
+        if 0 <= row_rel < list_height:
+            clicked_idx = self.offset + row_rel
+            if 0 <= clicked_idx < visible_count:
+                self.selected = clicked_idx
+                if double_click:
+                    self.detail_modal_offset = 0
+                    self.show_modal = True
 
     def _handle_resize_or_redraw(
         self,
@@ -4427,6 +4656,7 @@ class CronLensApp:
             full_cron=self.full_cron,
             raw=self.raw_mode,
             sort=self.SORT_MODES[self.sort_idx],
+            mouse=self.mouse_enabled,
             config_path=self.config_path,
             backup_dir=(
                 self.backup_dir
@@ -4577,6 +4807,20 @@ def main() -> None:
         choices=("original", "time", "directory", "dir"),
         default=None,
         help="Initial sort order (overrides sort in config.ini)",
+    )
+    mouse_group = parser.add_mutually_exclusive_group()
+    mouse_group.add_argument(
+        "--no-mouse",
+        dest="mouse",
+        action="store_false",
+        default=None,
+        help="Disable TUI mouse click/wheel capture (keeps native terminal text selection)",
+    )
+    mouse_group.add_argument(
+        "--mouse",
+        dest="mouse",
+        action="store_true",
+        help="Force TUI mouse support on (overrides mouse = false in config.ini)",
     )
     parser.add_argument(
         "--json",
@@ -4993,6 +5237,7 @@ def main() -> None:
         full_cron=cfg.full_cron if args.full_cron is None else args.full_cron,
         raw=cfg.raw if args.raw is None else args.raw,
         sort=effective_sort,
+        mouse=cfg.mouse if args.mouse is None else args.mouse,
         config_path=cfg.config_path,
         backup_dir=effective_backup_dir,
         backup_keep=effective_backup_keep,

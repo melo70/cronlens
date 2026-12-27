@@ -2,6 +2,15 @@
 
 All notable changes to **cronlens** (formerly `cron_pretty_curses`) are documented in this file.
 
+## [v1.8.0] - 2026-12-27
+
+### Added
+- **TUI Mouse Support (`curses.mousemask` / `KEY_MOUSE`)**:
+  - **Main table:** left-click selects a job row, double-click opens the Job Details modal, and mouse wheel scrolls up/down.
+  - **Theme picker (`t` / `T`):** left-click selects and live-previews a palette, double-click (or second click on the highlighted entry) applies and closes, mouse wheel scrolls/previews, and clicking outside cancels and restores the previous theme.
+  - **Backups modal (`v` / `V`) & all other modals:** left-click selects snapshots, double-click (or second click) opens colored diff view, mouse wheel scrolls content across all modals (`detail`, `env`, `help`, `backup`, `log`), and clicking outside closes/backs out cleanly.
+- **Configurable Mouse Capture (`--no-mouse` / `--mouse` & `config.ini`)**: Added `mouse = true|false` under `[ui]` in `config.ini` and mutually exclusive `--no-mouse` / `--mouse` CLI flags so users can disable mouse capture when native terminal text selection is preferred.
+
 ## [v1.7.0] - 2026-12-27
 
 ### Added

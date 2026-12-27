@@ -3,7 +3,7 @@
 *Language: **English** · [Italiano](./ROADMAP.it.md)*
 
 **Last updated:** 2026-12-27  
-**Baseline version:** `v1.7.0`  
+**Baseline version:** `v1.8.0`  
 **Related documents:** [Code Review (`CODE_REVIEW.md`)](./CODE_REVIEW.md) · [Security Audit (`SECURITY_AUDIT.md`)](./SECURITY_AUDIT.md) · [Code Guide (`code-guide-cronlens.md`)](./code-guide-cronlens.md)
 
 This document tracks the incremental plan of bugfixes, hardening, and new features for `cronlens`, preserving the project's core constraints (*single-file*, *zero-dependency*, *read-only* by default, Python 3.7+).
@@ -22,7 +22,7 @@ This document tracks the incremental plan of bugfixes, hardening, and new featur
 | **6** | `v1.5.0` | Human-readable schedule & next-run calculation (`Next run`) | Domain enhancement | **Completed** |
 | **7** | `v1.6.0` | Local backup, Git-free versioning & recovery of production jobs (CLI + TUI) | Production / Disaster Recovery | **Completed** |
 | **8** | `v1.7.0` | User activity, backup & recovery audit logging (CLI + TUI) | Audit / Traceability | **Completed** |
-| **9** | `v1.8.0` | TUI mouse support (left-click selection, theme picker & scroll) | TUI usability | Pending |
+| **9** | `v1.8.0` | TUI mouse support (left-click selection, theme picker & scroll) | TUI usability | **Completed** |
 | **10** | `v1.9.0` | Interactive Help menu with detail view & practical examples | Usability / In-app docs | Pending |
 
 > **Versioning policy ([SemVer](https://semver.org/)):** `PATCH` (`1.2.x`) for bugfixes, hardening, performance, and minor operational additions (`v1.2.1`: `-v`/`--version` and Italian man page); `MINOR` (`1.x.0`) for each new block of backwards-compatible features. *(Items 7 and 8 are tightly coupled: audit logging may be implemented ahead of or shipped alongside backup/recovery.)*
@@ -152,21 +152,19 @@ Persistent, verifiable audit trail of all user operations, with primary focus on
 
 ---
 
-## Item 9 — TUI Mouse Support (`v1.8.0`)
+## Item 9 — TUI Mouse Support (`v1.8.0`) ✅ *(Completed)*
 
 Native mouse pointing support via `curses.mousemask` / `curses.KEY_MOUSE` (zero dependencies, graceful fallback on terminals without mouse reporting).
 
-- [ ] **Safe, configurable activation:**
-  - Automatically enable `curses.mousemask(...)` on TUI startup (catching errors on legacy terminals).
-  - Add `mouse = true|false` in `config.ini` and `--no-mouse` / `--mouse` CLI flags so users can disable mouse capture whenever they prefer native terminal text selection (e.g., copy/paste over SSH without holding `Shift`).
-- [ ] **Theme picker (`t` / `T`) & interactive menus:**
-  - Left-click on a theme entry: select and trigger live preview immediately; double-click (or second click on the already-highlighted item): confirm and close the modal.
-  - Mouse wheel: scroll the theme list; click outside the modal frame: cancel and close.
-- [ ] **Main table & modals:**
-  - Left-click on a job row: move selection; double-click: open the Job Details modal.
-  - Mouse wheel: scroll the main table and scroll vertically inside detail, environment (`e`), help (`?`), backup, and audit log modals.
-  - Click outside an open modal frame: close the modal.
-- [ ] **Unit tests:** coordinate `(x, y)` hit-testing for the main table, theme picker, and outside-frame clicks, plus safe `curses.getmouse()` error handling.
+- [x] **Safe, configurable activation:**
+  - Automatic `curses.mousemask(...)` + `mouseinterval(200)` setup in `CronLensApp._init_mouse()` (safely catching `curses.error` on legacy terminals).
+  - Added `mouse = true|false` under `[ui]` in `config.ini` and mutually exclusive `--no-mouse` / `--mouse` CLI flags when native terminal text selection is preferred.
+- [x] **Theme picker (`t` / `T`) & Backups modal (`v` / `V`):**
+  - Left-click on a theme selects and live-previews immediately; double-click (or second click on the highlighted item) confirms and closes; mouse wheel scrolls/previews; clicking outside cancels and restores the previous theme.
+  - In Backups modal: left-click selects a snapshot, double-click (or second click) opens colored diff view, clicking outside returns to the list or closes.
+- [x] **Main table & modals:**
+  - Left-click on a job row moves selection; double-click opens Job Details; mouse wheel scrolls the table and all modals (`detail`, `env`, `help`, `backup`, `log`); clicking outside closes open modals.
+- [x] **Unit tests:** added `test_v180_mouse_main_table_click_double_click_and_wheel`, `test_v180_mouse_theme_picker_click_preview_apply_and_cancel`, and `test_v180_mouse_backup_modal_and_config_cli_flags` in `test_cronlens.py`.
 
 ---
 

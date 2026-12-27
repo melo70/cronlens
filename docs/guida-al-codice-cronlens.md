@@ -2,7 +2,7 @@
 
 *Language: **Italiano** · [English](./code-guide-cronlens.md)*
 
-**Versione documentata:** `v1.7.0`  
+**Versione documentata:** `v1.8.0`  
 **Documenti correlati:** [Roadmap (`ROADMAP.it.md`)](./ROADMAP.it.md) · [Code Review (`CODE_REVIEW.it.md`)](./CODE_REVIEW.it.md) · [Security Audit (`SECURITY_AUDIT.it.md`)](./SECURITY_AUDIT.it.md) · [Changelog (`CHANGELOG.md`)](./CHANGELOG.md)
 
 Questo documento spiega l'architettura orientata agli oggetti (OOP), le classi, il flusso di esecuzione e i costrutti Python utilizzati in `cronlens.py`. L'obiettivo è doppio: comprendere in profondità come funziona uno script `curses` pronto per la produzione e sicuro, e sapere esattamente dove intervenire per personalizzare parsing, configurazione, schedule, backup/recovery, colori, tasti o layout senza introdurre regressioni.
@@ -13,7 +13,7 @@ Questo documento spiega l'architettura orientata agli oggetti (OOP), le classi, 
 
 `cronlens.py` è strutturato come script a file singolo, privo di dipendenze esterne, compatibile con **Python 3.7+** e organizzato in classi coese secondo il **principio di singola responsabilità (SRP)**, con `main()` come unico entry point CLI. Tenere separati modelli dati, I/O sicuro, backup/versioning, motore di schedule, parsing, gestione temi e disegno `curses` rende ogni livello testabile in isolamento (`test_cronlens.py`) e manutenibile nel tempo.
 
-### Workflow completo di `cronlens` (`v1.7.0`)
+### Workflow completo di `cronlens` (`v1.8.0`)
 
 ```mermaid
 flowchart TD
@@ -22,7 +22,7 @@ flowchart TD
 
     START --> CFG
 
-    CFG -->|"--version"| OUT_VER["Stampa cronlens v1.7.0 ed esce"]:::cli
+    CFG -->|"--version"| OUT_VER["Stampa cronlens v1.8.0 ed esce"]:::cli
     CFG -->|"--list-themes"| OUT_THEMES["ThemeManager.format_theme_list() - Anteprima ANSI / plain"]:::tui
     CFG -->|"--log / --show-log"| OUT_LOG["AuditLogger.read_entries() - Ultime N righe o JSON"]:::audit
     CFG -->|"--list-backups"| BK_LIST["BackupStore.list_snapshots() + AuditLogger"]:::backup
@@ -39,7 +39,7 @@ flowchart TD
     SCHED -->|"Modalità interattiva (TTY)"| SIG["Handler SIGTERM/SIGHUP + ESCDELAY=25 + AuditLogger + curses.wrapper()"]:::tui
 
     SIG --> APP["CronLensApp.run() - Cache _visible_entries & _table_layout"]:::tui
-    APP --> RENDER["CursesRenderer - Tabella adattiva (column_gap / compute_widths) + Footer"]:::tui
+    APP --> RENDER["CursesRenderer - Tabella adattiva + 6 Modali + Mouse hit-testing"]:::tui
 
     APP -->|"Enter / Space"| M_DET["Modale Dettagli Job - Summary, Next run, Comment, scroll PgUp/PgDn"]:::modal
     APP -->|"e / E"| M_ENV["Modale Variabili Ambiente - Flag [!] sensibili, scroll"]:::modal
@@ -81,7 +81,7 @@ flowchart TD
 #!/usr/bin/env python3
 from __future__ import annotations
 
-__version__ = "1.7.0"
+__version__ = "1.8.0"
 ```
 
 Lo **shebang** (`#!/usr/bin/env python3`) avvia lo script con il primo `python3` nel `PATH`. `from __future__ import annotations` rimanda la valutazione delle annotazioni di tipo (come `str | None` o `list[CronEntry]`), garantendo la compatibilità con **Python 3.7+** (incluso **Python 3.9** su Linux enterprise). `__version__` è la fonte unica di verità esposta da `-v`/`-V`/`--version` e verificata contro `pyproject.toml` nei test automatici.

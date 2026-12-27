@@ -129,6 +129,7 @@ python3 cronlens.py --raw                 # Show uncleaned commands (--clean to 
 python3 cronlens.py --no-color            # Start in Black & White mode (--color to override)
 python3 cronlens.py --ascii               # Force ASCII borders (--unicode to override)
 python3 cronlens.py --sort time           # Set initial sort (original | time | directory)
+python3 cronlens.py --no-mouse            # Disable TUI mouse capture (--mouse to override)
 python3 cronlens.py --json                # Export crontab as JSON (no TTY required)
 python3 cronlens.py --system /etc/crontab # Inspect 6-field system crontabs (USER column)
 python3 cronlens.py --backup -m "pre-rel" # Create a Git-free SHA-256 crontab snapshot
@@ -194,6 +195,7 @@ sort = time
 | `c` / `C` | Cycle color theme forward / backward |
 | `w` | Save current preferences to `config.ini` |
 | `?` / `h` | Open scrollable keyboard shortcuts help modal |
+| `Mouse` | Left-click row/theme/backup, double-click details/apply, wheel scroll, outside-click close |
 | `Ctrl+L` / `F5` | Force full screen redraw and color reinitialization |
 | `q` | Quit |
 

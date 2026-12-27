@@ -1791,6 +1791,153 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
             app._handle_log_modal_key("l")
             self.assertFalse(app.show_log_modal)
 
+    def test_v180_mouse_main_table_click_double_click_and_wheel(self) -> None:
+        entries = CronParser.parse_entries(
+            [
+                "00 01 * * * /bin/job1.sh",
+                "00 02 * * * /bin/job2.sh",
+                "00 03 * * * /bin/job3.sh",
+            ]
+        )
+        app = CronLensApp(entries=entries, env_vars=[], config=AppConfig(), ascii_mode=True)
+        app._table_list_top = 4
+        b1_click = getattr(cronlens.curses, "BUTTON1_CLICKED", 4)
+        b1_dbl = getattr(cronlens.curses, "BUTTON1_DOUBLE_CLICKED", 8)
+        w_up = getattr(cronlens.curses, "BUTTON4_PRESSED", 0x10000)
+        w_dn = getattr(cronlens.curses, "BUTTON5_PRESSED", 0x200000)
+
+        # Single click on row 2 (y = 4 + 2 = 6) selects job 2
+        app._handle_mouse_event(10, 6, b1_click, 3, 10)
+        self.assertEqual(app.selected, 2)
+        self.assertFalse(app.show_modal)
+
+        # Wheel up moves selection up
+        app._handle_mouse_event(10, 6, w_up, 3, 10)
+        self.assertEqual(app.selected, 1)
+
+        # Wheel down moves selection down
+        app._handle_mouse_event(10, 6, w_dn, 3, 10)
+        self.assertEqual(app.selected, 2)
+
+        # Double-click on row 0 opens Job Details modal
+        app._handle_mouse_event(10, 4, b1_dbl, 3, 10)
+        self.assertEqual(app.selected, 0)
+        self.assertTrue(app.show_modal)
+
+        # Clicking outside modal closes Job Details modal
+        app._active_modal_rect = (3, 10, 14, 60)
+        app._handle_mouse_event(1, 1, b1_click, 3, 10)
+        self.assertFalse(app.show_modal)
+
+        # curses.getmouse error is handled gracefully without raising
+        with mock.patch.object(
+            cronlens.curses, "getmouse", side_effect=cronlens.curses.error("no mouse"), create=True
+        ):
+            app._handle_mouse(3, 10)
+
+    def test_v180_mouse_theme_picker_click_preview_apply_and_cancel(self) -> None:
+        entries = CronParser.parse_entries(["00 05 * * * /bin/ok.sh"])
+        app = CronLensApp(
+            entries=entries,
+            env_vars=[],
+            config=AppConfig(theme="Classic", color=True),
+            ascii_mode=True,
+        )
+        b1_click = getattr(cronlens.curses, "BUTTON1_CLICKED", 4)
+        w_dn = getattr(cronlens.curses, "BUTTON5_PRESSED", 0x200000)
+
+        # Open theme picker modal
+        app._handle_main_key("t", 1, 10)
+        self.assertTrue(app.show_theme_modal)
+        app._active_modal_rect = (4, 10, 15, 54)
+        app.theme_modal_page = 10
+        app.theme_modal_offset = 0
+
+        # First click on item index 3 (my = sy + 2 + 3 = 9) previews theme 3
+        app._handle_mouse_event(20, 9, b1_click, 1, 10)
+        self.assertTrue(app.show_theme_modal)
+        self.assertEqual(app.theme_modal_cursor, 3)
+        self.assertEqual(app.theme_manager.palette_idx, 3)
+
+        # Second click on already-highlighted item 3 confirms and closes modal
+        app._handle_mouse_event(20, 9, b1_click, 1, 10)
+        self.assertFalse(app.show_theme_modal)
+        self.assertEqual(app.theme_manager.palette_idx, 3)
+
+        # Re-open, wheel down to preview item 4, then click outside to cancel -> restores item 3
+        app._handle_main_key("t", 1, 10)
+        app._active_modal_rect = (4, 10, 15, 54)
+        app._handle_mouse_event(20, 9, w_dn, 1, 10)
+        self.assertEqual(app.theme_modal_cursor, 4)
+        self.assertEqual(app.theme_manager.palette_idx, 4)
+        app._handle_mouse_event(0, 0, b1_click, 1, 10)
+        self.assertFalse(app.show_theme_modal)
+        self.assertEqual(app.theme_manager.palette_idx, 3)
+
+    def test_v180_mouse_backup_modal_and_config_cli_flags(self) -> None:
+        from cronlens import BackupStore
+
+        b1_click = getattr(cronlens.curses, "BUTTON1_CLICKED", 4)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bk_dir = os.path.join(tmpdir, "backups")
+            log_file = os.path.join(tmpdir, "audit.log")
+            ini_path = os.path.join(tmpdir, "config.ini")
+            BackupStore.create_snapshot(bk_dir, "00 01 * * * /bin/a.sh\n", message="snap-a")
+            BackupStore.create_snapshot(bk_dir, "00 02 * * * /bin/b.sh\n", message="snap-b")
+
+            # ConfigStore mouse=false round-trip
+            ok_cfg, _ = ConfigStore.save(AppConfig(config_path=ini_path, mouse=False))
+            self.assertTrue(ok_cfg)
+            self.assertFalse(ConfigStore.load(ini_path).mouse)
+
+            # CLI --mouse overrides mouse = false in config.ini
+            sample_path = os.path.join(os.path.dirname(__file__), "sample_crontab.txt")
+            captured: list[CronLensApp] = []
+            orig_init = CronLensApp.__init__
+
+            def _cap(self_app: CronLensApp, *a: object, **kw: object) -> None:
+                orig_init(self_app, *a, **kw)  # type: ignore[arg-type]
+                captured.append(self_app)
+
+            with mock.patch.object(
+                sys,
+                "argv",
+                ["cronlens", "--config", ini_path, "--mouse", "--no-log", sample_path],
+            ), mock.patch.object(sys.stdout, "isatty", return_value=True), \
+                 mock.patch.object(CronLensApp, "__init__", _cap), \
+                 mock.patch.object(cronlens.curses, "wrapper", return_value=None):
+                cronlens.main()
+            self.assertTrue(captured[-1].mouse_enabled)
+
+            # Backup modal click selects row, second click opens diff, outside click closes
+            lines = ["00 02 * * * /bin/b.sh"]
+            entries = CronParser.parse_entries(lines)
+            app = CronLensApp(
+                entries=entries,
+                env_vars=[],
+                config=AppConfig(backup_dir=bk_dir, audit_log_file=log_file),
+                ascii_mode=True,
+                raw_lines=lines,
+            )
+            app._handle_main_key("v", 1, 10)
+            app._active_modal_rect = (3, 5, 12, 70)
+            app.backup_modal_page = 6
+            app.backup_modal_offset = 0
+            # Click row 1 (my = 3 + 2 + 1 = 6) selects snapshot 1
+            app._handle_mouse_event(15, 6, b1_click, 1, 10)
+            self.assertEqual(app.backup_modal_cursor, 1)
+            self.assertEqual(app.backup_modal_view, "list")
+            # Second click on row 1 opens diff view
+            app._handle_mouse_event(15, 6, b1_click, 1, 10)
+            self.assertEqual(app.backup_modal_view, "diff")
+            # Outside click in diff view returns to list
+            app._handle_mouse_event(0, 0, b1_click, 1, 10)
+            self.assertEqual(app.backup_modal_view, "list")
+            self.assertTrue(app.show_backup_modal)
+            # Outside click in list view closes modal
+            app._handle_mouse_event(0, 0, b1_click, 1, 10)
+            self.assertFalse(app.show_backup_modal)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,7 +3,7 @@
 *Language: **Italiano** · [English](./ROADMAP.md)*
 
 **Ultimo aggiornamento:** 2026-12-27  
-**Versione di riferimento:** `v1.7.0`  
+**Versione di riferimento:** `v1.8.0`  
 **Documenti correlati:** [Code Review (`CODE_REVIEW.it.md`)](./CODE_REVIEW.it.md) · [Security Audit (`SECURITY_AUDIT.it.md`)](./SECURITY_AUDIT.it.md) · [Guida al codice (`guida-al-codice-cronlens.md`)](./guida-al-codice-cronlens.md)
 
 Questo documento traccia il piano incrementale di bugfix, hardening e nuove funzionalità per `cronlens`, nel rispetto dei vincoli architetturali del progetto (*single-file*, *zero-dependency*, *read-only* di default, Python 3.7+).
@@ -22,7 +22,7 @@ Questo documento traccia il piano incrementale di bugfix, hardening e nuove funz
 | **6** | `v1.5.0` | Schedule leggibile e calcolo prossima esecuzione (`Next run`) | Miglioramento dominio | **Completato** |
 | **7** | `v1.6.0` | Backup, versioning locale (senza Git) e recovery dei job (CLI + TUI) | Produzione / Disaster Recovery | **Completato** |
 | **8** | `v1.7.0` | Audit logging delle operazioni utente, backup e recovery (CLI + TUI) | Audit / Tracciabilità | **Completato** |
-| **9** | `v1.8.0` | Supporto mouse nella TUI (click sinistro, selezione temi e scroll) | Usabilità TUI | Da fare |
+| **9** | `v1.8.0` | Supporto mouse nella TUI (click sinistro, selezione temi e scroll) | Usabilità TUI | **Completato** |
 | **10** | `v1.9.0` | Help interattivo navigabile con finestra descrittiva ed esempi | Usabilità / Documentazione in-app | Da fare |
 
 > **Convenzione di versioning ([SemVer](https://semver.org/)):** `PATCH` (`1.2.x`) per bugfix, hardening, prestazioni e opzioni di servizio minori (`v1.2.1`: `-v`/`--version` e man page italiana); `MINOR` (`1.x.0`) per ogni nuovo blocco di funzionalità retrocompatibili. *(I punti 7 e 8 sono strettamente correlati: l'audit logging può essere anticipato o rilasciato insieme a backup/recovery.)*
@@ -152,21 +152,19 @@ Tracciamento persistente e verificabile di tutte le attività svolte dall'utente
 
 ---
 
-## Punto 9 — Supporto mouse nella TUI (`v1.8.0`)
+## Punto 9 — Supporto mouse nella TUI (`v1.8.0`) ✅ *(Completato)*
 
 Supporto nativo al puntamento tramite mouse via `curses.mousemask` / `curses.KEY_MOUSE` (zero dipendenze, con degradazione sicura sui terminali che non lo supportano).
 
-- [ ] **Abilitazione sicura e configurabile:**
-  - Attivazione automatica di `curses.mousemask(...)` all'avvio della TUI (catturando eventuali errori sui terminali legacy).
-  - Opzione `mouse = true|false` in `config.ini` e flag CLI `--no-mouse` / `--mouse` per disabilitare rapidamente la cattura mouse quando si preferisce la selezione testo nativa del terminale (es. copia/incolla SSH senza `Shift`).
-- [ ] **Selettore temi (`t` / `T`) e menu interattivi:**
-  - Click sinistro su una voce del menu temi: seleziona e applica subito l'anteprima live; doppio click (o secondo click sulla voce già evidenziata): conferma e chiude il modale.
-  - Rotellina del mouse: scorrimento su/giù nella lista; click esterno al riquadro del modale: annulla e chiude.
-- [ ] **Tabella principale e modali:**
-  - Click sinistro su una riga job: sposta la selezione; doppio click sinistro: apre il modale Dettagli Job.
-  - Rotellina del mouse: scorrimento della tabella principale e scorrimento verticale nei modali dettaglio, ambiente (`e`), aiuto (`?`), backup e audit log.
-  - Click fuori dal riquadro di un modale aperto: chiude il modale.
-- [ ] **Test unitari:** test di mapping coordinate `(x, y)` per tabella principale, modale temi e click fuori dai bordi, oltre a gestione sicura di `curses.getmouse()` in caso di `curses.error`.
+- [x] **Abilitazione sicura e configurabile:**
+  - Attivazione automatica di `curses.mousemask(...)` + `mouseinterval(200)` in `CronLensApp._init_mouse()` (gestendo `curses.error` sui terminali legacy).
+  - Aggiunti `mouse = true|false` in `config.ini` (`[ui]`) e i flag CLI mutualmente esclusivi `--no-mouse` / `--mouse` per lasciare libera la selezione testo nativa quando desiderato.
+- [x] **Selettore temi (`t` / `T`) e modale Backup (`v` / `V`):**
+  - Click sinistro su un tema: seleziona e applica subito l'anteprima live; doppio click (o secondo click sulla voce evidenziata): conferma e chiude; rotellina: scorre/anteprima; click fuori dal box: annulla e ripristina il tema precedente.
+  - Nel modale Backup: click sinistro seleziona lo snapshot, doppio click (o secondo click) apre il diff colorato, click esterno torna alla lista o chiude.
+- [x] **Tabella principale e modali:**
+  - Click sinistro su una riga job sposta la selezione; doppio click apre Dettagli Job; rotellina scorre tabella e tutti i modali (`detail`, `env`, `help`, `backup`, `log`); click esterno chiude il modale aperto.
+- [x] **Test unitari:** aggiunti `test_v180_mouse_main_table_click_double_click_and_wheel`, `test_v180_mouse_theme_picker_click_preview_apply_and_cancel` e `test_v180_mouse_backup_modal_and_config_cli_flags` in `test_cronlens.py`.
 
 ---
 
