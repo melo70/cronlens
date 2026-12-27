@@ -3,7 +3,7 @@
 *Language: **Italiano** · [English](./ROADMAP.md)*
 
 **Ultimo aggiornamento:** 2026-12-27  
-**Versione di riferimento:** `v1.2.2`  
+**Versione di riferimento:** `v1.3.0`  
 **Documenti correlati:** [Code Review (`CODE_REVIEW.it.md`)](./CODE_REVIEW.it.md) · [Security Audit (`SECURITY_AUDIT.it.md`)](./SECURITY_AUDIT.it.md) · [Guida al codice (`guida-al-codice-cronlens.md`)](./guida-al-codice-cronlens.md)
 
 Questo documento traccia il piano incrementale di bugfix, hardening e nuove funzionalità per `cronlens`, nel rispetto dei vincoli architetturali del progetto (*single-file*, *zero-dependency*, *read-only* di default, Python 3.7+).
@@ -17,7 +17,7 @@ Questo documento traccia il piano incrementale di bugfix, hardening e nuove funz
 | **1** | `v1.2.0` | Fix prioritari da Code Review (ASCII/`LC_ALL=C`, env, temi, UX) | `REV-01`, `REV-03`, `REV-04`, `REV-07`, `REV-08`, `REV-09`, `REV-12` (parz.) | **Completato** |
 | **2** | `v1.2.0` | Modali scrollabili e layout su terminali stretti | `REV-02`, `REV-06` | **Completato** |
 | **3** | `v1.2.2` | Hardening, parser avanzato e prestazioni | `REV-05`, `REV-10`, `REV-11` | **Completato** |
-| **4** | `v1.3.0` | Nuove feature TUI (commenti job, lista temi, Help `?`, righe saltate) | Miglioramento TUI | Da fare |
+| **4** | `v1.3.0` | Nuove feature TUI (commenti job, lista temi, Help `?`, righe saltate) | Miglioramento TUI | **Completato** |
 | **5** | `v1.4.0` *(parz. `v1.2.1`)* | Nuove feature CLI (`--version`, `--list-themes`, `--json`, `--system`, flag inversi) | `REV-12` (residuo) + Miglioramento CLI | In corso (`--version` fatto) |
 | **6** | `v1.5.0` | Schedule leggibile e calcolo prossima esecuzione (`Next run`) | Miglioramento dominio | Da fare |
 | **7** | `v1.6.0` | Backup, versioning locale (senza Git) e recovery dei job (CLI + TUI) | Produzione / Disaster Recovery | Da fare |
@@ -79,16 +79,17 @@ Interventi ad alto impatto e basso rischio tratti da [CODE_REVIEW.it.md](./CODE_
 
 ---
 
-## Punto 4 — Nuove feature TUI (`v1.3.0`)
+## Punto 4 — Nuove feature TUI (`v1.3.0`) ✅ *(Completato)*
 
-- [ ] **Lista / selettore a video dei temi:**
-  - Aggiungere un modale dedicato (es. tasto `t` / `T`) che elenca a video tutti i temi disponibili (indicando 8-colori vs 256-colori e il tema attivo) con selezione diretta via `↑`/`↓` + `Invio` e anteprima immediata, evitando di doverli ciclare uno per uno con `c`/`C`.
-- [ ] **Commenti descrittivi associati ai job:**
-  - Catturare le righe `# commento` immediatamente adiacenti sopra ciascun job cron e mostrarle in un campo dedicato (`Comment` / `Notes`) nel modale di dettaglio (e opzionalmente ricercabili col filtro `/`).
-- [ ] **Modale di aiuto (`?` / `h`):**
-  - Finestra centrata con l'elenco completo delle scorciatoie da tastiera (utile su terminali stretti dove la barra di aiuto in basso viene troncata).
-- [ ] **Indicatore di righe saltate / malformate:**
-  - Contare le righe non vuote e non commentate scartate dal parser (`len(parts) < 6`) ed esporre un badge nell'header (es. `skipped: N`) per massima trasparenza in contesto di audit.
+- [x] **Lista / selettore a video dei temi (`t` / `T`):**
+  - Aggiunto `CursesRenderer.draw_theme_modal()` con elenco completo dei temi disponibili (`8-color` / `256-color`, marcatore `*` sul tema attivo), navigazione con anteprima live (`↑`/`↓`, `j`/`k`, `PgUp`/`PgDn`, `g`/`G`), `b` per B/N, `Invio`/`Spazio` per confermare ed `Esc`/`q`/`t` per annullare ripristinando il tema precedente.
+- [x] **Commenti descrittivi associati ai job:**
+  - `CronParser.parse_entries()` cattura le righe `# commento` contigue subito sopra ciascun job (ignorando separatori decorativi e intestazioni separate da righe vuote/variabili d'ambiente), popolando `CronEntry.comment`, il campo `Comment` nel modale dettaglio e la ricerca live tramite `/`.
+- [x] **Modale di aiuto (`?` / `h`):**
+  - Aggiunto `CursesRenderer.draw_help_modal()`, finestra centrata e scrollabile con l'elenco completo delle scorciatoie da tastiera.
+- [x] **Indicatore di righe saltate / malformate:**
+  - Aggiunto `CronParser.parse_skipped_lines()` con badge `skipped: N!` nell'header (e segnalazione in caso di crontab senza job validi) per massima trasparenza in audit.
+- [x] **Test unitari:** aggiunti `test_v130_job_comments_parsing_filter_and_detail_modal`, `test_v130_skipped_malformed_lines_and_header_badge`, `test_v130_theme_picker_modal_preview_apply_and_cancel` e `test_v130_help_modal_rendering_and_scrolling` in `test_cronlens.py`.
 
 ---
 

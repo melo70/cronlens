@@ -168,18 +168,20 @@ sort = time
 
 | Key | Action |
 |---|---|
-| `↑` / `↓` or `j` / `k` | Move selection (switch job in detail modal, scroll in env modal) |
-| `PgUp` / `PgDn` | Scroll one page up / down (also scrolls inside detail and env modals) |
-| `g` / `G` | Jump to top / bottom (also inside detail and env modals) |
+| `↑` / `↓` or `j` / `k` | Move selection (switch job in detail modal, scroll/preview in modals) |
+| `PgUp` / `PgDn` | Scroll one page up / down (also scrolls inside modals) |
+| `g` / `G` | Jump to top / bottom (also inside modals) |
 | `Enter` / `Space` | Open centered detail modal (`Esc`, `Enter`, or `q` to close) |
-| `/` | Interactive filter (press `Enter` to keep, `Esc` to clear) |
+| `/` | Interactive filter across dir, command, time, cron expression, and comments (`Enter` keep, `Esc` clear) |
 | `s` | Cycle sort order (`original` → `time` → `directory`) |
 | `f` | Toggle compact view / 5-field cron view |
 | `r` | Toggle cleaned command / raw command |
 | `e` | Inspect crontab environment variables (`SHELL`, `PATH`, etc.) |
+| `t` | Open interactive color theme picker with live preview (`Enter` apply, `Esc` cancel) |
 | `b` | Toggle Black & White mode |
 | `c` / `C` | Cycle color theme forward / backward |
 | `w` | Save current preferences to `config.ini` |
+| `?` / `h` | Open scrollable keyboard shortcuts help modal |
 | `Ctrl+L` / `F5` | Force full screen redraw and color reinitialization |
 | `q` | Quit |
 

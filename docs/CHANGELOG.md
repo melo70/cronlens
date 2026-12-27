@@ -2,6 +2,14 @@
 
 All notable changes to **cronlens** (formerly `cron_pretty_curses`) are documented in this file.
 
+## [v1.3.0] - 2026-12-27
+
+### Added
+- **Interactive Theme Picker Modal (`t` / `T`)**: Centered scrollable modal listing all available 8-color and 256-color palettes with live color preview as you navigate (`↑`/`↓`, `j`/`k`, `PgUp`/`PgDn`, `g`/`G`), `Enter`/`Space` to apply, `b` to toggle B&W, and `Esc`/`q`/`t` to cancel and restore the previous theme.
+- **Job Comments in Detail Modal & Filter**: Automatically captures contiguous `# comment` lines immediately preceding each cron job (ignoring decorative banners and detached headers), displays them in a new `Comment` field in the Job Details modal, and makes them searchable via interactive filtering (`/`).
+- **Keyboard Shortcuts Help Modal (`?` / `h`)**: Centered scrollable reference modal displaying all keybindings for narrow terminals where the bottom help bar is truncated.
+- **Skipped / Malformed Line Audit Badge**: Tracks non-empty, non-comment, non-env malformed lines (`< 6` fields) via `CronParser.parse_skipped_lines()` and surfaces a `skipped: N!` badge in the header bar (and in the empty-crontab CLI message).
+
 ## [v1.2.2] - 2026-12-27
 
 ### Security & Hardening

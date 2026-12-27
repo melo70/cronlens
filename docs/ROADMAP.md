@@ -3,7 +3,7 @@
 *Language: **English** · [Italiano](./ROADMAP.it.md)*
 
 **Last updated:** 2026-12-27  
-**Baseline version:** `v1.2.2`  
+**Baseline version:** `v1.3.0`  
 **Related documents:** [Code Review (`CODE_REVIEW.md`)](./CODE_REVIEW.md) · [Security Audit (`SECURITY_AUDIT.md`)](./SECURITY_AUDIT.md) · [Code Guide (`code-guide-cronlens.md`)](./code-guide-cronlens.md)
 
 This document tracks the incremental plan of bugfixes, hardening, and new features for `cronlens`, preserving the project's core constraints (*single-file*, *zero-dependency*, *read-only* by default, Python 3.7+).
@@ -17,7 +17,7 @@ This document tracks the incremental plan of bugfixes, hardening, and new featur
 | **1** | `v1.2.0` | Priority Code Review fixes (ASCII/`LC_ALL=C`, env, themes, UX) | `REV-01`, `REV-03`, `REV-04`, `REV-07`, `REV-08`, `REV-09`, `REV-12` (partial) | **Completed** |
 | **2** | `v1.2.0` | Scrollable modals & narrow-terminal layout | `REV-02`, `REV-06` | **Completed** |
 | **3** | `v1.2.2` | Hardening, parser refinements & performance | `REV-05`, `REV-10`, `REV-11` | **Completed** |
-| **4** | `v1.3.0` | New TUI features (job comments, theme picker, Help `?`, skipped-line badge) | TUI enhancement | Pending |
+| **4** | `v1.3.0` | New TUI features (job comments, theme picker, Help `?`, skipped-line badge) | TUI enhancement | **Completed** |
 | **5** | `v1.4.0` *(partial `v1.2.1`)* | New CLI features (`--version`, `--list-themes`, `--json`, `--system`, inverse flags) | `REV-12` (remaining) + CLI enhancement | In progress (`--version` done) |
 | **6** | `v1.5.0` | Human-readable schedule & next-run calculation (`Next run`) | Domain enhancement | Pending |
 | **7** | `v1.6.0` | Local backup, Git-free versioning & recovery of production jobs (CLI + TUI) | Production / Disaster Recovery | Pending |
@@ -79,16 +79,17 @@ High-impact, low-risk fixes from [CODE_REVIEW.md](./CODE_REVIEW.md):
 
 ---
 
-## Item 4 — New TUI Features (`v1.3.0`)
+## Item 4 — New TUI Features (`v1.3.0`) ✅ *(Completed)*
 
-- [ ] **On-screen theme list / picker:**
-  - Add a dedicated modal (e.g. `t` / `T`) listing all available themes on screen (marking 8-color vs 256-color and the active theme) with direct `↑`/`↓` + `Enter` selection and instant preview, avoiding having to cycle one-by-one with `c`/`C`.
-- [ ] **Associated job comments:**
-  - Capture `# comment` lines immediately preceding a cron entry and display them in a dedicated `Comment` / `Notes` field inside the detail modal (optionally searchable via `/`).
-- [ ] **Help overlay modal (`?` / `h`):**
-  - Centered modal listing all keyboard shortcuts (helpful on narrow terminals where the bottom help bar is truncated).
-- [ ] **Skipped / malformed line indicator:**
-  - Track non-empty, non-comment lines dropped by the parser (`len(parts) < 6`) and display a header badge (e.g. `skipped: N`) for full audit transparency.
+- [x] **On-screen theme list / picker (`t` / `T`):**
+  - Added `CursesRenderer.draw_theme_modal()` listing all available palettes (`8-color` / `256-color`, `*` marker on active theme) with live preview on navigation (`↑`/`↓`, `j`/`k`, `PgUp`/`PgDn`, `g`/`G`), `b` for B&W toggle, `Enter`/`Space` to apply, and `Esc`/`q`/`t` to cancel and restore the previous theme.
+- [x] **Associated job comments:**
+  - `CronParser.parse_entries()` captures contiguous `# comment` lines immediately preceding each job (ignoring decorative dividers and detached headers), surfacing them in `CronEntry.comment`, the detail modal `Comment` field, and live `/` filtering.
+- [x] **Help overlay modal (`?` / `h`):**
+  - Added scrollable `CursesRenderer.draw_help_modal()` displaying all keyboard shortcuts cleanly.
+- [x] **Skipped / malformed line indicator:**
+  - Added `CronParser.parse_skipped_lines()` and a `skipped: N!` header badge (plus CLI notice if no valid jobs exist) for full audit transparency.
+- [x] **Unit tests:** added `test_v130_job_comments_parsing_filter_and_detail_modal`, `test_v130_skipped_malformed_lines_and_header_badge`, `test_v130_theme_picker_modal_preview_apply_and_cancel`, and `test_v130_help_modal_rendering_and_scrolling` in `test_cronlens.py`.
 
 ---
 

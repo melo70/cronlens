@@ -24,18 +24,20 @@ Usage:
   python3 cronlens.py --version         # print version and exit
 
 Keyboard shortcuts:
-  Up/Down, j/k    Move selection (switch job in detail modal, scroll in env modal)
-  PgUp/PgDn       Scroll one page (also inside detail and env modals)
-  g / G           Jump to top / bottom (also inside detail and env modals)
-  /               Filter by directory, script, or time (Esc to clear)
+  Up/Down, j/k    Move selection (switch job in detail modal, scroll in modals)
+  PgUp/PgDn       Scroll one page (also inside modals)
+  g / G           Jump to top / bottom (also inside modals)
+  /               Filter by dir, script, time, expression, or comment (Esc to clear)
   s               Cycle sort order (original / time / directory)
   f               Toggle compact view / 5-field cron view
   r               Toggle cleaned command / raw command (--raw)
   e               Show crontab environment variables (if any)
+  t               Open interactive color theme picker
   b               Toggle Black & White mode
   c / C           Cycle color theme forward / backward (also in detail modal)
   w               Save current preferences to config.ini
   Enter / Space   Open centered detail modal
+  ? / h           Show keyboard shortcuts help modal
   Ctrl+L / F5     Force full screen redraw and color reinitialization
   q               Quit
 """
@@ -58,7 +60,7 @@ import textwrap
 import threading
 from dataclasses import dataclass
 
-__version__ = "1.2.2"
+__version__ = "1.3.0"
 
 
 # ---------------------------------------------------------------------------
@@ -95,6 +97,7 @@ class CronEntry:
     raw_cmd: str
     raw_line: str
     sort_time: tuple[int, int, str]
+    comment: str = "-"
 
     @property
     def cron_expression(self) -> str:
@@ -118,6 +121,7 @@ class CronEntry:
             or query_lower in self.ora_label.lower()
             or query_lower in self.freq_label.lower()
             or query_lower in self.cron_expression.lower()
+            or (self.comment != "-" and query_lower in self.comment.lower())
         )
 
     def row_cells(self, full_cron: bool, raw_mode: bool) -> list[str]:
@@ -786,14 +790,48 @@ class CronParser:
                 env_vars.append(stripped)
         return env_vars
 
+    @staticmethod
+    def _extract_comment_text(stripped_line: str) -> str:
+        """Extracts clean comment text, ignoring empty or purely decorative lines."""
+        text = stripped_line.lstrip("#").strip()
+        if not text:
+            return ""
+        if all(ch in "=-_*#~+." or ch.isspace() for ch in text):
+            return ""
+        return text
+
+    @classmethod
+    def parse_skipped_lines(cls, lines: list[str]) -> list[tuple[int, str]]:
+        """Returns (1-based line_number, text) for non-comment, non-env malformed lines."""
+        skipped: list[tuple[int, str]] = []
+        for lineno, line in enumerate(lines, start=1):
+            stripped = TextSanitizer.sanitize(line).strip()
+            if (
+                not stripped
+                or stripped.startswith("#")
+                or cls.ENV_VAR_RE.match(stripped)
+                or stripped.startswith("@")
+            ):
+                continue
+            if len(stripped.split(None, 5)) < 6:
+                skipped.append((lineno, stripped))
+        return skipped
+
     @classmethod
     def parse_entries(cls, lines: list[str]) -> list[CronEntry]:
         entries: list[CronEntry] = []
+        pending_comments: list[str] = []
         idx = 0
 
         for line in lines:
             stripped = TextSanitizer.sanitize(line).strip()
-            if not stripped or stripped.startswith("#") or cls.ENV_VAR_RE.match(stripped):
+            if not stripped or cls.ENV_VAR_RE.match(stripped):
+                pending_comments.clear()
+                continue
+            if stripped.startswith("#"):
+                comment_text = cls._extract_comment_text(stripped)
+                if comment_text:
+                    pending_comments.append(comment_text)
                 continue
 
             if stripped.startswith("@"):
@@ -801,6 +839,8 @@ class CronParser:
                 when = sched_parts[0]
                 cmd = sched_parts[1] if len(sched_parts) > 1 else ""
                 directory, script, exe, opts, profile, redirect = cls.clean_command(cmd)
+                comment_val = "\n".join(pending_comments) if pending_comments else "-"
+                pending_comments.clear()
                 entries.append(
                     CronEntry(
                         index=idx,
@@ -820,6 +860,7 @@ class CronParser:
                         raw_cmd=cmd,
                         raw_line=stripped,
                         sort_time=(99, 99, when),
+                        comment=comment_val,
                     )
                 )
                 idx += 1
@@ -827,10 +868,13 @@ class CronParser:
 
             parts = stripped.split(None, 5)
             if len(parts) < 6:
+                pending_comments.clear()
                 continue
 
             minute, hour, dom, month, dow, cmd = parts
             directory, script, exe, opts, profile, redirect = cls.clean_command(cmd)
+            comment_val = "\n".join(pending_comments) if pending_comments else "-"
+            pending_comments.clear()
 
             ora_label, sort_time = cls._format_schedule_time(minute, hour)
             freq_label = (
@@ -858,6 +902,7 @@ class CronParser:
                     raw_cmd=cmd,
                     raw_line=stripped,
                     sort_time=sort_time,
+                    comment=comment_val,
                 )
             )
             idx += 1
@@ -1443,6 +1488,7 @@ class CursesRenderer:
             ("Options", entry.options, theme.options),
             ("Environment", entry.profile, theme.env),
             ("Redirect", entry.redirect, theme.env),
+            ("Comment", entry.comment, theme.accent),
             ("Cron line", entry.raw_line, theme.raw),
         ]
 
@@ -1453,10 +1499,15 @@ class CursesRenderer:
 
         rendered_lines: list[tuple[str, str, bool, int]] = []
         for lbl, val, val_attr in fields:
-            wrapped = (
-                textwrap.wrap(val, width=val_w, break_long_words=True, break_on_hyphens=False)
-                or ["-"]
-            )
+            sub_lines = val.split("\n") if val else ["-"]
+            wrapped: list[str] = []
+            for sub in sub_lines:
+                wrapped.extend(
+                    textwrap.wrap(
+                        sub, width=val_w, break_long_words=True, break_on_hyphens=False
+                    )
+                    or ["-"]
+                )
             for i, chunk in enumerate(wrapped):
                 rendered_lines.append((lbl if i == 0 else "", chunk, i == 0, val_attr))
 
@@ -1623,6 +1674,211 @@ class CursesRenderer:
             del win
         return clamped_offset, max_scroll, max_content_rows
 
+    @classmethod
+    def draw_theme_modal(
+        cls,
+        stdscr: curses.window,
+        palettes: list[ColorPalette],
+        cursor_idx: int,
+        active_idx: int,
+        color_enabled: bool,
+        ascii_mode: bool,
+        theme: Theme,
+        scroll_offset: int = 0,
+    ) -> tuple[int, int, int]:
+        max_y, max_x = stdscr.getmaxyx()
+        if max_y < 10 or max_x < 34 or not palettes:
+            return 0, 0, 1
+
+        modal_w = min(max(50, max_x - 16), 68, max_x - 2)
+        inner_w = modal_w - 4
+        total_lines = len(palettes)
+        desired_h = total_lines + 6
+        modal_h = min(desired_h, max_y - 2)
+        start_y = max(0, (max_y - modal_h) // 2)
+        start_x = max(0, (max_x - modal_w) // 2)
+
+        max_content_rows = max(1, modal_h - 5)
+        max_scroll = max(0, total_lines - max_content_rows)
+        safe_cursor = max(0, min(cursor_idx, total_lines - 1))
+        clamped_offset = max(0, min(scroll_offset, max_scroll))
+        if safe_cursor < clamped_offset:
+            clamped_offset = safe_cursor
+        elif safe_cursor >= clamped_offset + max_content_rows:
+            clamped_offset = safe_cursor - max_content_rows + 1
+
+        try:
+            win = curses.newwin(modal_h, modal_w, start_y, start_x)
+        except curses.error:
+            return clamped_offset, max_scroll, max_content_rows
+        try:
+            win.erase()
+            cls.draw_box(win, modal_h, modal_w, ascii_mode=ascii_mode, attr=theme.dim)
+
+            mode_label = "B&W" if not color_enabled else theme.name
+            if max_scroll > 0:
+                first_row = clamped_offset + 1
+                last_row = min(total_lines, clamped_offset + max_content_rows)
+                title = (
+                    f" Color Themes ({len(palettes)}) [{mode_label}] "
+                    f"({first_row}-{last_row}/{total_lines}) "
+                )
+            else:
+                title = f" Color Themes ({len(palettes)}) [{mode_label}] "
+            cls.safe_addnstr(
+                win,
+                0,
+                2,
+                TextSanitizer.truncate(title, modal_w - 4, ascii_mode=ascii_mode),
+                modal_w - 4,
+                theme.title,
+            )
+
+            name_w = max(len(p.name) for p in palettes)
+            for row_i in range(max_content_rows):
+                pal_idx = clamped_offset + row_i
+                if pal_idx >= total_lines:
+                    break
+                pal = palettes[pal_idx]
+                marker = "*" if (pal_idx == active_idx and color_enabled) else " "
+                kind = "256-color" if pal.requires_256 else "8-color"
+                line = f" {marker} {pal_idx + 1:>2}. {pal.name:<{name_w}}  [{kind}]"
+                y = 2 + row_i
+                if pal_idx == safe_cursor:
+                    padded = TextSanitizer.truncate(
+                        line, inner_w, ascii_mode=ascii_mode
+                    ).ljust(inner_w)
+                    cls.safe_addnstr(win, y, 2, padded, inner_w, theme.selected)
+                else:
+                    row_attr = theme.accent if (pal_idx == active_idx and color_enabled) else theme.command
+                    cls.safe_addnstr(
+                        win,
+                        y,
+                        2,
+                        TextSanitizer.truncate(line, inner_w, ascii_mode=ascii_mode),
+                        inner_w,
+                        row_attr,
+                    )
+
+            footer_y = modal_h - 2
+            nav_keys = "Up/Dn" if ascii_mode else "↑↓"
+            footer_txt = f"Enter: apply  Esc/q/t: cancel  {nav_keys}/jk: preview  b: B&W"
+            cls.safe_addnstr(
+                win,
+                footer_y,
+                2,
+                TextSanitizer.truncate(footer_txt, inner_w, ascii_mode=ascii_mode),
+                inner_w,
+                theme.dim,
+            )
+            win.noutrefresh()
+        finally:
+            del win
+        return clamped_offset, max_scroll, max_content_rows
+
+    @classmethod
+    def draw_help_modal(
+        cls,
+        stdscr: curses.window,
+        ascii_mode: bool,
+        theme: Theme,
+        scroll_offset: int = 0,
+    ) -> tuple[int, int, int]:
+        max_y, max_x = stdscr.getmaxyx()
+        if max_y < 10 or max_x < 34:
+            return 0, 0, 1
+
+        nav_keys = "Up/Dn" if ascii_mode else "↑↓"
+        shortcuts: list[tuple[str, str]] = [
+            (f"{nav_keys}, j / k", "Move selection (job in details, scroll in modals)"),
+            ("PgUp / PgDn", "Scroll one page up / down (table and modals)"),
+            ("g / G", "Jump to top / bottom (table and modals)"),
+            ("Enter / Space", "Open Job Details modal"),
+            ("/", "Live filter (dir, cmd, time, expr, comment)"),
+            ("s", "Cycle sort order (original / time / directory)"),
+            ("f", "Toggle compact view / 5-field cron view"),
+            ("r", "Toggle cleaned command / raw command"),
+            ("e / E", "Inspect crontab environment variables"),
+            ("t / T", "Open interactive color theme picker"),
+            ("c / C", "Cycle color theme forward / backward"),
+            ("b / B", "Toggle Black & White mode"),
+            ("w / W", "Save current preferences to config.ini"),
+            ("Ctrl+L / F5", "Force full screen redraw & color reinit"),
+            ("? / h", "Show / close this keyboard shortcuts help"),
+            ("q / Ctrl+C", "Quit cronlens"),
+        ]
+
+        key_w = max(len(k) for k, _ in shortcuts)
+        modal_w = min(max(62, max_x - 8), 80, max_x - 2)
+        inner_w = modal_w - 4
+        desc_w = max(14, inner_w - key_w - 3)
+
+        rendered_lines: list[tuple[str, str]] = []
+        for k_txt, d_txt in shortcuts:
+            wrapped = (
+                textwrap.wrap(d_txt, width=desc_w, break_long_words=True, break_on_hyphens=False)
+                or [d_txt]
+            )
+            for i, chunk in enumerate(wrapped):
+                rendered_lines.append((k_txt if i == 0 else "", chunk))
+
+        total_lines = len(rendered_lines)
+        desired_h = total_lines + 6
+        modal_h = min(desired_h, max_y - 2)
+        start_y = max(0, (max_y - modal_h) // 2)
+        start_x = max(0, (max_x - modal_w) // 2)
+
+        max_content_rows = max(1, modal_h - 5)
+        max_scroll = max(0, total_lines - max_content_rows)
+        clamped_offset = max(0, min(scroll_offset, max_scroll))
+
+        try:
+            win = curses.newwin(modal_h, modal_w, start_y, start_x)
+        except curses.error:
+            return clamped_offset, max_scroll, max_content_rows
+        try:
+            win.erase()
+            cls.draw_box(win, modal_h, modal_w, ascii_mode=ascii_mode, attr=theme.dim)
+            if max_scroll > 0:
+                first_row = clamped_offset + 1
+                last_row = min(total_lines, clamped_offset + max_content_rows)
+                title = f" Keyboard Shortcuts — cronlens v{__version__} ({first_row}-{last_row}/{total_lines}) "
+            else:
+                title = f" Keyboard Shortcuts — cronlens v{__version__} "
+            cls.safe_addnstr(
+                win,
+                0,
+                2,
+                TextSanitizer.truncate(title, modal_w - 4, ascii_mode=ascii_mode),
+                modal_w - 4,
+                theme.title,
+            )
+
+            visible_slice = rendered_lines[clamped_offset : clamped_offset + max_content_rows]
+            for idx_line, (k_txt, desc_chunk) in enumerate(visible_slice):
+                y = 2 + idx_line
+                if k_txt:
+                    cls.safe_addnstr(win, y, 2, f"{k_txt:<{key_w}}", key_w, theme.accent)
+                cls.safe_addnstr(win, y, 2 + key_w + 3, desc_chunk, desc_w, theme.command)
+
+            footer_y = modal_h - 2
+            if max_scroll > 0:
+                footer_txt = f"Esc/Enter/?/h/q: close  {nav_keys}/jk/PgUp/PgDn: scroll"
+            else:
+                footer_txt = "Esc/Enter/?/h/q: close"
+            cls.safe_addnstr(
+                win,
+                footer_y,
+                2,
+                TextSanitizer.truncate(footer_txt, inner_w, ascii_mode=ascii_mode),
+                inner_w,
+                theme.dim,
+            )
+            win.noutrefresh()
+        finally:
+            del win
+        return clamped_offset, max_scroll, max_content_rows
+
 
 # ---------------------------------------------------------------------------
 # TUI Application Controller
@@ -1645,9 +1901,11 @@ class CronLensApp:
         env_vars: list[str],
         config: AppConfig,
         ascii_mode: bool,
+        skipped_lines: list[tuple[int, str]] | None = None,
     ) -> None:
         self.entries = entries
         self.env_vars = env_vars
+        self.skipped_lines: list[tuple[int, str]] = list(skipped_lines) if skipped_lines else []
         self.has_sensitive_env = any(CronParser.is_sensitive_env(v) for v in env_vars)
         self.config_path = config.config_path
         self.borders_setting = config.borders
@@ -1664,12 +1922,22 @@ class CronLensApp:
         self.filtering = False
         self.show_modal = False
         self.show_env_modal = False
+        self.show_theme_modal = False
+        self.show_help_modal = False
         self.detail_modal_offset = 0
         self.detail_modal_max_scroll = 0
         self.detail_modal_page = 1
         self.env_modal_offset = 0
         self.env_modal_max_scroll = 0
         self.env_modal_page = 1
+        self.theme_modal_cursor = 0
+        self.theme_modal_offset = 0
+        self.theme_modal_page = 1
+        self._theme_orig_idx = 0
+        self._theme_orig_color = config.color
+        self.help_modal_offset = 0
+        self.help_modal_max_scroll = 0
+        self.help_modal_page = 1
         self.selected = 0
         self.offset = 0
         self.status_msg = ""
@@ -1719,6 +1987,12 @@ class CronLensApp:
                 break
             if key in (curses.KEY_RESIZE, 12, curses.KEY_F5):
                 self._handle_resize_or_redraw(stdscr, key)
+                continue
+            if self.show_help_modal:
+                self._handle_help_modal_key(key)
+                continue
+            if self.show_theme_modal:
+                self._handle_theme_modal_key(key)
                 continue
             if self.show_env_modal:
                 self._handle_env_modal_key(key)
@@ -1796,9 +2070,13 @@ class CronLensApp:
             if self.env_vars
             else ""
         )
+        skipped_tag = (
+            f" | skipped: {len(self.skipped_lines)}!" if self.skipped_lines else ""
+        )
         title_left = f" cronlens  ({len(visible)}/{len(self.entries)} jobs)"
         title_right = (
-            f"[{mode_tag} | {cmd_tag} | sort: {sort_name} | {self.theme_manager.header_tag}{env_tag}] "
+            f"[{mode_tag} | {cmd_tag} | sort: {sort_name} | "
+            f"{self.theme_manager.header_tag}{env_tag}{skipped_tag}] "
         )
         CursesRenderer.safe_addnstr(stdscr, 0, 0, title_left, max_x, theme.title)
         if len(title_left) + len(title_right) < max_x:
@@ -1859,7 +2137,29 @@ class CronLensApp:
         self._render_footer(stdscr, footer_y, max_x, theme)
         stdscr.noutrefresh()
 
-        if self.show_env_modal:
+        if self.show_help_modal:
+            self.help_modal_offset, self.help_modal_max_scroll, self.help_modal_page = (
+                CursesRenderer.draw_help_modal(
+                    stdscr,
+                    ascii_mode=self.ascii_mode,
+                    theme=theme,
+                    scroll_offset=self.help_modal_offset,
+                )
+            )
+        elif self.show_theme_modal:
+            self.theme_modal_offset, _, self.theme_modal_page = (
+                CursesRenderer.draw_theme_modal(
+                    stdscr,
+                    self.theme_manager.palettes,
+                    cursor_idx=self.theme_modal_cursor,
+                    active_idx=self._theme_orig_idx,
+                    color_enabled=self.theme_manager.color_enabled,
+                    ascii_mode=self.ascii_mode,
+                    theme=theme,
+                    scroll_offset=self.theme_modal_offset,
+                )
+            )
+        elif self.show_env_modal:
             self.env_modal_offset, self.env_modal_max_scroll, self.env_modal_page = (
                 CursesRenderer.draw_env_modal(
                     stdscr,
@@ -1911,7 +2211,7 @@ class CronLensApp:
             nav_keys = "Up/Dn" if self.ascii_mode else "↑↓"
             help_line = (
                 f" {nav_keys}/jk: move  /: filter  s: sort  f: view  r: raw{env_hint}  "
-                f"b: B&W  c/C: theme  w: save  Ctrl+L: redraw  Enter: details  q: quit{filter_info}"
+                f"t: themes  c/C: cycle  b: B&W  w: save  ?: help  Enter: details  q: quit{filter_info}"
             )
             CursesRenderer.safe_addnstr(
                 stdscr,
@@ -1952,6 +2252,68 @@ class CronLensApp:
         if force_clear or key in (12, curses.KEY_F5):
             stdscr.clear()
             self.theme_manager.invalidate_cache()
+
+    def _handle_help_modal_key(self, key: int | str) -> None:
+        if key in (27, 10, 13, curses.KEY_ENTER, " ", "?", "h", "H", "q", "Q"):
+            self.show_help_modal = False
+            self.help_modal_offset = 0
+        elif key in (curses.KEY_DOWN, "j"):
+            self.help_modal_offset = min(self.help_modal_max_scroll, self.help_modal_offset + 1)
+        elif key in (curses.KEY_UP, "k"):
+            self.help_modal_offset = max(0, self.help_modal_offset - 1)
+        elif key == curses.KEY_NPAGE:
+            self.help_modal_offset = min(
+                self.help_modal_max_scroll, self.help_modal_offset + self.help_modal_page
+            )
+        elif key == curses.KEY_PPAGE:
+            self.help_modal_offset = max(0, self.help_modal_offset - self.help_modal_page)
+        elif key == "g":
+            self.help_modal_offset = 0
+        elif key == "G":
+            self.help_modal_offset = self.help_modal_max_scroll
+
+    def _handle_theme_modal_key(self, key: int | str) -> None:
+        count = len(self.theme_manager.palettes)
+        if not count:
+            self.show_theme_modal = False
+            return
+        if key in (27, "q", "Q", "t", "T"):
+            self.theme_manager.palette_idx = self._theme_orig_idx
+            self.theme_manager.color_enabled = self._theme_orig_color
+            self.show_theme_modal = False
+            self.theme_modal_offset = 0
+        elif key in (10, 13, curses.KEY_ENTER, " "):
+            self.theme_manager.palette_idx = self.theme_modal_cursor
+            self.show_theme_modal = False
+            self.theme_modal_offset = 0
+        elif key in (curses.KEY_DOWN, "j"):
+            if self.theme_modal_cursor < count - 1:
+                self.theme_modal_cursor += 1
+                self.theme_manager.color_enabled = True
+                self.theme_manager.palette_idx = self.theme_modal_cursor
+        elif key in (curses.KEY_UP, "k"):
+            if self.theme_modal_cursor > 0:
+                self.theme_modal_cursor -= 1
+                self.theme_manager.color_enabled = True
+                self.theme_manager.palette_idx = self.theme_modal_cursor
+        elif key == curses.KEY_NPAGE:
+            self.theme_modal_cursor = min(count - 1, self.theme_modal_cursor + self.theme_modal_page)
+            self.theme_manager.color_enabled = True
+            self.theme_manager.palette_idx = self.theme_modal_cursor
+        elif key == curses.KEY_PPAGE:
+            self.theme_modal_cursor = max(0, self.theme_modal_cursor - self.theme_modal_page)
+            self.theme_manager.color_enabled = True
+            self.theme_manager.palette_idx = self.theme_modal_cursor
+        elif key == "g":
+            self.theme_modal_cursor = 0
+            self.theme_manager.color_enabled = True
+            self.theme_manager.palette_idx = 0
+        elif key == "G":
+            self.theme_modal_cursor = count - 1
+            self.theme_manager.color_enabled = True
+            self.theme_manager.palette_idx = count - 1
+        elif key in ("b", "B"):
+            self.theme_manager.toggle_color()
 
     def _handle_env_modal_key(self, key: int | str) -> None:
         if key in (27, 10, 13, curses.KEY_ENTER, " ", "e", "E", "q", "Q"):
@@ -2050,6 +2412,15 @@ class CronLensApp:
         elif key in ("e", "E"):
             self.env_modal_offset = 0
             self.show_env_modal = True
+        elif key in ("t", "T"):
+            self._theme_orig_idx = self.theme_manager.palette_idx
+            self._theme_orig_color = self.theme_manager.color_enabled
+            self.theme_modal_cursor = self.theme_manager.palette_idx
+            self.theme_modal_offset = 0
+            self.show_theme_modal = True
+        elif key in ("?", "h", "H"):
+            self.help_modal_offset = 0
+            self.show_help_modal = True
         elif key in ("b", "B"):
             self.theme_manager.toggle_color()
         elif key == "c":
@@ -2162,8 +2533,15 @@ def main() -> None:
     lines = CrontabLoader.load_lines(args.source)
     env_vars = CronParser.parse_env_vars(lines)
     entries = CronParser.parse_entries(lines)
+    skipped_lines = CronParser.parse_skipped_lines(lines)
     if not entries:
-        print("No active jobs found in crontab.")
+        if skipped_lines:
+            print(
+                f"No active jobs found in crontab "
+                f"({len(skipped_lines)} malformed line(s) skipped)."
+            )
+        else:
+            print("No active jobs found in crontab.")
         return
 
     if not sys.stdout.isatty():
@@ -2175,6 +2553,7 @@ def main() -> None:
         env_vars=env_vars,
         config=effective_cfg,
         ascii_mode=ascii_mode,
+        skipped_lines=skipped_lines,
     )
 
     def _handle_signal(signum: int, _frame: object) -> None:

@@ -713,6 +713,233 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
                     ConfigStore.load(missing_ini)
             self.assertEqual(cm.exception.code, 1)
 
+    def test_v130_job_comments_parsing_filter_and_detail_modal(self) -> None:
+        sample_path = os.path.join(os.path.dirname(__file__), "sample_crontab.txt")
+        sample_entries = CronParser.parse_entries(CrontabLoader.load_lines(sample_path))
+        self.assertEqual(sample_entries[0].comment, "1. Startup job on system boot")
+        self.assertEqual(
+            sample_entries[1].comment,
+            "2. Daily job using @daily macro and user profile sourcing",
+        )
+
+        lines = [
+            "# ====================================",
+            "# File header separated by blank line",
+            "",
+            "# -----",
+            "# Nightly DB dump",
+            "# Keeps 7 days of snapshots",
+            "00 02 * * * /usr/local/bin/dump_db.sh",
+            "# Detached comment before malformed line",
+            "bad line",
+            "15 03 * * * cd /opt && /usr/local/bin/no_comment.sh",
+        ]
+        entries = CronParser.parse_entries(lines)
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(entries[0].comment, "Nightly DB dump\nKeeps 7 days of snapshots")
+        self.assertEqual(entries[1].comment, "-")
+        self.assertTrue(entries[0].matches_filter("snapshots"))
+        self.assertFalse(entries[1].matches_filter("-"))
+
+        class _FakeWin:
+            def __init__(self, h: int, w: int) -> None:
+                self.h = h
+                self.w = w
+                self.lines: list[str] = []
+
+            def getmaxyx(self) -> tuple[int, int]:
+                return self.h, self.w
+
+            def erase(self) -> None:
+                self.lines.clear()
+
+            def addnstr(self, _y: int, _x: int, text: str, _max_len: int, _attr: int = 0) -> None:
+                self.lines.append(text)
+
+            def insstr(self, _y: int, _x: int, text: str, _attr: int = 0) -> None:
+                self.lines.append(text)
+
+            def noutrefresh(self) -> None:
+                pass
+
+        created: list[_FakeWin] = []
+        with mock.patch.object(
+            cronlens.curses, "newwin", side_effect=lambda h, w, _sy, _sx: created.append(_FakeWin(h, w)) or created[-1]
+        ):
+            CursesRenderer.draw_detail_modal(
+                _FakeWin(24, 80), entries[0], "(1/2)", ascii_mode=True, theme=cronlens.Theme.monochrome()  # type: ignore[arg-type]
+            )
+        rendered_text = "\n".join(created[-1].lines)
+        self.assertIn("Comment", rendered_text)
+        self.assertIn("Nightly DB dump", rendered_text)
+        self.assertIn("Keeps 7 days of snapshots", rendered_text)
+
+    def test_v130_skipped_malformed_lines_and_header_badge(self) -> None:
+        lines = [
+            "# comment",
+            "SHELL=/bin/bash",
+            "",
+            "malformed_one",
+            "00 05 * * * /bin/ok.sh",
+            "only four fields here",
+            "@reboot /bin/boot.sh",
+        ]
+        skipped = CronParser.parse_skipped_lines(lines)
+        self.assertEqual(skipped, [(4, "malformed_one"), (6, "only four fields here")])
+
+        entries = CronParser.parse_entries(lines)
+        app = CronLensApp(
+            entries=entries,
+            env_vars=["SHELL=/bin/bash"],
+            config=AppConfig(),
+            ascii_mode=True,
+            skipped_lines=skipped,
+        )
+
+        class _CaptureWin:
+            def __init__(self, h: int, w: int) -> None:
+                self.h = h
+                self.w = w
+                self.lines: list[str] = []
+
+            def getmaxyx(self) -> tuple[int, int]:
+                return self.h, self.w
+
+            def addnstr(self, _y: int, _x: int, text: str, _max_len: int, _attr: int = 0) -> None:
+                self.lines.append(text)
+
+            def noutrefresh(self) -> None:
+                pass
+
+        win = _CaptureWin(24, 140)
+        app._render(win, entries, 24, 140)  # type: ignore[arg-type]
+        self.assertTrue(any("skipped: 2!" in line for line in win.lines))
+
+    def test_v130_theme_picker_modal_preview_apply_and_cancel(self) -> None:
+        entries = CronParser.parse_entries(["00 05 * * * /bin/ok.sh"])
+        app = CronLensApp(
+            entries=entries,
+            env_vars=[],
+            config=AppConfig(theme="Classic", color=False),
+            ascii_mode=True,
+        )
+        self.assertEqual(app.theme_manager.palette_idx, 0)
+        self.assertFalse(app.theme_manager.color_enabled)
+
+        # Open picker, preview next theme, then cancel with Esc -> restores Classic + B&W
+        app._handle_main_key("t", 1, 10)
+        self.assertTrue(app.show_theme_modal)
+        app._handle_theme_modal_key("j")
+        self.assertEqual(app.theme_modal_cursor, 1)
+        self.assertEqual(app.theme_manager.palette_idx, 1)
+        self.assertTrue(app.theme_manager.color_enabled)
+        app._handle_theme_modal_key(27)  # Esc cancels
+        self.assertFalse(app.show_theme_modal)
+        self.assertEqual(app.theme_manager.palette_idx, 0)
+        self.assertFalse(app.theme_manager.color_enabled)
+
+        # Open picker again, jump to last theme with G, apply with Enter
+        app._handle_main_key("T", 1, 10)
+        app._handle_theme_modal_key("G")
+        last_idx = len(app.theme_manager.palettes) - 1
+        self.assertEqual(app.theme_modal_cursor, last_idx)
+        app._handle_theme_modal_key(10)  # Enter confirms
+        self.assertFalse(app.show_theme_modal)
+        self.assertEqual(app.theme_manager.palette_idx, last_idx)
+        self.assertTrue(app.theme_manager.color_enabled)
+
+        class _FakeWin:
+            def __init__(self, h: int, w: int) -> None:
+                self.h = h
+                self.w = w
+                self.lines: list[str] = []
+
+            def getmaxyx(self) -> tuple[int, int]:
+                return self.h, self.w
+
+            def erase(self) -> None:
+                self.lines.clear()
+
+            def addnstr(self, _y: int, _x: int, text: str, _max_len: int, _attr: int = 0) -> None:
+                self.lines.append(text)
+
+            def insstr(self, _y: int, _x: int, text: str, _attr: int = 0) -> None:
+                self.lines.append(text)
+
+            def noutrefresh(self) -> None:
+                pass
+
+        created: list[_FakeWin] = []
+        with mock.patch.object(
+            cronlens.curses, "newwin", side_effect=lambda h, w, _sy, _sx: created.append(_FakeWin(h, w)) or created[-1]
+        ):
+            off, max_scroll, _page = CursesRenderer.draw_theme_modal(
+                _FakeWin(12, 70),  # type: ignore[arg-type]
+                app.theme_manager.palettes,
+                cursor_idx=last_idx,
+                active_idx=0,
+                color_enabled=True,
+                ascii_mode=True,
+                theme=cronlens.Theme.monochrome(),
+                scroll_offset=0,
+            )
+        self.assertGreater(max_scroll, 0)
+        self.assertGreater(off, 0)
+        self.assertTrue(any(app.theme_manager.palettes[last_idx].name in line for line in created[-1].lines))
+
+    def test_v130_help_modal_rendering_and_scrolling(self) -> None:
+        entries = CronParser.parse_entries(["00 05 * * * /bin/ok.sh"])
+        app = CronLensApp(entries=entries, env_vars=[], config=AppConfig(), ascii_mode=True)
+
+        app._handle_main_key("?", 1, 10)
+        self.assertTrue(app.show_help_modal)
+        app.help_modal_max_scroll = 8
+        app.help_modal_page = 4
+        app._handle_help_modal_key("j")
+        self.assertEqual(app.help_modal_offset, 1)
+        app._handle_help_modal_key(cronlens.curses.KEY_NPAGE)
+        self.assertEqual(app.help_modal_offset, 5)
+        app._handle_help_modal_key("G")
+        self.assertEqual(app.help_modal_offset, 8)
+        app._handle_help_modal_key("g")
+        self.assertEqual(app.help_modal_offset, 0)
+        app._handle_help_modal_key("h")
+        self.assertFalse(app.show_help_modal)
+
+        class _FakeWin:
+            def __init__(self, h: int, w: int) -> None:
+                self.h = h
+                self.w = w
+                self.lines: list[str] = []
+
+            def getmaxyx(self) -> tuple[int, int]:
+                return self.h, self.w
+
+            def erase(self) -> None:
+                self.lines.clear()
+
+            def addnstr(self, _y: int, _x: int, text: str, _max_len: int, _attr: int = 0) -> None:
+                self.lines.append(text)
+
+            def insstr(self, _y: int, _x: int, text: str, _attr: int = 0) -> None:
+                self.lines.append(text)
+
+            def noutrefresh(self) -> None:
+                pass
+
+        created: list[_FakeWin] = []
+        with mock.patch.object(
+            cronlens.curses, "newwin", side_effect=lambda h, w, _sy, _sx: created.append(_FakeWin(h, w)) or created[-1]
+        ):
+            off, max_scroll, _ = CursesRenderer.draw_help_modal(
+                _FakeWin(12, 70), ascii_mode=True, theme=cronlens.Theme.monochrome(), scroll_offset=0  # type: ignore[arg-type]
+            )
+        self.assertEqual(off, 0)
+        self.assertGreater(max_scroll, 0)
+        rendered = "\n".join(created[-1].lines)
+        self.assertIn("Keyboard Shortcuts", rendered)
+        self.assertIn("Up/Dn", rendered)
+
 
 if __name__ == "__main__":
     unittest.main()
