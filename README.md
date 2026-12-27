@@ -3,20 +3,20 @@
 </p>
 
 <p align="center">
-  <strong>A zero-dependency, read-only terminal UI (<code>curses</code>) to inspect, filter, sort, and audit <code>crontab</code> jobs cleanly.</strong>
+  <strong>A zero-dependency, read-only-by-default terminal UI (<code>curses</code>) &amp; CLI to inspect, filter, sort, back up, recover, and audit <code>crontab</code> jobs cleanly.</strong>
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/python-3.7%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.7+" />
   <img src="https://img.shields.io/badge/dependencies-zero-a6e3a1?style=flat-square&labelColor=1e1e2e" alt="Zero Dependencies" />
-  <img src="https://img.shields.io/badge/mode-read--only-89dceb?style=flat-square&labelColor=1e1e2e" alt="Read-Only" />
+  <img src="https://img.shields.io/badge/mode-read--only%20default-89dceb?style=flat-square&labelColor=1e1e2e" alt="Read-Only Default" />
   <img src="https://img.shields.io/badge/license-GPL--3.0-f9e2af?style=flat-square&labelColor=1e1e2e" alt="License GPL-3.0" />
   <a href="https://pypi.org/project/cronlens/"><img src="https://img.shields.io/pypi/v/cronlens?style=flat-square&color=fabd2f&labelColor=1e1e2e" alt="PyPI Version" /></a>
   <a href="https://github.com/melo70/cronlens/releases"><img src="https://img.shields.io/github/v/release/melo70/cronlens?style=flat-square&color=89b4fa&labelColor=1e1e2e" alt="Latest Release" /></a>
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/melo70/cronlens/main/assets/demo.gif" alt="Interactive demo of cronlens showing navigation, detail modal, filtering, sorting, and theme cycling" width="800" />
+  <img src="https://raw.githubusercontent.com/melo70/cronlens/main/assets/demo.gif" alt="Interactive demo of cronlens showing CLI theme previews, navigation, detail modal with Next run countdown, theme picker, backups & diff, audit log, interactive help, and JSON export" width="800" />
 </p>
 
 ---
@@ -25,30 +25,30 @@
 
 Raw `crontab -l` output quickly becomes hard to scan when every line is packed with `. $HOME/.bash_profile;` prefixes, `cd ... &&` directory changes, flags, and output redirects (`>/dev/null 2>&1`).
 
-**`cronlens`** parses your crontab in memory (strictly read-only), strips boilerplate into structured columns, and lets you inspect every job in a clean table or a centered detail modal — using only the Python standard library.
+**`cronlens`** parses your crontab in memory (strictly read-only by default), strips boilerplate into structured columns, computes human-readable schedules and `Next run` countdowns, and adds Git-free local snapshot versioning, safe recovery, and persistent audit logging — all in a single file using only the Python standard library.
 
 ---
 
 ## Features
 
-* **Zero external dependencies**: Single-file Python script using only the standard library (`curses`, `shlex`, `re`, `argparse`, `subprocess`).
+* **Zero external dependencies**: Single-file Python script using only the standard library (`curses`, `shlex`, `re`, `argparse`, `subprocess`, `hashlib`, `difflib`, `datetime`).
 * **Wide Python compatibility**: Runs on **Python 3.7+** (including **Python 3.9** on enterprise Linux distributions such as RHEL 9).
-* **Smart command cleanup**: Automatically separates `.bash_profile` sourcing, `cd <dir> &&` working directories, executables, options/flags, and output redirects (toggleable anytime with `r`).
-* **Compact & 5-field cron views**: Switch between a human-friendly `HH:MM` + frequency view and the classic 5-field (`MIN HOUR DOM MON DOW`) layout (`f`).
-* **Centered detail modal**: Press `Enter` or `Space` to inspect a job's full breakdown (schedule, human-readable summary, live `Next run` countdown, expression, directory, executable, options, environment, redirect, comments, and original raw line) with automatic word wrapping and scrolling.
-* **Crontab environment inspector (`e`)**: Surfaces `KEY=VALUE` directives (`SHELL`, `PATH`, `MAILTO`, `LD_PRELOAD`, `BASH_ENV`, etc.) with an `env: N` header badge and a dedicated modal that flags execution-sensitive variables.
-* **18 built-in color themes + B&W mode**: Cycle through 12 universal 8-color palettes and 6 extended 256-color palettes (`c` / `C`), or toggle instant Black & White (`b`), with automatic high-contrast text on the highlighted row.
-* **Interactive UTF-8 filtering & sorting**: Filter live across directory, command, time, or frequency (`/`), and cycle sort order between original, schedule time, and directory (`s`).
+* **Smart command cleanup & adaptive views**: Separates `.bash_profile` sourcing, `cd <dir> &&` working directories, executables, options/flags, and output redirects (`r`), and switches cleanly between compact (`HH:MM` + frequency) and classic 5-field (`MIN HOUR DOM MON DOW`) layouts (`f`) — even on narrow terminals.
+* **System crontab & JSON export**: Inspect 6-field system crontabs (`/etc/crontab`, `/etc/cron.d/*`) with `--system` (`USER` column), or export structured JSON (jobs, schedules, `human`, `next_run`, env vars, comments, skipped lines) without a TTY via `--json`.
+* **Centered detail modal with `Summary` & live `Next run`**: Press `Enter` or `Space` to inspect every field (schedule, human-readable summary, pure-Python `Next run` countdown, 5-field expression, user, directory, executable, options, environment, redirect, associated `#` comments, and original raw line) with automatic word wrapping and scrolling (`PgUp`/`PgDn`).
+* **Crontab environment & malformed-line audit (`e`)**: Surfaces `KEY=VALUE` directives (`SHELL`, `PATH`, `MAILTO`, `LD_PRELOAD`, `BASH_ENV`, etc.) with an `env: N!` header badge and scrollable modal, plus a `skipped: N!` badge for malformed lines.
+* **18 built-in color themes, live Theme Picker (`t`) & `--list-themes`**: Browse 12 universal 8-color palettes and 6 extended 256-color palettes with live preview in the TUI (`t`) or ANSI color previews on the CLI (`--list-themes`), quick-cycle (`c` / `C`), or toggle Black & White (`b`).
+* **Git-free local backup, diff & safe recovery (`S` / `v`, `--backup` / `--diff` / `--restore`)**: Store immutable, SHA-256 verified snapshots under `~/.local/state/cronlens/backups/` with automatic deduplication, retention, colored unified diffs, automatic **pre-restore safety backups**, and recovery even after an accidental `crontab -r`.
+* **Persistent user & recovery audit log (`l`, `--log` / `--show-log`)**: Sanitized, size-rotating, append-only audit trail (`0600`) recording every backup, diff, restore (including cancellations and pre-restore IDs), config save, export, and session — inspectable from both CLI and a read-only TUI modal.
+* **Interactive Help menu with practical examples (`?` / `h`)**: Cursor-navigable Help catalog where pressing `Enter` (or double-clicking) opens an extended `Overview`, related `CLI / Config` flags, and 2–3 practical examples for every shortcut.
+* **Native TUI mouse support (`--no-mouse`)**: Left-click rows/themes/backups/help items, double-click to open details/diff or apply themes, scroll with the wheel, and click outside modals to close.
+* **Interactive UTF-8 filtering & sorting**: Filter live across directory, command, time, frequency, cron expression, human summary, comments, and username (`/`), and cycle sort order between `original`, `time`, and `directory` (`s`).
 * **Production & security hardened**:
-  * 10-second timeout on `crontab -l` (preferring system paths `/usr/bin:/bin`) to prevent hangs on PAM/NIS stalls.
-  * Strict LF (`\n`) line splitting and shell-safe command cleanup so hidden or chained commands cannot be masked in the cleaned view.
-  * Full C0/C1/BiDi/zero-width terminal sanitization across both the TUI and `stderr` output.
-  * Bounded input reads (`10 MiB` crontab / `1 MiB` config) to prevent OOM on oversized files or special devices.
-  * Atomic, symlink-safe `config.ini` saves with restrictive permissions (`0700` dir / `0600` file) and strict absolute `XDG_CONFIG_HOME` validation.
-  * Clean terminal restoration on `SIGINT`, `SIGTERM`, and `SIGHUP`.
-  * Early TTY checks when piping via `stdin` (`-`).
-  * Full screen redraw and color-pair reinitialization (`Ctrl+L` or `F5`), useful when switching terminal profiles in SSH clients like SecureCRT.
-  * Automatic ASCII border fallback (`+-|`) on non-UTF-8 / legacy terminals (`TERM=vt100`, `LANG=C`).
+  * 10-second timeout and incremental `10 MiB` memory cap on `crontab -l` (`Popen`, preferring `/usr/bin:/bin`) to prevent hangs and OOM.
+  * Strict LF (`\n`) line splitting and shell-safe command cleanup (excluding `%` and shell metacharacters) so hidden or chained commands cannot be masked.
+  * Full C0/C1/BiDi/zero-width terminal sanitization across TUI, `stderr`, and audit logs.
+  * Atomic, symlink-safe writes (`0700` dir / `0600` file, `fsync` + `os.replace`) for `config.ini`, backups, and audit logs, with strict absolute XDG validation.
+  * Clean terminal restoration on `SIGINT`, `SIGTERM`, and `SIGHUP`, `Ctrl+L`/`F5` full redraw, and automatic ASCII border fallback (`+-|`) on legacy/non-UTF-8 terminals (`TERM=vt100`, `LANG=C`).
 
 ---
 
