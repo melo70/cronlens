@@ -3,7 +3,7 @@
 *Language: **Italiano** · [English](./ROADMAP.md)*
 
 **Ultimo aggiornamento:** 2026-12-27  
-**Versione di riferimento:** `v1.1.0.post1`  
+**Versione di riferimento:** `v1.2.0`  
 **Documenti correlati:** [Code Review (`CODE_REVIEW.it.md`)](./CODE_REVIEW.it.md) · [Security Audit (`SECURITY_AUDIT.it.md`)](./SECURITY_AUDIT.it.md) · [Guida al codice (`guida-al-codice-cronlens.md`)](./guida-al-codice-cronlens.md)
 
 Questo documento traccia il piano incrementale di bugfix, hardening e nuove funzionalità per `cronlens`, nel rispetto dei vincoli architetturali del progetto (*single-file*, *zero-dependency*, *read-only*, Python 3.7+).
@@ -15,7 +15,7 @@ Questo documento traccia il piano incrementale di bugfix, hardening e nuove funz
 | Punto | Titolo | Riferimenti | Stato |
 | --- | --- | --- | --- |
 | **1** | Fix prioritari da Code Review (ASCII/`LC_ALL=C`, env, temi, UX) | `REV-01`, `REV-03`, `REV-04`, `REV-07`, `REV-08`, `REV-09`, `REV-12` (parz.) | **Completato** |
-| **2** | Modali scrollabili e layout su terminali stretti | `REV-02`, `REV-06` | Da fare |
+| **2** | Modali scrollabili e layout su terminali stretti | `REV-02`, `REV-06` | **Completato** |
 | **3** | Hardening, parser avanzato e prestazioni | `REV-05`, `REV-10`, `REV-11` | Da fare |
 | **4** | Nuove feature TUI (commenti job, Help `?`, righe saltate) | Miglioramento TUI | Da fare |
 | **5** | Nuove feature CLI (`--version`, `--list-themes`, `--json`, `--system`, flag inversi) | `REV-12` (residuo) + Miglioramento CLI | Da fare |
@@ -51,14 +51,14 @@ Interventi ad alto impatto e basso rischio tratti da [CODE_REVIEW.it.md](./CODE_
 
 ---
 
-## Punto 2 — Modali scrollabili e layout su terminali stretti
+## Punto 2 — Modali scrollabili e layout su terminali stretti ✅ *(Completato)*
 
-- [ ] **`REV-02` — Scroll verticale nei modali con indicatore di posizione:**
-  - **Modale variabili d'ambiente (`e`):** scorrimento con `↑`/`↓`, `j`/`k`, `PgUp`/`PgDn`, `g`/`G` e indicatore nel titolo/footer (es. `[1-12/28]`), così che variabili critiche in fondo (es. `LD_PRELOAD`) non siano mai inaccessibili.
-  - **Modale dettaglio job (`Enter`/`Space`):** scorrimento verticale con `PgUp`/`PgDn` (mantenendo `↑`/`↓` e `j`/`k` per cambiare job e azzerando lo scroll al cambio job) per ispezionare comandi e `Cron line` molto lunghi.
-- [ ] **`REV-06` — Layout pulito in vista `5-fields` su terminali stretti:**
-  - Evitare che `sum(widths) + gaps` superi `total_width` in `CursesRenderer.compute_widths()` su terminali stretti (24–40 colonne), adattando lo spazio separatore e ridistribuendo i tagli quando `diff < 0`.
-- [ ] **Test unitari:** copertura per modali con `> 30` righe, scroll clamp e `compute_widths()` a 7 colonne su larghezze 24–40.
+- [x] **`REV-02` — Scroll verticale nei modali con indicatore di posizione:**
+  - **Modale variabili d'ambiente (`e`):** scorrimento con `↑`/`↓`, `j`/`k`, `PgUp`/`PgDn`, `g`/`G` e indicatore nel titolo (`[first-last/total]`), così che variabili critiche in fondo (es. `LD_PRELOAD`) non siano mai inaccessibili.
+  - **Modale dettaglio job (`Enter`/`Space`):** scorrimento verticale con `PgUp`/`PgDn` e `g`/`G` (mantenendo `↑`/`↓` e `j`/`k` per cambiare job e azzerando lo scroll al cambio job) per ispezionare comandi e `Cron line` molto lunghi.
+- [x] **`REV-06` — Layout pulito in vista `5-fields` su terminali stretti:**
+  - Introdotto `CursesRenderer.column_gap()` (1 spazio su terminali stretti, 2 spazi normalmente) e ridistribuzione dei tagli in `compute_widths()` quando `diff < 0` per evitare overflow in vista a 7 colonne (24–40 colonne).
+- [x] **Test unitari:** aggiunti `test_rev02_scrollable_modals_and_key_navigation` e `test_rev06_compute_widths_narrow_terminal_no_overflow` in `test_cronlens.py`.
 
 ---
 

@@ -370,6 +370,125 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
         self.assertFalse(entries[1].matches_filter("30 05"))
         self.assertTrue(entries[1].matches_filter("15 14 * * 1-5"))
 
+    def test_rev02_scrollable_modals_and_key_navigation(self) -> None:
+        class _FakeWin:
+            def __init__(self, h: int, w: int) -> None:
+                self.h = h
+                self.w = w
+                self.lines: list[str] = []
+
+            def getmaxyx(self) -> tuple[int, int]:
+                return self.h, self.w
+
+            def erase(self) -> None:
+                self.lines.clear()
+
+            def addnstr(self, _y: int, _x: int, text: str, _max_len: int, _attr: int = 0) -> None:
+                self.lines.append(text)
+
+            def insstr(self, _y: int, _x: int, text: str, _attr: int = 0) -> None:
+                self.lines.append(text)
+
+            def noutrefresh(self) -> None:
+                pass
+
+        created_wins: list[_FakeWin] = []
+
+        def _fake_newwin(h: int, w: int, _sy: int, _sx: int) -> _FakeWin:
+            win = _FakeWin(h, w)
+            created_wins.append(win)
+            return win
+
+        stdscr = _FakeWin(16, 70)
+        env_vars = [f"VAR_{i:02d}=value_{i:02d}" for i in range(25)] + [
+            "LD_PRELOAD=/tmp/audit_target.so"
+        ]
+        theme = cronlens.Theme.monochrome()
+
+        with mock.patch.object(cronlens.curses, "newwin", side_effect=_fake_newwin):
+            off0, max_scroll, page = CursesRenderer.draw_env_modal(
+                stdscr, env_vars, ascii_mode=True, theme=theme, scroll_offset=0  # type: ignore[arg-type]
+            )
+            self.assertEqual(off0, 0)
+            self.assertGreater(max_scroll, 0)
+            self.assertGreaterEqual(page, 1)
+            self.assertFalse(any("LD_PRELOAD" in line for line in created_wins[-1].lines))
+            self.assertTrue(any("[1-" in line for line in created_wins[-1].lines))
+
+            off_end, max_scroll2, _ = CursesRenderer.draw_env_modal(
+                stdscr, env_vars, ascii_mode=True, theme=theme, scroll_offset=999  # type: ignore[arg-type]
+            )
+            self.assertEqual(off_end, max_scroll2)
+            self.assertTrue(any("LD_PRELOAD=/tmp/audit_target.so" in line for line in created_wins[-1].lines))
+
+            long_cmd = "/usr/local/bin/job.sh " + " ".join(f"--arg{i}=val{i}" for i in range(40))
+            long_entry = CronParser.parse_entries([f"00 03 * * * {long_cmd}"])[0]
+            d_off0, d_max, _ = CursesRenderer.draw_detail_modal(
+                stdscr, long_entry, "(1/1)", ascii_mode=True, theme=theme, scroll_offset=0  # type: ignore[arg-type]
+            )
+            self.assertEqual(d_off0, 0)
+            self.assertGreater(d_max, 0)
+            d_off_end, _, _ = CursesRenderer.draw_detail_modal(
+                stdscr, long_entry, "(1/1)", ascii_mode=True, theme=theme, scroll_offset=999  # type: ignore[arg-type]
+            )
+            self.assertEqual(d_off_end, d_max)
+            self.assertTrue(any("--arg39=val39" in line for line in created_wins[-1].lines))
+
+        entries = CronParser.parse_entries(
+            [
+                "00 01 * * * /bin/one",
+                "00 02 * * * /bin/two",
+            ]
+        )
+        app = CronLensApp(entries=entries, env_vars=env_vars, config=AppConfig(), ascii_mode=True)
+        app.show_env_modal = True
+        app.env_modal_max_scroll = 15
+        app.env_modal_page = 5
+        app._handle_env_modal_key("j")
+        self.assertEqual(app.env_modal_offset, 1)
+        app._handle_env_modal_key(cronlens.curses.KEY_NPAGE)
+        self.assertEqual(app.env_modal_offset, 6)
+        app._handle_env_modal_key("G")
+        self.assertEqual(app.env_modal_offset, 15)
+        app._handle_env_modal_key("g")
+        self.assertEqual(app.env_modal_offset, 0)
+        app._handle_env_modal_key(27)
+        self.assertFalse(app.show_env_modal)
+
+        app.show_modal = True
+        app.detail_modal_max_scroll = 10
+        app.detail_modal_page = 4
+        app._handle_detail_modal_key(cronlens.curses.KEY_NPAGE, 2)
+        self.assertEqual(app.detail_modal_offset, 4)
+        app._handle_detail_modal_key("G", 2)
+        self.assertEqual(app.detail_modal_offset, 10)
+        # Switching to the next job resets detail scroll offset
+        app._handle_detail_modal_key("j", 2)
+        self.assertEqual(app.selected, 1)
+        self.assertEqual(app.detail_modal_offset, 0)
+
+    def test_rev06_compute_widths_narrow_terminal_no_overflow(self) -> None:
+        headers = ["MIN", "HOUR", "DOM", "MON", "DOW", "DIR", "COMMAND"]
+        rows = [["*/15", "0-23", "*", "*", "1-5", "/opt/very/long/directory", "/usr/local/bin/backup.sh --full"]]
+        self.assertEqual(CursesRenderer.column_gap(7, 80), 2)
+        self.assertEqual(CursesRenderer.column_gap(7, 30), 1)
+
+        for total_width in range(24, 85):
+            gap = CursesRenderer.column_gap(len(headers), total_width)
+            widths = CursesRenderer.compute_widths(headers, rows, total_width, gap=gap)
+            self.assertEqual(len(widths), 7)
+            self.assertTrue(all(w >= 1 for w in widths))
+            if total_width >= 30:
+                self.assertTrue(all(w >= 3 for w in widths), f"width={total_width}, widths={widths}")
+            rendered_len = 1 + sum(widths) + (len(widths) - 1) * gap
+            self.assertLessEqual(
+                rendered_len,
+                total_width,
+                f"Overflow at total_width={total_width}: rendered_len={rendered_len}, widths={widths}",
+            )
+            row_str = " " + CursesRenderer.format_row(rows[0], widths, ascii_mode=True, gap=gap)
+            self.assertLessEqual(len(row_str), total_width)
+
 
 if __name__ == "__main__":
     unittest.main()

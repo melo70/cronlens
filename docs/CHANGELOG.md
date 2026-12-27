@@ -2,6 +2,20 @@
 
 All notable changes to **cronlens** (formerly `cron_pretty_curses`) are documented in this file.
 
+## [v1.2.0] - 2026-12-27
+
+### Added
+- **Scrollable Detail & Environment Modals**: Added vertical scrolling with position indicators (`[first-last/total]`) to both the Job Details modal (`PgUp`/`PgDn`, `g`/`G`, auto-reset when switching jobs with `↑`/`↓`) and the Crontab Environment Variables modal (`↑`/`↓`, `j`/`k`, `PgUp`/`PgDn`, `g`/`G`), ensuring long commands and bottom-listed sensitive variables (e.g. `LD_PRELOAD`) are always reachable.
+- **Adaptive Narrow-Terminal Column Layout**: `CursesRenderer.compute_widths()` now automatically narrows inter-column spacing from 2 spaces to 1 space on narrow terminals and redistributes column widths proportionally without overflowing the viewport in 7-column (`--full-cron`) mode.
+- **Project Documentation Organization**: Moved project documentation (`CHANGELOG.md`, `SECURITY_AUDIT.{md,it.md}`, code guides, `CODE_REVIEW.{md,it.md}`, and `ROADMAP.{md,it.md}`) under `docs/`.
+
+### Fixed
+- **ASCII / `LC_ALL=C` Terminal Rendering**: Added `ascii_mode` support to `TextSanitizer.truncate()` (`...`/`.` instead of `…`), replaced Unicode arrows (`↑↓`) with `Up/Dn` in ASCII footers, and added an ASCII `replace` fallback on `UnicodeEncodeError` in `CursesRenderer.safe_addnstr()` so footers and truncated cells never render blank under non-UTF-8 locales.
+- **Environment Directive Whitespace (`KEY = VALUE`)**: Updated `CronParser.ENV_VAR_RE` to allow optional whitespace before `=`, matching Vixie cron / cronie syntax.
+- **Selected-Row Contrast (`ColorPalette.sel_fg`)**: `ThemeManager.build_theme()` now honors `palette.sel_fg` and uses black foreground on bright selection backgrounds (`Sunset`, `Retro Amber`, `Gruvbox`, `Pastel`).
+- **Config Save Path Display (`~`)**: Restricted home-directory `~` substitution in `ConfigStore.save()` to exact home prefix matches so sibling paths (e.g. `/home/user2/...`) are not corrupted.
+- **Responsive `Esc` Key & Footer Safety**: Configured default `ESCDELAY=25` before `curses.wrapper()`, limited footer writes to `max_x - 1`, extended live filtering to include `cron_expression`, and added a `stderr` warning when `--theme` specifies an unknown palette.
+
 ## [v1.1.0] - 2026-12-22
 
 ### Added

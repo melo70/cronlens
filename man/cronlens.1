@@ -1,4 +1,4 @@
-.TH CRONLENS 1 "December 2026" "cronlens 1.1" "User Commands"
+.TH CRONLENS 1 "December 2026" "cronlens 1.2" "User Commands"
 .SH NAME
 cronlens \- minimal, read-only curses TUI viewer for crontab
 .SH SYNOPSIS
@@ -113,13 +113,15 @@ Start in Black & White mode.
 .SH KEYBINDINGS
 .TP
 .BR Up / Down ", " j / k
-Move the selection up or down (also works inside the Job Details modal).
+Move the selection up or down (switches jobs inside the Job Details modal;
+scrolls lines inside the Environment modal).
 .TP
 .BR PgUp / PgDn
-Scroll one page up or down.
+Scroll one page up or down (also scrolls inside the Job Details and Environment
+modals).
 .TP
 .BR g " / " G
-Jump to the first or last visible job.
+Jump to the first or last visible job (or top/bottom inside modals).
 .TP
 .BR Enter " / " Space
 Open the centered Job Details modal (press

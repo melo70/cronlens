@@ -24,11 +24,11 @@ Questa revisione individua **1 bug di priorità Alta**, **2 criticità di priori
 | ID | Titolo | Priorità | Categoria | Area (`cronlens.py`) | Stato |
 | --- | --- | --- | --- | --- | --- |
 | REV-01 | Caratteri Unicode residui in modalità ASCII / locale `LC_ALL=C` (testo invisibile) | **Alta** | Bug / Compatibilità | `TextSanitizer.truncate`, `safe_addnstr`, footer | Risolto |
-| REV-02 | Modali non scrollabili con troncamento silenzioso (blind spot audit) | **Media** | Audit / UX | `draw_detail_modal`, `draw_env_modal` | Aperto |
+| REV-02 | Modali non scrollabili con troncamento silenzioso (blind spot audit) | **Media** | Audit / UX | `draw_detail_modal`, `draw_env_modal` | Risolto |
 | REV-03 | `ENV_VAR_RE` non riconosce spazi attorno a `=` (`KEY = VALUE`) | **Media** | Parsing / Audit | `CronParser.ENV_VAR_RE` | Risolto |
 | REV-04 | Campo morto `ColorPalette.sel_fg` ignorato in `ThemeManager.build_theme` | **Bassa** | Bug / Qualità | `ColorPalette`, `ThemeManager.build_theme` | Risolto |
 | REV-05 | Limite di memoria `crontab -l` verificato dopo l'allocazione completa | **Bassa** | Hardening / Memoria | `CrontabLoader._read_system_crontab` | Aperto |
-| REV-06 | Overflow larghezza colonne in vista `5-fields` su terminali stretti | **Bassa** | Layout / UX | `CursesRenderer.compute_widths` | Aperto |
+| REV-06 | Overflow larghezza colonne in vista `5-fields` su terminali stretti | **Bassa** | Layout / UX | `CursesRenderer.compute_widths` | Risolto |
 | REV-07 | Sostituzione `~` imprecisa nel messaggio di salvataggio config | **Info** | Bug minore | `ConfigStore.save` | Risolto |
 | REV-08 | Latenza del tasto `Esc` in `curses` (`ESCDELAY` non configurato) | **Info** | UX | `main` / `CronLensApp.run` | Risolto |
 | REV-09 | Filtro live non include `cron_expression` in vista `5-fields` | **Info** | UX | `CronEntry.matches_filter` | Risolto |

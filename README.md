@@ -167,9 +167,9 @@ sort = time
 
 | Key | Action |
 |---|---|
-| `↑` / `↓` or `j` / `k` | Move selection (also works inside the detail modal) |
-| `PgUp` / `PgDn` | Scroll one page up / down |
-| `g` / `G` | Jump to first / last job |
+| `↑` / `↓` or `j` / `k` | Move selection (switch job in detail modal, scroll in env modal) |
+| `PgUp` / `PgDn` | Scroll one page up / down (also scrolls inside detail and env modals) |
+| `g` / `G` | Jump to top / bottom (also inside detail and env modals) |
 | `Enter` / `Space` | Open centered detail modal (`Esc`, `Enter`, or `q` to close) |
 | `/` | Interactive filter (press `Enter` to keep, `Esc` to clear) |
 | `s` | Cycle sort order (`original` → `time` → `directory`) |

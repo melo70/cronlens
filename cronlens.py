@@ -23,9 +23,9 @@ Usage:
   python3 cronlens.py --config my.ini   # load/save a custom config file
 
 Keyboard shortcuts:
-  Up/Down, j/k    Move selection (also inside the detail modal)
-  PgUp/PgDn       Scroll one page
-  g / G           Jump to first / last job
+  Up/Down, j/k    Move selection (switch job in detail modal, scroll in env modal)
+  PgUp/PgDn       Scroll one page (also inside detail and env modals)
+  g / G           Jump to top / bottom (also inside detail and env modals)
   /               Filter by directory, script, or time (Esc to clear)
   s               Cycle sort order (original / time / directory)
   f               Toggle compact view / 5-field cron view
@@ -1200,10 +1200,28 @@ class CursesRenderer:
             pass
 
     @staticmethod
-    def compute_widths(headers: list[str], rows: list[list[str]], total_width: int) -> list[int]:
+    def column_gap(cols: int, total_width: int) -> int:
+        """Returns inter-column spacing (2 spaces normally, 1 space on narrow terminals)."""
+        if cols <= 1:
+            return 0
+        if total_width - 2 - (cols - 1) * 2 < cols * 3:
+            return 1
+        return 2
+
+    @classmethod
+    def compute_widths(
+        cls,
+        headers: list[str],
+        rows: list[list[str]],
+        total_width: int,
+        gap: int | None = None,
+    ) -> list[int]:
         cols = len(headers)
-        gaps = (cols - 1) * 2
-        usable = max(total_width - 2 - gaps, cols * 3)
+        if cols == 0:
+            return []
+        col_gap = cls.column_gap(cols, total_width) if gap is None else max(0, gap)
+        gaps = (cols - 1) * col_gap
+        usable = max(cols, total_width - 2 - gaps)
 
         natural = [
             max(len(h), *(len(r[i]) for r in rows)) if rows else len(h)
@@ -1220,15 +1238,32 @@ class CursesRenderer:
             widths[-1] = usable - fixed_sum
             return widths
 
+        min_col = 3 if usable >= cols * 3 else 1
         scale = usable / max(sum(widths), 1)
-        widths = [max(3, int(w * scale)) for w in widths]
+        widths = [max(min_col, int(w * scale)) for w in widths]
         diff = usable - sum(widths)
-        widths[-1] = max(3, widths[-1] + diff)
+        if diff > 0:
+            widths[-1] += diff
+        elif diff < 0:
+            excess = -diff
+            while excess > 0:
+                candidates = [i for i, w in enumerate(widths) if w > min_col]
+                if not candidates:
+                    break
+                widest = max(candidates, key=lambda i: widths[i])
+                widths[widest] -= 1
+                excess -= 1
         return widths
 
     @staticmethod
-    def format_row(cells: list[str], widths: list[int], ascii_mode: bool = False) -> str:
-        return "  ".join(
+    def format_row(
+        cells: list[str],
+        widths: list[int],
+        ascii_mode: bool = False,
+        gap: int = 2,
+    ) -> str:
+        sep = " " * max(0, gap)
+        return sep.join(
             f"{TextSanitizer.truncate(val, w, ascii_mode=ascii_mode):<{w}}"
             for val, w in zip(cells, widths)
         )
@@ -1243,8 +1278,10 @@ class CursesRenderer:
         attrs: list[int],
         max_x: int,
         ascii_mode: bool = False,
+        gap: int = 2,
     ) -> None:
         x = 1
+        col_gap = max(0, gap)
         for idx, (val, w, attr) in enumerate(zip(cells, widths, attrs)):
             if x >= max_x:
                 break
@@ -1252,7 +1289,7 @@ class CursesRenderer:
             cls.safe_addnstr(win, y, x, text, min(w, max_x - x), attr)
             x += w
             if idx < len(cells) - 1:
-                x += 2
+                x += col_gap
 
     @classmethod
     def draw_detail_modal(
@@ -1262,10 +1299,11 @@ class CursesRenderer:
         pos_label: str,
         ascii_mode: bool,
         theme: Theme,
-    ) -> None:
+        scroll_offset: int = 0,
+    ) -> tuple[int, int, int]:
         max_y, max_x = stdscr.getmaxyx()
         if max_y < 10 or max_x < 34:
-            return
+            return 0, 0, 1
 
         fields: list[tuple[str, str, int]] = [
             ("Schedule", entry.schedule_summary, theme.time),
@@ -1297,15 +1335,28 @@ class CursesRenderer:
         start_y = max(0, (max_y - modal_h) // 2)
         start_x = max(0, (max_x - modal_w) // 2)
 
+        total_lines = len(rendered_lines)
+        max_content_rows = max(1, modal_h - 5)
+        max_scroll = max(0, total_lines - max_content_rows)
+        clamped_offset = max(0, min(scroll_offset, max_scroll))
+
         try:
             win = curses.newwin(modal_h, modal_w, start_y, start_x)
         except curses.error:
-            return
+            return clamped_offset, max_scroll, max_content_rows
         try:
             win.erase()
             cls.draw_box(win, modal_h, modal_w, ascii_mode=ascii_mode, attr=theme.dim)
 
-            title = f" Job Details {pos_label} [{theme.name}] "
+            if max_scroll > 0:
+                first_row = clamped_offset + 1
+                last_row = min(total_lines, clamped_offset + max_content_rows)
+                title = (
+                    f" Job Details {pos_label} [{theme.name}] "
+                    f"({first_row}-{last_row}/{total_lines}) "
+                )
+            else:
+                title = f" Job Details {pos_label} [{theme.name}] "
             cls.safe_addnstr(
                 win,
                 0,
@@ -1315,10 +1366,8 @@ class CursesRenderer:
                 theme.title,
             )
 
-            max_content_rows = modal_h - 4
-            for idx_line, (lbl, chunk, is_first, val_attr) in enumerate(
-                rendered_lines[:max_content_rows]
-            ):
+            visible_slice = rendered_lines[clamped_offset : clamped_offset + max_content_rows]
+            for idx_line, (lbl, chunk, is_first, val_attr) in enumerate(visible_slice):
                 y = 2 + idx_line
                 if is_first:
                     label_str = f"{lbl:<{label_w}} :"
@@ -1328,9 +1377,15 @@ class CursesRenderer:
 
             footer_y = modal_h - 2
             nav_keys = "Up/Dn" if ascii_mode else "↑↓"
-            footer_txt = (
-                f"Esc/Enter/q: close  {nav_keys}: job  b: B&W  c/C: theme  Ctrl+L: redraw"
-            )
+            if max_scroll > 0:
+                footer_txt = (
+                    f"Esc/Enter/q: close  {nav_keys}: job  PgUp/PgDn: scroll  "
+                    f"b: B&W  c/C: theme"
+                )
+            else:
+                footer_txt = (
+                    f"Esc/Enter/q: close  {nav_keys}: job  b: B&W  c/C: theme  Ctrl+L: redraw"
+                )
             cls.safe_addnstr(
                 win,
                 footer_y,
@@ -1342,6 +1397,7 @@ class CursesRenderer:
             win.noutrefresh()
         finally:
             del win
+        return clamped_offset, max_scroll, max_content_rows
 
     @classmethod
     def draw_env_modal(
@@ -1350,10 +1406,11 @@ class CursesRenderer:
         env_vars: list[str],
         ascii_mode: bool,
         theme: Theme,
-    ) -> None:
+        scroll_offset: int = 0,
+    ) -> tuple[int, int, int]:
         max_y, max_x = stdscr.getmaxyx()
         if max_y < 10 or max_x < 34:
-            return
+            return 0, 0, 1
 
         modal_w = min(max(58, max_x - 8), 88, max_x - 2)
         inner_w = modal_w - 4
@@ -1380,14 +1437,27 @@ class CursesRenderer:
         start_y = max(0, (max_y - modal_h) // 2)
         start_x = max(0, (max_x - modal_w) // 2)
 
+        total_lines = len(rendered_lines)
+        max_content_rows = max(1, modal_h - 5)
+        max_scroll = max(0, total_lines - max_content_rows)
+        clamped_offset = max(0, min(scroll_offset, max_scroll))
+
         try:
             win = curses.newwin(modal_h, modal_w, start_y, start_x)
         except curses.error:
-            return
+            return clamped_offset, max_scroll, max_content_rows
         try:
             win.erase()
             cls.draw_box(win, modal_h, modal_w, ascii_mode=ascii_mode, attr=theme.dim)
-            title = f" Crontab Environment Variables ({len(env_vars)}) "
+            if max_scroll > 0:
+                first_row = clamped_offset + 1
+                last_row = min(total_lines, clamped_offset + max_content_rows)
+                title = (
+                    f" Crontab Environment Variables ({len(env_vars)}) "
+                    f"[{first_row}-{last_row}/{total_lines}] "
+                )
+            else:
+                title = f" Crontab Environment Variables ({len(env_vars)}) "
             cls.safe_addnstr(
                 win,
                 0,
@@ -1397,12 +1467,19 @@ class CursesRenderer:
                 theme.title,
             )
 
-            max_content_rows = modal_h - 4
-            for idx_line, (chunk, attr) in enumerate(rendered_lines[:max_content_rows]):
+            visible_slice = rendered_lines[clamped_offset : clamped_offset + max_content_rows]
+            for idx_line, (chunk, attr) in enumerate(visible_slice):
                 cls.safe_addnstr(win, 2 + idx_line, 2, chunk, inner_w, attr)
 
             footer_y = modal_h - 2
-            footer_txt = "Esc/Enter/e/q: close  ([!] = execution-sensitive variable)"
+            if max_scroll > 0:
+                nav_keys = "Up/Dn" if ascii_mode else "↑↓"
+                footer_txt = (
+                    f"Esc/Enter/e/q: close  {nav_keys}/jk/PgUp/PgDn: scroll  "
+                    f"([!] = sensitive)"
+                )
+            else:
+                footer_txt = "Esc/Enter/e/q: close  ([!] = execution-sensitive variable)"
             cls.safe_addnstr(
                 win,
                 footer_y,
@@ -1414,6 +1491,7 @@ class CursesRenderer:
             win.noutrefresh()
         finally:
             del win
+        return clamped_offset, max_scroll, max_content_rows
 
 
 # ---------------------------------------------------------------------------
@@ -1456,6 +1534,12 @@ class CronLensApp:
         self.filtering = False
         self.show_modal = False
         self.show_env_modal = False
+        self.detail_modal_offset = 0
+        self.detail_modal_max_scroll = 0
+        self.detail_modal_page = 1
+        self.env_modal_offset = 0
+        self.env_modal_max_scroll = 0
+        self.env_modal_page = 1
         self.selected = 0
         self.offset = 0
         self.status_msg = ""
@@ -1574,11 +1658,16 @@ class CronLensApp:
             else ["TIME", "FREQ", "DIRECTORY", "SCRIPT / COMMAND"]
         )
         rows = [e.row_cells(full_cron=self.full_cron, raw_mode=self.raw_mode) for e in visible]
-        widths = CursesRenderer.compute_widths(headers, rows, max_x)
+        col_gap = CursesRenderer.column_gap(len(headers), max_x)
+        widths = CursesRenderer.compute_widths(headers, rows, max_x, gap=col_gap)
         col_attrs = theme.cell_attrs(full_cron=self.full_cron)
 
-        header_line = " " + CursesRenderer.format_row(headers, widths, ascii_mode=self.ascii_mode)
-        sep_line = " " + "  ".join(("-" if self.ascii_mode else "─") * w for w in widths)
+        header_line = " " + CursesRenderer.format_row(
+            headers, widths, ascii_mode=self.ascii_mode, gap=col_gap
+        )
+        sep_line = " " + (" " * col_gap).join(
+            ("-" if self.ascii_mode else "─") * w for w in widths
+        )
         CursesRenderer.safe_addnstr(stdscr, table_top, 0, header_line, max_x, theme.title)
         CursesRenderer.safe_addnstr(stdscr, table_top + 1, 0, sep_line, max_x, theme.dim)
 
@@ -1594,7 +1683,7 @@ class CronLensApp:
                 y = list_top + row_i
                 if idx_item == self.selected:
                     line_str = " " + CursesRenderer.format_row(
-                        rows[idx_item], widths, ascii_mode=self.ascii_mode
+                        rows[idx_item], widths, ascii_mode=self.ascii_mode, gap=col_gap
                     )
                     padded = line_str.ljust(max_x)
                     CursesRenderer.safe_addnstr(stdscr, y, 0, padded, max_x, theme.selected)
@@ -1607,26 +1696,33 @@ class CronLensApp:
                         col_attrs,
                         max_x,
                         ascii_mode=self.ascii_mode,
+                        gap=col_gap,
                     )
 
         self._render_footer(stdscr, footer_y, max_x, theme)
         stdscr.noutrefresh()
 
         if self.show_env_modal:
-            CursesRenderer.draw_env_modal(
-                stdscr,
-                self.env_vars,
-                ascii_mode=self.ascii_mode,
-                theme=theme,
+            self.env_modal_offset, self.env_modal_max_scroll, self.env_modal_page = (
+                CursesRenderer.draw_env_modal(
+                    stdscr,
+                    self.env_vars,
+                    ascii_mode=self.ascii_mode,
+                    theme=theme,
+                    scroll_offset=self.env_modal_offset,
+                )
             )
         elif self.show_modal and visible:
             pos_label = f"({self.selected + 1}/{len(visible)})"
-            CursesRenderer.draw_detail_modal(
-                stdscr,
-                visible[self.selected],
-                pos_label,
-                ascii_mode=self.ascii_mode,
-                theme=theme,
+            self.detail_modal_offset, self.detail_modal_max_scroll, self.detail_modal_page = (
+                CursesRenderer.draw_detail_modal(
+                    stdscr,
+                    visible[self.selected],
+                    pos_label,
+                    ascii_mode=self.ascii_mode,
+                    theme=theme,
+                    scroll_offset=self.detail_modal_offset,
+                )
             )
 
         return list_height
@@ -1703,16 +1799,44 @@ class CronLensApp:
     def _handle_env_modal_key(self, key: int | str) -> None:
         if key in (27, 10, 13, curses.KEY_ENTER, " ", "e", "E", "q", "Q"):
             self.show_env_modal = False
+            self.env_modal_offset = 0
+        elif key in (curses.KEY_DOWN, "j"):
+            self.env_modal_offset = min(self.env_modal_max_scroll, self.env_modal_offset + 1)
+        elif key in (curses.KEY_UP, "k"):
+            self.env_modal_offset = max(0, self.env_modal_offset - 1)
+        elif key == curses.KEY_NPAGE:
+            self.env_modal_offset = min(
+                self.env_modal_max_scroll, self.env_modal_offset + self.env_modal_page
+            )
+        elif key == curses.KEY_PPAGE:
+            self.env_modal_offset = max(0, self.env_modal_offset - self.env_modal_page)
+        elif key == "g":
+            self.env_modal_offset = 0
+        elif key == "G":
+            self.env_modal_offset = self.env_modal_max_scroll
 
     def _handle_detail_modal_key(self, key: int | str, visible_count: int) -> None:
         if key in (27, 10, 13, curses.KEY_ENTER, " ", "q", "Q"):
             self.show_modal = False
+            self.detail_modal_offset = 0
         elif key in (curses.KEY_DOWN, "j"):
             if visible_count and self.selected < visible_count - 1:
                 self.selected += 1
+                self.detail_modal_offset = 0
         elif key in (curses.KEY_UP, "k"):
             if self.selected > 0:
                 self.selected -= 1
+                self.detail_modal_offset = 0
+        elif key == curses.KEY_NPAGE:
+            self.detail_modal_offset = min(
+                self.detail_modal_max_scroll, self.detail_modal_offset + self.detail_modal_page
+            )
+        elif key == curses.KEY_PPAGE:
+            self.detail_modal_offset = max(0, self.detail_modal_offset - self.detail_modal_page)
+        elif key == "g":
+            self.detail_modal_offset = 0
+        elif key == "G":
+            self.detail_modal_offset = self.detail_modal_max_scroll
         elif key in ("b", "B"):
             self.theme_manager.toggle_color()
         elif key == "c":
@@ -1767,6 +1891,7 @@ class CronLensApp:
         elif key == "r":
             self.raw_mode = not self.raw_mode
         elif key in ("e", "E"):
+            self.env_modal_offset = 0
             self.show_env_modal = True
         elif key in ("b", "B"):
             self.theme_manager.toggle_color()
@@ -1782,6 +1907,7 @@ class CronLensApp:
             self._save_preferences()
         elif key in (10, 13, curses.KEY_ENTER, " "):
             if visible_count:
+                self.detail_modal_offset = 0
                 self.show_modal = True
         return True
 
