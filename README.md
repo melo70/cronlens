@@ -211,6 +211,11 @@ For the post-`v1.1.0` code review, open findings, and prioritized improvement pl
 * **English**: [Code Review (`docs/CODE_REVIEW.md`)](https://github.com/melo70/cronlens/blob/main/docs/CODE_REVIEW.md)
 * **Italiano**: [Code Review (`docs/CODE_REVIEW.it.md`)](https://github.com/melo70/cronlens/blob/main/docs/CODE_REVIEW.it.md)
 
+For the incremental improvement checklist and planned features:
+
+* **English**: [Roadmap (`docs/ROADMAP.md`)](https://github.com/melo70/cronlens/blob/main/docs/ROADMAP.md)
+* **Italiano**: [Roadmap (`docs/ROADMAP.it.md`)](https://github.com/melo70/cronlens/blob/main/docs/ROADMAP.it.md)
+
 For offline Unix/Linux reference:
 
 * **Manual page**: [`man/cronlens.1`](https://github.com/melo70/cronlens/blob/main/man/cronlens.1) (`man ./man/cronlens.1`)
