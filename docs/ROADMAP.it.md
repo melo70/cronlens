@@ -3,7 +3,7 @@
 *Language: **Italiano** · [English](./ROADMAP.md)*
 
 **Ultimo aggiornamento:** 2026-12-27  
-**Versione di riferimento:** `v1.4.0`  
+**Versione di riferimento:** `v1.5.0`  
 **Documenti correlati:** [Code Review (`CODE_REVIEW.it.md`)](./CODE_REVIEW.it.md) · [Security Audit (`SECURITY_AUDIT.it.md`)](./SECURITY_AUDIT.it.md) · [Guida al codice (`guida-al-codice-cronlens.md`)](./guida-al-codice-cronlens.md)
 
 Questo documento traccia il piano incrementale di bugfix, hardening e nuove funzionalità per `cronlens`, nel rispetto dei vincoli architetturali del progetto (*single-file*, *zero-dependency*, *read-only* di default, Python 3.7+).
@@ -19,7 +19,7 @@ Questo documento traccia il piano incrementale di bugfix, hardening e nuove funz
 | **3** | `v1.2.2` | Hardening, parser avanzato e prestazioni | `REV-05`, `REV-10`, `REV-11` | **Completato** |
 | **4** | `v1.3.0` | Nuove feature TUI (commenti job, lista temi, Help `?`, righe saltate) | Miglioramento TUI | **Completato** |
 | **5** | `v1.4.0` *(parz. `v1.2.1`)* | Nuove feature CLI (`--version`, `--list-themes`, `--json`, `--system`, flag inversi) | `REV-12` (residuo) + Miglioramento CLI | **Completato** |
-| **6** | `v1.5.0` | Schedule leggibile e calcolo prossima esecuzione (`Next run`) | Miglioramento dominio | Da fare |
+| **6** | `v1.5.0` | Schedule leggibile e calcolo prossima esecuzione (`Next run`) | Miglioramento dominio | **Completato** |
 | **7** | `v1.6.0` | Backup, versioning locale (senza Git) e recovery dei job (CLI + TUI) | Produzione / Disaster Recovery | Da fare |
 | **8** | `v1.7.0` | Audit logging delle operazioni utente, backup e recovery (CLI + TUI) | Audit / Tracciabilità | Da fare |
 | **9** | `v1.8.0` | Supporto mouse nella TUI (click sinistro, selezione temi e scroll) | Usabilità TUI | Da fare |
@@ -110,13 +110,13 @@ Interventi ad alto impatto e basso rischio tratti da [CODE_REVIEW.it.md](./CODE_
 
 ---
 
-## Punto 6 — Schedule leggibile & prossima esecuzione (`v1.5.0`)
+## Punto 6 — Schedule leggibile & prossima esecuzione (`v1.5.0`) ✅ *(Completato)*
 
-- [ ] **Descrizione sintetica dello schedule:**
-  - Tradurre pattern comuni in etichette leggibili senza dipendenze esterne (es. `*/15 * * * *` → `every 15m`, `0 2 * * 1-5` → `02:00 (Mon-Fri)`).
-- [ ] **Calcolo prossima esecuzione (`Next run`):**
-  - Calcolare in puro Python (`datetime`) la prossima data/ora di esecuzione per i job con espressione a 5 campi (con gestione corretta di range, step, liste, nomi mesi/giorni e combinazione DOM/DOW) e mostrarla nel modale di dettaglio.
-- [ ] **Test unitari:** suite dedicata su edge case cron (anni bisestili, fine mese, `0`/`7` per domenica, step e liste, cambio anno).
+- [x] **Descrizione sintetica dello schedule (`CronSchedule.describe`):**
+  - Traduce pattern comuni e macro `@` in etichette leggibili senza dipendenze esterne (es. `*/15 * * * *` → `every 15m`, `00 09 * * 1-5` → `Mon-Fri at 09:00`, `45 09,21 * * *` → `daily at 09:45, 21:45`), visibili nel campo `Summary` del modale dettaglio, in `schedule.human` nel `--json` e ricercabili tramite `/`.
+- [x] **Calcolo prossima esecuzione (`CronSchedule.next_run` / `format_next_run`):**
+  - Motore puro Python (`datetime`/`calendar`) a salti rapidi per 5 campi e macro `@` (range, step, liste, nomi mesi/giorni, `0`/`7` per domenica, `FRI-SUN`, semantica OR di Vixie cron per DOM/DOW), mostrato nel campo `Next run` del modale con countdown relativo live e come ISO-8601 `schedule.next_run` nel `--json`.
+- [x] **Test unitari:** aggiunti `test_v150_human_schedule_descriptions_and_filter`, `test_v150_next_run_edge_cases` e `test_v150_next_run_formatting_detail_modal_and_json` (anni bisestili 29 febbraio, date impossibili, fine mese, cambio anno, `0`/`7`, step/liste, DOM/DOW OR).
 
 ---
 

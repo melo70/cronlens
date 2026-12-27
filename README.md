@@ -35,7 +35,7 @@ Raw `crontab -l` output quickly becomes hard to scan when every line is packed w
 * **Wide Python compatibility**: Runs on **Python 3.7+** (including **Python 3.9** on enterprise Linux distributions such as RHEL 9).
 * **Smart command cleanup**: Automatically separates `.bash_profile` sourcing, `cd <dir> &&` working directories, executables, options/flags, and output redirects (toggleable anytime with `r`).
 * **Compact & 5-field cron views**: Switch between a human-friendly `HH:MM` + frequency view and the classic 5-field (`MIN HOUR DOM MON DOW`) layout (`f`).
-* **Centered detail modal**: Press `Enter` or `Space` to inspect a job's full breakdown (schedule, expression, directory, executable, options, environment, redirect, and original raw line) with automatic word wrapping.
+* **Centered detail modal**: Press `Enter` or `Space` to inspect a job's full breakdown (schedule, human-readable summary, live `Next run` countdown, expression, directory, executable, options, environment, redirect, comments, and original raw line) with automatic word wrapping and scrolling.
 * **Crontab environment inspector (`e`)**: Surfaces `KEY=VALUE` directives (`SHELL`, `PATH`, `MAILTO`, `LD_PRELOAD`, `BASH_ENV`, etc.) with an `env: N` header badge and a dedicated modal that flags execution-sensitive variables.
 * **18 built-in color themes + B&W mode**: Cycle through 12 universal 8-color palettes and 6 extended 256-color palettes (`c` / `C`), or toggle instant Black & White (`b`), with automatic high-contrast text on the highlighted row.
 * **Interactive UTF-8 filtering & sorting**: Filter live across directory, command, time, or frequency (`/`), and cycle sort order between original, schedule time, and directory (`s`).

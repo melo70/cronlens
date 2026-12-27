@@ -1099,6 +1099,213 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
             self.assertEqual(app.borders_setting, "unicode")
             self.assertEqual(app.SORT_MODES[app.sort_idx], "time")
 
+    def test_v150_human_schedule_descriptions_and_filter(self) -> None:
+        from cronlens import CronSchedule
+
+        cases = [
+            (("@reboot", "-", "-", "-", "-"), "on system boot"),
+            (("@hourly", "-", "-", "-", "-"), "every hour"),
+            (("@daily", "-", "-", "-", "-"), "daily at 00:00"),
+            (("@weekly", "-", "-", "-", "-"), "weekly (Sun at 00:00)"),
+            (("@monthly", "-", "-", "-", "-"), "monthly (day 1 at 00:00)"),
+            (("@yearly", "-", "-", "-", "-"), "yearly (Jan 1 at 00:00)"),
+            (("*", "*", "*", "*", "*"), "every minute"),
+            (("*/5", "*", "*", "*", "*"), "every 5m"),
+            (("0", "*/2", "*", "*", "*"), "every 2h"),
+            (("00", "*", "*", "*", "*"), "hourly at :00"),
+            (("30", "05", "*", "*", "*"), "daily at 05:30"),
+            (("45", "09,21", "*", "*", "*"), "daily at 09:45, 21:45"),
+            (("15", "08-18", "*", "*", "1-5"), "Mon-Fri, 08:00-18:00 at :15"),
+            (("30", "12", "*", "*", "1,3,5"), "Mon,Wed,Fri at 12:30"),
+            (("30", "03", "1", "*", "*"), "monthly (day 1) at 03:30"),
+            (("00", "04", "1", "1,4,7,10", "*"), "day 1 of Jan,Apr,Jul,Oct at 04:00"),
+        ]
+        for fields, expected in cases:
+            self.assertEqual(CronSchedule.describe(*fields), expected, f"Failed for {fields}")
+
+        entries = CronParser.parse_entries(
+            [
+                "*/15 * * * * /bin/poll.sh",
+                "00 09 * * 1-5 /bin/work.sh",
+            ]
+        )
+        self.assertTrue(entries[0].matches_filter("every 15m"))
+        self.assertTrue(entries[1].matches_filter("mon-fri"))
+
+    def test_v150_next_run_edge_cases(self) -> None:
+        import datetime
+        from cronlens import CronSchedule
+
+        # Strictly in the future
+        self.assertEqual(
+            CronSchedule.next_run("30", "5", "*", "*", "*", datetime.datetime(2026, 12, 27, 5, 29, 45)),
+            datetime.datetime(2026, 12, 27, 5, 30),
+        )
+        self.assertEqual(
+            CronSchedule.next_run("30", "5", "*", "*", "*", datetime.datetime(2026, 12, 27, 5, 30, 0)),
+            datetime.datetime(2026, 12, 28, 5, 30),
+        )
+
+        # Leap year Feb 29
+        self.assertEqual(
+            CronSchedule.next_run("0", "0", "29", "2", "*", datetime.datetime(2026, 12, 27, 15, 0)),
+            datetime.datetime(2028, 2, 29, 0, 0),
+        )
+
+        # Impossible calendar dates return None cleanly
+        self.assertIsNone(
+            CronSchedule.next_run("0", "0", "31", "2", "*", datetime.datetime(2026, 1, 1, 0, 0))
+        )
+        self.assertIsNone(
+            CronSchedule.next_run("0", "0", "31", "4,6,9,11", "*", datetime.datetime(2026, 1, 1, 0, 0))
+        )
+
+        # Month-end skip (Feb has 28 days in 2026 -> jumps to Mar 31)
+        self.assertEqual(
+            CronSchedule.next_run("0", "0", "31", "*", "*", datetime.datetime(2026, 2, 1, 0, 0)),
+            datetime.datetime(2026, 3, 31, 0, 0),
+        )
+
+        # Year rollover
+        self.assertEqual(
+            CronSchedule.next_run("59", "23", "31", "12", "*", datetime.datetime(2026, 12, 31, 23, 59)),
+            datetime.datetime(2027, 12, 31, 23, 59),
+        )
+
+        # Sunday 0 / 7 aliases and named ranges (FRI-SUN, named months)
+        sat = datetime.datetime(2026, 12, 26, 10, 0)  # Saturday
+        self.assertEqual(
+            CronSchedule.next_run("0", "9", "*", "*", "7", sat),
+            datetime.datetime(2026, 12, 27, 9, 0),
+        )
+        self.assertEqual(
+            CronSchedule.next_run("0", "9", "*", "*", "0", sat),
+            datetime.datetime(2026, 12, 27, 9, 0),
+        )
+        self.assertEqual(
+            CronSchedule.next_run("0", "9", "*", "*", "FRI-SUN", sat),
+            datetime.datetime(2026, 12, 27, 9, 0),
+        )
+        self.assertEqual(
+            CronSchedule.next_run("0", "8", "1", "JAN,APR,JUL,OCT", "*", datetime.datetime(2026, 12, 27, 10, 0)),
+            datetime.datetime(2027, 1, 1, 8, 0),
+        )
+
+        # Steps and lists
+        self.assertEqual(
+            CronSchedule.next_run("5-35/10", "14", "*", "*", "*", datetime.datetime(2026, 12, 27, 14, 15)),
+            datetime.datetime(2026, 12, 27, 14, 25),
+        )
+
+        # Vixie cron OR semantics when both DOM and DOW are restricted
+        sun = datetime.datetime(2026, 12, 27, 10, 0)  # Sunday -> Monday Dec 28 matches DOW=1
+        self.assertEqual(
+            CronSchedule.next_run("0", "9", "15", "*", "1", sun),
+            datetime.datetime(2026, 12, 28, 9, 0),
+        )
+
+        # Macros
+        self.assertIsNone(CronSchedule.next_run("@reboot", "-", "-", "-", "-", sun))
+        self.assertEqual(
+            CronSchedule.next_run("@daily", "-", "-", "-", "-", sun),
+            datetime.datetime(2026, 12, 28, 0, 0),
+        )
+        self.assertEqual(
+            CronSchedule.next_run("@yearly", "-", "-", "-", "-", sun),
+            datetime.datetime(2027, 1, 1, 0, 0),
+        )
+
+        # Malformed fields never raise
+        for bad in (
+            ("99", "0", "*", "*", "*"),
+            ("*/0", "*", "*", "*", "*"),
+            ("10-5", "*", "*", "*", "*"),
+            ("²", "5", "*", "*", "*"),
+        ):
+            self.assertIsNone(CronSchedule.next_run(*bad, now=sun))
+
+    def test_v150_next_run_formatting_detail_modal_and_json(self) -> None:
+        import datetime
+        import json
+        from cronlens import CronSchedule
+
+        ref = datetime.datetime(2026, 12, 27, 15, 54, 0)
+        self.assertEqual(
+            CronSchedule.format_next_run("@reboot", "-", "-", "-", "-", now=ref),
+            "on system boot",
+        )
+        self.assertEqual(
+            CronSchedule.format_next_run("0", "0", "31", "2", "*", now=ref),
+            "-",
+        )
+        self.assertEqual(
+            CronSchedule.format_next_run("*/5", "*", "*", "*", "*", now=ref),
+            "2026-12-27 15:55  (in 1m)",
+        )
+        self.assertEqual(
+            CronSchedule.format_next_run("30", "17", "*", "*", "*", now=ref),
+            "2026-12-27 17:30  (in 1h 36m)",
+        )
+        self.assertEqual(
+            CronSchedule.format_next_run("0", "0", "1", "1", "*", now=ref),
+            "2027-01-01 00:00  (in 4d 8h)",
+        )
+
+        entries = CronParser.parse_entries(
+            [
+                "@reboot /bin/boot.sh",
+                "30 05 * * * /bin/daily.sh",
+            ]
+        )
+        payload = json.loads(
+            cronlens.format_json_export(
+                entries=entries,
+                env_vars=[],
+                skipped_lines=[],
+                source_label="test",
+                system_crontab=False,
+                sort_mode="original",
+                now=ref,
+            )
+        )
+        self.assertEqual(payload["jobs"][0]["schedule"]["human"], "on system boot")
+        self.assertIsNone(payload["jobs"][0]["schedule"]["next_run"])
+        self.assertEqual(payload["jobs"][1]["schedule"]["human"], "daily at 05:30")
+        self.assertEqual(payload["jobs"][1]["schedule"]["next_run"], "2026-12-28T05:30:00")
+
+        class _FakeWin:
+            def __init__(self, h: int, w: int) -> None:
+                self.h = h
+                self.w = w
+                self.lines: list[str] = []
+
+            def getmaxyx(self) -> tuple[int, int]:
+                return self.h, self.w
+
+            def erase(self) -> None:
+                self.lines.clear()
+
+            def addnstr(self, _y: int, _x: int, text: str, _max_len: int, _attr: int = 0) -> None:
+                self.lines.append(text)
+
+            def insstr(self, _y: int, _x: int, text: str, _attr: int = 0) -> None:
+                self.lines.append(text)
+
+            def noutrefresh(self) -> None:
+                pass
+
+        created: list[_FakeWin] = []
+        with mock.patch.object(
+            cronlens.curses, "newwin", side_effect=lambda h, w, _sy, _sx: created.append(_FakeWin(h, w)) or created[-1]
+        ):
+            CursesRenderer.draw_detail_modal(
+                _FakeWin(24, 80), entries[1], "(2/2)", ascii_mode=True, theme=cronlens.Theme.monochrome()  # type: ignore[arg-type]
+            )
+        modal_text = "\n".join(created[-1].lines)
+        self.assertIn("Summary", modal_text)
+        self.assertIn("daily at 05:30", modal_text)
+        self.assertIn("Next run", modal_text)
+
 
 if __name__ == "__main__":
     unittest.main()

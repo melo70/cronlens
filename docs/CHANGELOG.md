@@ -2,6 +2,13 @@
 
 All notable changes to **cronlens** (formerly `cron_pretty_curses`) are documented in this file.
 
+## [v1.5.0] - 2026-12-27
+
+### Added
+- **Human-Readable Schedule Summaries (`CronSchedule.describe`)**: Translates common cron expressions and `@` macros into concise descriptions (e.g. `*/15 * * * *` → `every 15m`, `00 09 * * 1-5` → `Mon-Fri at 09:00`, `45 09,21 * * *` → `daily at 09:45, 21:45`), displayed as `Summary` in the Job Details modal, exported as `schedule.human` in `--json`, and searchable via `/`.
+- **Pure-Python Next-Run Calculation (`CronSchedule.next_run`)**: Zero-dependency `datetime`/`calendar` evaluator supporting ranges, steps, lists, named months/weekdays, `0`/`7` Sunday aliases, leap years (Feb 29), year rollovers, and Vixie cron DOM/DOW OR semantics; displayed as `Next run` with a live relative countdown (e.g. `2026-12-28 05:30  (in 13h 35m)`) in the Job Details modal and as ISO-8601 `schedule.next_run` in `--json`.
+- **Edge-Case Unit Test Suite**: Added comprehensive `test_v150_*` tests covering leap years, impossible dates (`Feb 31`), month-end skips, year rollovers, `0`/`7` Sunday aliases, `FRI-SUN`, DOM/DOW OR semantics, macros, malformed schedules, modal output, and JSON export.
+
 ## [v1.4.0] - 2026-12-27
 
 ### Added
