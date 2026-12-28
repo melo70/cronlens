@@ -2,8 +2,8 @@
 
 *Language: **English** · [Italiano](./ROADMAP.it.md)*
 
-**Last updated:** 2026-12-27  
-**Baseline version:** `v1.9.0`  
+**Last updated:** 2026-12-28  
+**Baseline version:** `v1.9.3`  
 **Related documents:** [Code Review (`CODE_REVIEW.md`)](./CODE_REVIEW.md) · [Security Audit (`SECURITY_AUDIT.md`)](./SECURITY_AUDIT.md) · [Code Guide (`code-guide-cronlens.md`)](./code-guide-cronlens.md)
 
 This document tracks the incremental plan of bugfixes, hardening, and new features for `cronlens`, preserving the project's core constraints (*single-file*, *zero-dependency*, *read-only* by default, Python 3.7+).

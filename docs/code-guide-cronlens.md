@@ -2,7 +2,7 @@
 
 *Language: **English** · [Italiano](./guida-al-codice-cronlens.md)*
 
-**Documented version:** `v1.9.2`  
+**Documented version:** `v1.9.3`  
 **Related documents:** [Roadmap (`ROADMAP.md`)](./ROADMAP.md) · [Code Review (`CODE_REVIEW.md`)](./CODE_REVIEW.md) · [Security Audit (`SECURITY_AUDIT.md`)](./SECURITY_AUDIT.md) · [Changelog (`CHANGELOG.md`)](./CHANGELOG.md)
 
 This document explains the object-oriented architecture, classes, execution workflow, and Python constructs used in `cronlens.py`. Its goal is twofold: to provide a deep understanding of how a production-hardened, zero-dependency `curses` application works, and to show you exactly where to make changes when customizing parsing, configuration, schedule evaluation, backup/recovery, colors, keybindings, or layout without introducing regressions.
@@ -13,7 +13,7 @@ This document explains the object-oriented architecture, classes, execution work
 
 `cronlens.py` is structured as a single-file, zero-dependency application compatible with **Python 3.7+**, organized into cohesive classes following the **Single Responsibility Principle (SRP)** with `main()` as the sole CLI entry point. Keeping data models, safe I/O, backup/versioning, schedule evaluation, parsing, theme management, and `curses` rendering cleanly separated makes every layer independently testable (`test_cronlens.py`) and safe to extend.
 
-### Full `cronlens` Execution Workflow (`v1.9.2`)
+### Full `cronlens` Execution Workflow (`v1.9.3`)
 
 ```mermaid
 flowchart TD
@@ -22,7 +22,7 @@ flowchart TD
 
     START --> CFG
 
-    CFG -->|"--version"| OUT_VER["Print cronlens v1.9.2 and exit"]:::cli
+    CFG -->|"--version"| OUT_VER["Print cronlens v1.9.3 and exit"]:::cli
     CFG -->|"--list-themes"| OUT_THEMES["ThemeManager.format_theme_list() - ANSI preview / plain"]:::tui
     CFG -->|"--log / --show-log"| OUT_LOG["AuditLogger.read_entries() - Last N lines or JSON"]:::audit
     CFG -->|"--list-backups"| BK_LIST["BackupStore.list_snapshots() + AuditLogger"]:::backup
@@ -81,7 +81,7 @@ flowchart TD
 #!/usr/bin/env python3
 from __future__ import annotations
 
-__version__ = "1.9.2"
+__version__ = "1.9.3"
 ```
 
 The **shebang** (`#!/usr/bin/env python3`) runs the script with the first `python3` interpreter in `PATH`. `from __future__ import annotations` defers evaluation of type annotations (such as `str | None` or `list[CronEntry]`) at runtime, preserving compatibility with **Python 3.7+** (including **Python 3.9** on enterprise Linux). `__version__` acts as the single source of truth exposed via `-v`/`-V`/`--version` and verified against `pyproject.toml` in the test suite.

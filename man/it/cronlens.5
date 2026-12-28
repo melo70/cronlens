@@ -1,4 +1,4 @@
-.TH CRONLENS 5 "Dicembre 2026" "cronlens 1.9.2" "Formati di File"
+.TH CRONLENS 5 "Dicembre 2026" "cronlens 1.9.3" "Formati di File"
 .SH NOME
 cronlens \- formato del file di configurazione di cronlens (config.ini)
 .SH SINOSSI
@@ -214,6 +214,15 @@ e scrive atomicamente tramite file temporaneo
 I percorsi symlink vengono rifiutati esplicitamente per
 .IR config.ini ,
 gli snapshot di backup e
+.IR audit.log .
+.IP \(bu 3
+Sui sistemi POSIX, la rotazione concorrente dell'audit log usa un file di lock
+non bloccante
+.I .audit.lock
+(permessi
+.BR 0600 ,
+retry limitato a 0,5 s per non bloccare mai directory home su NFS) nella stessa
+directory di
 .IR audit.log .
 .IP \(bu 3
 Valori non validi o malformati ripiegano in sicurezza sui default integrati

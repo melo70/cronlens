@@ -2,8 +2,8 @@
 
 *Language: **Italiano** · [English](./CODE_REVIEW.md)*
 
-**Data analisi:** 2026-12-26  
-**Target:** `cronlens.py` (`v1.1.0.post1`, 1.853 righe), `test_cronlens.py`, `pyproject.toml`  
+**Data analisi:** 2026-12-26 (ciclo 1: `REV-01`–`REV-12`) · 2026-12-28 (ciclo 2: `REV-13`–`REV-20`, `v1.9.2` → risolti in `v1.9.3`)  
+**Target:** `cronlens.py` (`v1.9.3`), `test_cronlens.py`, `pyproject.toml`, `man/`  
 **Tipologia:** Analisi statica completa (architettura, affidabilità, sicurezza residua, UX e copertura test)  
 **Riferimenti correlati:** [Security Audit (`SECURITY_AUDIT.it.md`)](./SECURITY_AUDIT.it.md) · [Guida al codice (`guida-al-codice-cronlens.md`)](./guida-al-codice-cronlens.md)
 
@@ -35,6 +35,14 @@ Questa revisione individua **1 bug di priorità Alta**, **2 criticità di priori
 | REV-10 | Limiti noti del parser (`shlex`, `%` cron, `.bash_profile`, `/etc/crontab`) | **Info** | Parsing | `CronParser` | Risolto |
 | REV-11 | Ricalcolo completo di filtro/sort/larghezze a ogni tasto premuto | **Info** | Prestazioni | `CronLensApp.run`, `_visible_entries` | Risolto |
 | REV-12 | Flag CLI asimmetrici, fallback silenzioso `--theme` e scrittura bottom-right | **Info** | CLI / Rendering | `main`, `_render_footer` | Risolto |
+| REV-13 | Flag one-off (`--no-log`, `--backup-dir`) + salvataggio `w` sovrascrivono `[audit]`/`[backup]` in `config.ini` | **Alta** | Bug reale | `_save_preferences`, `CronLensApp.__init__` | Risolto (`v1.9.3`) |
+| REV-14 | Mouse wheel nel modale Backup sposta il cursore senza azzerare `backup_confirm_restore_id` | **Media** | Bug UX / Sicurezza | `_handle_mouse_event` | Risolto (`v1.9.3`) |
+| REV-15 | `--backup-keep -1` / `--tail -1` convertiti in `0` (illimitato) e azioni CLI conflittuali ignorate | **Media** | Bug CLI | `main` | Risolto (`v1.9.3`) |
+| REV-16 | In TUI, `S` (backup rapido) e `v`→`d` (diff) lavoravano su `self.raw_text` dell'avvio | **Media** | Bug operativo | `_create_tui_backup`, `_handle_backup_modal_key` | Risolto (`v1.9.3`) |
+| REV-17 | Duplicazione ~100 righe in `CrontabLoader` e funzione `main()` monolitica (674 righe) | **Media** | Architettura | `CrontabLoader`, `main`, `_cli_*` | Risolto (`v1.9.3`) |
+| REV-18 | `assert` in produzione (`python -O`), `filter_text` senza cap e overflow `year > 9999` in `next_run()` | **Bassa** | Difensivo | `_handle_mouse_event`, `_handle_filter_key`, `CronSchedule.next_run` | Risolto (`v1.9.3`) |
+| REV-19 | `BackupStore._parse_meta()` accettava `sha256` malformati o contatori negativi/booleani | **Bassa** | Validazione | `BackupStore._parse_meta` | Risolto (`v1.9.3`) |
+| REV-20 | Gap test su `write_system_crontab`/flag CLI, guardie POSIX su Windows e doc `.audit.lock` | **Info** | Test & Docs | `test_cronlens.py`, `man/cronlens.5` | Risolto (`v1.9.3`) |
 
 ---
 
@@ -159,6 +167,19 @@ Questa revisione individua **1 bug di priorità Alta**, **2 criticità di priori
   - Quando `config.ini` abilita opzioni come `view = full`, `raw = true`, `color = false` o `borders = ascii`, mancano flag CLI inversi (`--compact`, `--clean`, `--color`, `--unicode`, `--sort`) per sovrascriverle in una singola esecuzione.
   - `--theme <nome_inesistente>` ripiega silenziosamente su `Classic` senza un avviso su `stderr`.
   - `_render_footer()` scrive fino a `max_x` sulla riga `max_y - 1`: usare `max_x - 1` evita il tentativo di scrittura sulla cella in basso a destra che in `curses` solleva un'eccezione (catturata da `safe_addnstr`) a ogni frame.
+
+---
+
+### Ciclo 2 — Extreme Code Review post-`v1.9.2` (`REV-13`–`REV-20`) — Risolti in `v1.9.3`
+
+- **`REV-13` (Alta):** `CronLensApp` conserva ora separatamente `persisted_config` per `[backup]`/`[audit]`, impedendo che flag CLI one-off (`--no-log`, `--log-file`, `--backup-dir`, `--backup-keep`) sovrascrivano permanentemente `config.ini` alla pressione di `w`.
+- **`REV-14` (Media):** Lo scorrimento con la rotellina del mouse nel modale Backup azzera sempre `backup_confirm_restore_id`, evitando conferme `Y` su uno snapshot diverso da quello evidenziato.
+- **`REV-15` (Media):** `main()` rifiuta con `parser.error()` valori negativi per `--backup-keep`/`--tail` e combinazioni conflittuali di azioni CLI (`--log`, `--list-themes`, `--list-backups`, `--backup`, `--diff`, `--restore`).
+- **`REV-16` (Media):** Introdotto `CronLensApp._current_raw_text()` per rileggere live `crontab -l` (ricaricando la vista se cambiata) prima di `S` (quick backup) e `v`→`d` (diff).
+- **`REV-17` (Media):** Estratto `CrontabLoader._run_crontab_list()` eliminando ~100 righe duplicate e spezzata `main()` nei 5 helper CLI `_cli_show_log`, `_cli_list_backups`, `_cli_backup`, `_cli_diff` e `_cli_restore`.
+- **`REV-18` (Bassa):** Rimosso `assert rect is not None` dal codice di produzione, aggiunto limite `MAX_FILTER_LEN = 256` sul filtro live e protetto `CronSchedule.next_run()` contro overflow `year > 9999`.
+- **`REV-19` (Bassa):** Validazione `SHA256_RE` (64 hex) e interi non negativi (escludendo `bool`) in `BackupStore._parse_meta()`.
+- **`REV-20` (Info):** Aggiunti 7 nuovi test (`test_rev13`–`test_rev20`), rese 100% verdi le esecuzioni cross-platform (`62/62 OK` anche su Windows) e documentato `.audit.lock` in `man 5 cronlens` (EN/IT).
 
 ---
 

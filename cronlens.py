@@ -84,7 +84,7 @@ try:
 except ImportError:  # Non-POSIX platforms (e.g. Windows)
     fcntl = None  # type: ignore[assignment]
 
-__version__ = "1.9.2"
+__version__ = "1.9.3"
 
 
 # ---------------------------------------------------------------------------
@@ -849,11 +849,14 @@ class CrontabLoader:
     MAX_STDERR_BYTES = 64 * 1024  # 64 KiB
 
     @classmethod
-    def _read_system_crontab(cls) -> list[str]:
+    def _run_crontab_list(cls) -> tuple[bool, str, str, bool]:
+        """Executes `crontab -l` with bounded stdout/stderr and timeout.
+
+        Returns (ok, stdout_text, error_msg, is_no_crontab).
+        """
         crontab_bin = cls.find_crontab_binary()
         if not crontab_bin:
-            TextSanitizer.stderr("Error: 'crontab' command not found in PATH.")
-            sys.exit(1)
+            return False, "", "'crontab' command not found in PATH.", False
 
         try:
             proc = subprocess.Popen(
@@ -862,11 +865,9 @@ class CrontabLoader:
                 stderr=subprocess.PIPE,
             )
         except FileNotFoundError:
-            TextSanitizer.stderr("Error: 'crontab' command not found in PATH.")
-            sys.exit(1)
+            return False, "", "'crontab' command not found in PATH.", False
         except OSError as exc:
-            TextSanitizer.stderr(f"Error executing 'crontab -l': {exc}")
-            sys.exit(1)
+            return False, "", f"Error executing 'crontab -l': {exc}", False
 
         timed_out = threading.Event()
 
@@ -936,23 +937,28 @@ class CrontabLoader:
                         pass
 
         if oversized_msg is not None:
-            TextSanitizer.stderr(f"Error: {oversized_msg}")
-            sys.exit(1)
+            return False, "", oversized_msg, False
         if timed_out.is_set():
-            TextSanitizer.stderr(
-                f"Error: timeout ({cls.TIMEOUT_SEC}s) while reading 'crontab -l'."
-            )
-            sys.exit(1)
+            return False, "", f"timeout ({cls.TIMEOUT_SEC}s) while reading 'crontab -l'.", False
         if read_error is not None:
-            TextSanitizer.stderr(f"Error executing 'crontab -l': {read_error}")
-            sys.exit(1)
+            return False, "", f"Error executing 'crontab -l': {read_error}", False
         if proc.returncode != 0:
             err_text = b"".join(stderr_chunks).decode("utf-8", errors="replace").strip()
-            err_msg = err_text or f"exit code {proc.returncode}"
-            TextSanitizer.stderr(f"Error reading crontab -l: {err_msg}")
-            sys.exit(1)
+            if "no crontab for" in err_text.lower():
+                return False, "", err_text, True
+            return False, "", err_text or f"exit code {proc.returncode}", False
+        return True, raw_stdout.decode("utf-8", errors="replace"), "", False
 
-        return BoundedReader.split_cron_lines(raw_stdout.decode("utf-8", errors="replace"))
+    @classmethod
+    def _read_system_crontab(cls) -> list[str]:
+        ok, stdout_text, err_msg, _no_cron = cls._run_crontab_list()
+        if not ok:
+            if err_msg.startswith("Error ") or err_msg.startswith("Input too large") or err_msg.startswith("timeout") or err_msg.startswith("'crontab'"):
+                TextSanitizer.stderr(f"Error: {err_msg}" if not err_msg.startswith("Error") else err_msg)
+            else:
+                TextSanitizer.stderr(f"Error reading crontab -l: {err_msg}")
+            sys.exit(1)
+        return BoundedReader.split_cron_lines(stdout_text)
 
     @classmethod
     def read_system_crontab_optional(cls) -> tuple[bool, str, str]:
@@ -961,100 +967,12 @@ class CrontabLoader:
         Returns (ok, raw_text, error_msg). If the user currently has no crontab (e.g. after
         `crontab -r`), returns (True, "", "").
         """
-        crontab_bin = cls.find_crontab_binary()
-        if not crontab_bin:
-            return False, "", "'crontab' command not found in PATH."
-
-        try:
-            proc = subprocess.Popen(
-                [crontab_bin, "-l"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
-        except FileNotFoundError:
-            return False, "", "'crontab' command not found in PATH."
-        except OSError as exc:
-            return False, "", f"Error executing 'crontab -l': {exc}"
-
-        timed_out = threading.Event()
-
-        def _on_timeout() -> None:
-            timed_out.set()
-            try:
-                proc.kill()
-            except OSError:
-                pass
-
-        stderr_chunks: list[bytes] = []
-
-        def _drain_stderr() -> None:
-            if proc.stderr is None:
-                return
-            captured = 0
-            try:
-                while True:
-                    chunk = proc.stderr.read(4096)
-                    if not chunk:
-                        break
-                    if captured < cls.MAX_STDERR_BYTES:
-                        take = chunk[: cls.MAX_STDERR_BYTES - captured]
-                        stderr_chunks.append(take)
-                        captured += len(take)
-            except OSError:
-                pass
-
-        timer = threading.Timer(cls.TIMEOUT_SEC, _on_timeout)
-        timer.daemon = True
-        stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
-        timer.start()
-        stderr_thread.start()
-
-        oversized_msg: str | None = None
-        read_error: str | None = None
-        raw_stdout = b""
-        try:
-            if proc.stdout is not None:
-                raw_stdout = BoundedReader.read_bytes(
-                    proc.stdout, cls.MAX_CRONTAB_BYTES, "'crontab -l' output"
-                )
-        except ValueError as exc:
-            oversized_msg = str(exc)
-            try:
-                proc.kill()
-            except OSError:
-                pass
-        except OSError as exc:
-            read_error = str(exc)
-            try:
-                proc.kill()
-            except OSError:
-                pass
-        finally:
-            try:
-                proc.wait(timeout=2.0)
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-            timer.cancel()
-            stderr_thread.join(timeout=1.0)
-            for stream in (proc.stdout, proc.stderr):
-                if stream is not None:
-                    try:
-                        stream.close()
-                    except OSError:
-                        pass
-
-        if oversized_msg is not None:
-            return False, "", oversized_msg
-        if timed_out.is_set():
-            return False, "", f"timeout ({cls.TIMEOUT_SEC}s) while reading 'crontab -l'."
-        if read_error is not None:
-            return False, "", read_error
-        if proc.returncode != 0:
-            err_text = b"".join(stderr_chunks).decode("utf-8", errors="replace").strip()
-            if "no crontab for" in err_text.lower():
-                return True, "", ""
-            return False, "", err_text or f"exit code {proc.returncode}"
-        return True, raw_stdout.decode("utf-8", errors="replace"), ""
+        ok, stdout_text, err_msg, is_no_crontab = cls._run_crontab_list()
+        if is_no_crontab:
+            return True, "", ""
+        if not ok:
+            return False, "", err_msg
+        return True, stdout_text, ""
 
     @classmethod
     def write_system_crontab(cls, raw_text: str) -> tuple[bool, str]:
@@ -1170,6 +1088,7 @@ class BackupStore:
     MAX_META_BYTES = 256 * 1024  # 256 KiB
     MAX_SUFFIX_ATTEMPTS = 1000
     SNAPSHOT_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+    SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
     @staticmethod
     def default_dir() -> str:
@@ -1244,15 +1163,24 @@ class BackupStore:
             sid = str(data.get("id", "")).strip()
             if not cls.validate_id(sid):
                 return None
+            sha_val = str(data.get("sha256", "")).strip().lower()
+            if not cls.SHA256_RE.match(sha_val):
+                return None
+
+            def _non_neg_int(val: object) -> int:
+                if isinstance(val, bool):
+                    raise ValueError("bool not allowed")
+                return max(0, int(val))  # type: ignore[arg-type]
+
             return BackupRecord(
                 snapshot_id=sid,
                 created_at=TextSanitizer.sanitize(str(data.get("created_at", ""))),
-                sha256=TextSanitizer.sanitize(str(data.get("sha256", ""))),
+                sha256=sha_val,
                 user=TextSanitizer.sanitize(str(data.get("user", ""))),
                 source=TextSanitizer.sanitize(str(data.get("source", ""))),
-                job_count=int(data.get("job_count", 0)),
-                env_count=int(data.get("env_count", 0)),
-                size_bytes=int(data.get("size_bytes", 0)),
+                job_count=_non_neg_int(data.get("job_count", 0)),
+                env_count=_non_neg_int(data.get("env_count", 0)),
+                size_bytes=_non_neg_int(data.get("size_bytes", 0)),
                 message=TextSanitizer.sanitize(str(data.get("message", ""))),
                 cron_path=cron_path,
                 meta_path=meta_path,
@@ -1951,8 +1879,11 @@ class CronSchedule:
         dow_wild = f_dow.strip() == "*"
 
         ref = now if now is not None else datetime.datetime.now()
-        candidate = ref.replace(second=0, microsecond=0) + datetime.timedelta(minutes=1)
-        max_year = candidate.year + cls.MAX_SEARCH_YEARS
+        try:
+            candidate = ref.replace(second=0, microsecond=0) + datetime.timedelta(minutes=1)
+        except OverflowError:
+            return None
+        max_year = min(9999, candidate.year + cls.MAX_SEARCH_YEARS)
 
         iters = 0
         while candidate.year <= max_year and iters < cls.MAX_NEXT_RUN_ITERS:
@@ -1964,6 +1895,8 @@ class CronSchedule:
                         month=next_months[0], day=1, hour=0, minute=0
                     )
                 else:
+                    if candidate.year >= max_year:
+                        return None
                     candidate = candidate.replace(
                         year=candidate.year + 1,
                         month=sorted_months[0],
@@ -4249,6 +4182,7 @@ class CronLensApp:
     """Main TUI controller: manages state, user input, and rendering loop."""
 
     SORT_MODES = ("original", "time", "directory")
+    MAX_FILTER_LEN = 256
     SORT_INIT_MAP = {
         "original": 0,
         "time": 1,
@@ -4266,6 +4200,7 @@ class CronLensApp:
         raw_lines: list[str] | None = None,
         source: str | None = None,
         audit_logger: AuditLogger | None = None,
+        persisted_config: AppConfig | None = None,
     ) -> None:
         self.entries = entries
         self.env_vars = env_vars
@@ -4289,6 +4224,13 @@ class CronLensApp:
                 verbose=config.audit_verbose,
             )
         )
+        base_persist = persisted_config if persisted_config is not None else config
+        self._persisted_backup_dir = base_persist.backup_dir
+        self._persisted_backup_keep = base_persist.backup_keep
+        self._persisted_audit_log_file = base_persist.audit_log_file
+        self._persisted_audit_enabled = base_persist.audit_enabled
+        self._persisted_audit_max_bytes = base_persist.audit_max_bytes
+        self._persisted_audit_verbose = base_persist.audit_verbose
         self.has_sensitive_env = any(CronParser.is_sensitive_env(v) for v in env_vars)
         self.config_path = config.config_path
         self.borders_setting = config.borders
@@ -4797,6 +4739,7 @@ class CronLensApp:
                         0, min(self.backup_modal_max_scroll, self.backup_modal_offset + scroll_step)
                     )
                 elif self.backup_records:
+                    self.backup_confirm_restore_id = ""
                     self.backup_modal_cursor = max(
                         0, min(len(self.backup_records) - 1, self.backup_modal_cursor + step)
                     )
@@ -4882,7 +4825,8 @@ class CronLensApp:
                 self.show_theme_modal = False
                 self.theme_modal_offset = 0
                 return
-            assert rect is not None
+            if rect is None:
+                return
             sy, sx, _mh, mw = rect
             if sx + 1 <= mx < sx + mw - 1:
                 row_rel = my - (sy + 2)
@@ -4969,12 +4913,23 @@ class CronLensApp:
         self._visible_cache_key = None
         self._layout_cache_key = None
 
+    def _current_raw_text(self) -> str:
+        """Refreshes live `crontab -l` when inspecting live production crontab."""
+        if self.source is None and not self.system_crontab:
+            ok_live, live_text, _live_err = CrontabLoader.read_system_crontab_optional()
+            if ok_live:
+                if live_text != self.raw_text:
+                    self._reload_from_text(live_text)
+                return live_text
+        return self.raw_text
+
     def _create_tui_backup(self, message: str = "") -> tuple[bool, str]:
         source_label = "stdin" if self.source == "-" else (self.source or "crontab -l")
+        current_text = self._current_raw_text()
         try:
             rec, created, msg = BackupStore.create_snapshot(
                 backup_dir=self.backup_dir,
-                raw_text=self.raw_text,
+                raw_text=current_text,
                 source_label=source_label,
                 message=message,
                 keep=self.backup_keep,
@@ -5165,7 +5120,7 @@ class CronLensApp:
                     )
                     self.backup_diff_lines = BackupStore.diff_texts(
                         snap_text,
-                        self.raw_text,
+                        self._current_raw_text(),
                         from_label=f"backup:{rec.snapshot_id}",
                         to_label="current crontab",
                     )
@@ -5358,13 +5313,15 @@ class CronLensApp:
             self.selected = 0
             self.offset = 0
         elif isinstance(key, str) and key.isprintable():
-            self.filter_text += key
-            self.selected = 0
-            self.offset = 0
+            if len(self.filter_text) < self.MAX_FILTER_LEN:
+                self.filter_text += key
+                self.selected = 0
+                self.offset = 0
         elif isinstance(key, int) and 32 <= key <= 126:
-            self.filter_text += chr(key)
-            self.selected = 0
-            self.offset = 0
+            if len(self.filter_text) < self.MAX_FILTER_LEN:
+                self.filter_text += chr(key)
+                self.selected = 0
+                self.offset = 0
 
     def _handle_main_key(self, key: int | str, visible_count: int, list_height: int) -> bool:
         if key in ("q", "Q"):
@@ -5456,20 +5413,12 @@ class CronLensApp:
             sort=self.SORT_MODES[self.sort_idx],
             mouse=self.mouse_enabled,
             config_path=self.config_path,
-            backup_dir=(
-                self.backup_dir
-                if self.backup_dir != os.path.abspath(BackupStore.default_dir())
-                else ""
-            ),
-            backup_keep=self.backup_keep,
-            audit_log_file=(
-                self.audit_logger.log_path
-                if self.audit_logger.log_path != os.path.abspath(AuditLogger.default_path())
-                else ""
-            ),
-            audit_enabled=self.audit_logger.enabled,
-            audit_max_bytes=self.audit_logger.max_bytes,
-            audit_verbose=self.audit_logger.verbose,
+            backup_dir=self._persisted_backup_dir,
+            backup_keep=self._persisted_backup_keep,
+            audit_log_file=self._persisted_audit_log_file,
+            audit_enabled=self._persisted_audit_enabled,
+            audit_max_bytes=self._persisted_audit_max_bytes,
+            audit_verbose=self._persisted_audit_verbose,
         )
         ok, msg = ConfigStore.save(cfg)
         self.audit_logger.log(
@@ -5513,6 +5462,333 @@ def format_json_export(
         "jobs": [entry.to_dict(now=ref_now) for entry in ordered],
     }
     return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+def _cli_show_log(args: argparse.Namespace, audit_logger: AuditLogger) -> None:
+    try:
+        log_entries = AuditLogger.read_entries(audit_logger.log_path, tail=args.tail)
+    except (OSError, ValueError) as exc:
+        TextSanitizer.stderr(f"Error reading audit log: {exc}")
+        sys.exit(1)
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "version": __version__,
+                    "log_file": audit_logger.log_path,
+                    "entries": [AuditLogger.parse_entry(ln) for ln in log_entries],
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+    elif log_entries:
+        print("\n".join(log_entries))
+    else:
+        print(f"No audit log entries found in {TextSanitizer.sanitize(audit_logger.log_path)}.")
+
+
+def _cli_list_backups(
+    args: argparse.Namespace,
+    effective_backup_dir: str,
+    audit_logger: AuditLogger,
+) -> None:
+    records = BackupStore.list_snapshots(effective_backup_dir)
+    audit_logger.log(
+        action="list_backups",
+        target=effective_backup_dir,
+        result="ok",
+        details=f"mode=cli count={len(records)}",
+    )
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "version": __version__,
+                    "backup_dir": effective_backup_dir,
+                    "backups": [r.to_dict() for r in records],
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+    else:
+        print(BackupStore.format_list_table(records, effective_backup_dir))
+
+
+def _cli_backup(
+    args: argparse.Namespace,
+    effective_backup_dir: str,
+    effective_backup_keep: int,
+    audit_logger: AuditLogger,
+) -> None:
+    lines = CrontabLoader.load_lines(args.source, require_tty=False)
+    raw_text = ("\n".join(lines) + "\n") if lines else ""
+    source_label = "stdin" if args.source == "-" else (args.source or "crontab -l")
+    try:
+        rec, created, msg = BackupStore.create_snapshot(
+            backup_dir=effective_backup_dir,
+            raw_text=raw_text,
+            source_label=source_label,
+            message=args.message,
+            keep=effective_backup_keep,
+            force=args.force,
+            system_crontab=args.system,
+        )
+    except OSError as exc:
+        audit_logger.log(
+            action="backup",
+            target=source_label,
+            result="error",
+            details=f"mode=cli err={exc}",
+        )
+        TextSanitizer.stderr(f"Error creating backup: {exc}")
+        sys.exit(1)
+    audit_logger.log(
+        action="backup",
+        target=rec.snapshot_id,
+        result="created" if created else "unchanged",
+        details=(
+            f"mode=cli source={source_label} jobs={rec.job_count} "
+            f"sha256={rec.sha256[:12]} msg={args.message or '-'}"
+        ),
+    )
+    if args.json:
+        print(
+            json.dumps(
+                {"created": created, "message": msg, "backup": rec.to_dict()},
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+    else:
+        print(
+            f"{TextSanitizer.sanitize(msg)}  "
+            f"(jobs: {rec.job_count}, sha256: {rec.sha256[:12]})"
+        )
+
+
+def _cli_diff(
+    args: argparse.Namespace,
+    effective_backup_dir: str,
+    audit_logger: AuditLogger,
+) -> None:
+    if len(args.diff) > 2:
+        TextSanitizer.stderr("Error: --diff accepts 1 or 2 backup IDs.")
+        sys.exit(1)
+    try:
+        rec1, text1 = BackupStore.load_snapshot(effective_backup_dir, args.diff[0])
+        if len(args.diff) == 2:
+            rec2, text2 = BackupStore.load_snapshot(effective_backup_dir, args.diff[1])
+            diff_lines = BackupStore.diff_texts(
+                text1,
+                text2,
+                from_label=f"backup:{rec1.snapshot_id}",
+                to_label=f"backup:{rec2.snapshot_id}",
+            )
+            diff_target = f"{rec1.snapshot_id}..{rec2.snapshot_id}"
+        else:
+            if args.source:
+                live_lines = CrontabLoader.load_lines(args.source, require_tty=False)
+                live_text = ("\n".join(live_lines) + "\n") if live_lines else ""
+                to_lbl = args.source
+            else:
+                ok_live, live_text, live_err = CrontabLoader.read_system_crontab_optional()
+                if not ok_live:
+                    audit_logger.log(
+                        action="diff",
+                        target=rec1.snapshot_id,
+                        result="error",
+                        details=f"mode=cli err={live_err}",
+                    )
+                    TextSanitizer.stderr(f"Error reading crontab -l: {live_err}")
+                    sys.exit(1)
+                to_lbl = "current crontab"
+            diff_lines = BackupStore.diff_texts(
+                text1,
+                live_text,
+                from_label=f"backup:{rec1.snapshot_id}",
+                to_label=to_lbl,
+            )
+            diff_target = f"{rec1.snapshot_id}..{to_lbl}"
+    except (OSError, ValueError) as exc:
+        audit_logger.log(
+            action="diff",
+            target=args.diff[0],
+            result="error",
+            details=f"mode=cli err={exc}",
+        )
+        TextSanitizer.stderr(f"Error: {exc}")
+        sys.exit(1)
+    audit_logger.log(
+        action="diff",
+        target=diff_target,
+        result="ok",
+        details=f"mode=cli lines={len(diff_lines)}",
+    )
+    if diff_lines:
+        print("\n".join(TextSanitizer.sanitize(ln) for ln in diff_lines))
+    else:
+        print("No differences.")
+
+
+def _cli_restore(
+    args: argparse.Namespace,
+    effective_backup_dir: str,
+    effective_backup_keep: int,
+    audit_logger: AuditLogger,
+) -> None:
+    if args.system:
+        TextSanitizer.stderr(
+            "Error: --restore only applies to user crontabs (not --system /etc/crontab)."
+        )
+        sys.exit(1)
+    ok_live, current_text, live_err = CrontabLoader.read_system_crontab_optional()
+    if not ok_live:
+        audit_logger.log(
+            action="restore",
+            target=args.restore,
+            result="error",
+            details=f"mode=cli err={live_err}",
+        )
+        TextSanitizer.stderr(f"Error reading crontab -l: {live_err}")
+        sys.exit(1)
+
+    if args.dry_run:
+        ok, msg, diff_lines, _pre = BackupStore.restore_snapshot(
+            backup_dir=effective_backup_dir,
+            snapshot_id=args.restore,
+            current_raw_text=current_text,
+            keep=effective_backup_keep,
+            dry_run=True,
+        )
+        audit_logger.log(
+            action="restore_dry_run",
+            target=args.restore,
+            result="ok" if ok else "error",
+            details=f"mode=cli diff_lines={len(diff_lines)} msg={msg}",
+        )
+        if not ok:
+            TextSanitizer.stderr(msg)
+            sys.exit(1)
+        if diff_lines:
+            print("\n".join(TextSanitizer.sanitize(ln) for ln in diff_lines))
+        else:
+            print("No differences.")
+        print(TextSanitizer.sanitize(msg))
+        return
+
+    try:
+        preview_rec, preview_text = BackupStore.load_snapshot(
+            effective_backup_dir, args.restore
+        )
+    except (OSError, ValueError) as exc:
+        audit_logger.log(
+            action="restore",
+            target=args.restore,
+            result="error",
+            details=f"mode=cli msg={exc}",
+        )
+        TextSanitizer.stderr(f"Error: {exc}")
+        sys.exit(1)
+
+    ok_prev, prev_msg, diff_lines, _ = BackupStore.restore_snapshot(
+        backup_dir=effective_backup_dir,
+        snapshot_id=args.restore,
+        current_raw_text=current_text,
+        keep=effective_backup_keep,
+        dry_run=True,
+        expected_sha256=preview_rec.sha256,
+    )
+    if not ok_prev:
+        audit_logger.log(
+            action="restore",
+            target=args.restore,
+            result="error",
+            details=f"mode=cli msg={prev_msg}",
+        )
+        TextSanitizer.stderr(prev_msg)
+        sys.exit(1)
+    if diff_lines:
+        print("\n".join(TextSanitizer.sanitize(ln) for ln in diff_lines))
+    else:
+        print("No differences between current crontab and target snapshot.")
+    if not preview_text.strip():
+        print(
+            f"WARNING: Target snapshot '{preview_rec.snapshot_id}' is EMPTY (0 jobs) "
+            f"— restoring it will clear your active crontab."
+        )
+
+    live_text_for_apply = current_text
+    if not args.yes:
+        if not sys.stdin.isatty():
+            audit_logger.log(
+                action="restore",
+                target=args.restore,
+                result="error",
+                details="mode=cli non-interactive stdin without --yes",
+            )
+            TextSanitizer.stderr(
+                "Error: --restore requires interactive confirmation (or pass --yes)."
+            )
+            sys.exit(1)
+        try:
+            answer = input(
+                f"Restore crontab from '{args.restore}'? Type 'yes' to confirm: "
+            ).strip()
+        except EOFError:
+            answer = ""
+        if answer != "yes":
+            audit_logger.log(
+                action="restore",
+                target=args.restore,
+                result="cancelled",
+                details="mode=cli user declined confirmation",
+            )
+            print("Restore cancelled.")
+            return
+        ok_recheck, latest_live, recheck_err = CrontabLoader.read_system_crontab_optional()
+        if not ok_recheck:
+            audit_logger.log(
+                action="restore",
+                target=args.restore,
+                result="error",
+                details=f"mode=cli recheck_err={recheck_err}",
+            )
+            TextSanitizer.stderr(f"Error re-reading crontab -l: {recheck_err}")
+            sys.exit(1)
+        if latest_live != current_text:
+            audit_logger.log(
+                action="restore",
+                target=args.restore,
+                result="error",
+                details="mode=cli live crontab changed during confirmation",
+            )
+            TextSanitizer.stderr(
+                "Restore aborted: live crontab changed during confirmation. "
+                "Re-run --restore to review the updated diff."
+            )
+            sys.exit(1)
+        live_text_for_apply = latest_live
+
+    ok, msg, _diff, pre_id = BackupStore.restore_snapshot(
+        backup_dir=effective_backup_dir,
+        snapshot_id=args.restore,
+        current_raw_text=live_text_for_apply,
+        keep=effective_backup_keep,
+        dry_run=False,
+        expected_sha256=preview_rec.sha256,
+    )
+    audit_logger.log(
+        action="restore",
+        target=args.restore,
+        result="ok" if ok else "error",
+        details=f"mode=cli pre_backup={pre_id or '-'} msg={msg}",
+    )
+    if not ok:
+        TextSanitizer.stderr(msg)
+        sys.exit(1)
+    print(TextSanitizer.sanitize(msg))
 
 
 def main() -> None:
@@ -5716,13 +5992,33 @@ def main() -> None:
 
     args = parser.parse_args()
 
+    if args.backup_keep is not None and args.backup_keep < 0:
+        parser.error("--backup-keep must be >= 0 (use 0 for unlimited).")
+    if args.tail < 0:
+        parser.error("--tail must be >= 0 (use 0 for all entries).")
+
+    active_actions = [
+        name
+        for name, enabled in (
+            ("--log/--show-log", args.show_log),
+            ("--list-themes", args.list_themes),
+            ("--list-backups", args.list_backups),
+            ("--backup", args.backup),
+            ("--diff", bool(args.diff)),
+            ("--restore", bool(args.restore)),
+        )
+        if enabled
+    ]
+    if len(active_actions) > 1:
+        parser.error(f"conflicting action flags: {', '.join(active_actions)}")
+
     cfg = ConfigStore.load(args.config)
 
     effective_backup_dir = BackupStore.resolve_dir(
         args.backup_dir if args.backup_dir is not None else cfg.backup_dir
     )
     effective_backup_keep = (
-        max(0, args.backup_keep) if args.backup_keep is not None else cfg.backup_keep
+        args.backup_keep if args.backup_keep is not None else cfg.backup_keep
     )
     audit_logger = AuditLogger(
         log_path=args.log_file if args.log_file is not None else cfg.audit_log_file,
@@ -5732,27 +6028,7 @@ def main() -> None:
     )
 
     if args.show_log:
-        try:
-            log_entries = AuditLogger.read_entries(audit_logger.log_path, tail=max(0, args.tail))
-        except (OSError, ValueError) as exc:
-            TextSanitizer.stderr(f"Error reading audit log: {exc}")
-            sys.exit(1)
-        if args.json:
-            print(
-                json.dumps(
-                    {
-                        "version": __version__,
-                        "log_file": audit_logger.log_path,
-                        "entries": [AuditLogger.parse_entry(ln) for ln in log_entries],
-                    },
-                    indent=2,
-                    ensure_ascii=False,
-                )
-            )
-        elif log_entries:
-            print("\n".join(log_entries))
-        else:
-            print(f"No audit log entries found in {TextSanitizer.sanitize(audit_logger.log_path)}.")
+        _cli_show_log(args, audit_logger)
         return
 
     if args.list_themes:
@@ -5768,289 +6044,19 @@ def main() -> None:
         return
 
     if args.list_backups:
-        records = BackupStore.list_snapshots(effective_backup_dir)
-        audit_logger.log(
-            action="list_backups",
-            target=effective_backup_dir,
-            result="ok",
-            details=f"mode=cli count={len(records)}",
-        )
-        if args.json:
-            print(
-                json.dumps(
-                    {
-                        "version": __version__,
-                        "backup_dir": effective_backup_dir,
-                        "backups": [r.to_dict() for r in records],
-                    },
-                    indent=2,
-                    ensure_ascii=False,
-                )
-            )
-        else:
-            print(BackupStore.format_list_table(records, effective_backup_dir))
+        _cli_list_backups(args, effective_backup_dir, audit_logger)
         return
 
     if args.backup:
-        lines = CrontabLoader.load_lines(args.source, require_tty=False)
-        raw_text = ("\n".join(lines) + "\n") if lines else ""
-        source_label = "stdin" if args.source == "-" else (args.source or "crontab -l")
-        try:
-            rec, created, msg = BackupStore.create_snapshot(
-                backup_dir=effective_backup_dir,
-                raw_text=raw_text,
-                source_label=source_label,
-                message=args.message,
-                keep=effective_backup_keep,
-                force=args.force,
-                system_crontab=args.system,
-            )
-        except OSError as exc:
-            audit_logger.log(
-                action="backup",
-                target=source_label,
-                result="error",
-                details=f"mode=cli err={exc}",
-            )
-            TextSanitizer.stderr(f"Error creating backup: {exc}")
-            sys.exit(1)
-        audit_logger.log(
-            action="backup",
-            target=rec.snapshot_id,
-            result="created" if created else "unchanged",
-            details=(
-                f"mode=cli source={source_label} jobs={rec.job_count} "
-                f"sha256={rec.sha256[:12]} msg={args.message or '-'}"
-            ),
-        )
-        if args.json:
-            print(
-                json.dumps(
-                    {"created": created, "message": msg, "backup": rec.to_dict()},
-                    indent=2,
-                    ensure_ascii=False,
-                )
-            )
-        else:
-            print(
-                f"{TextSanitizer.sanitize(msg)}  "
-                f"(jobs: {rec.job_count}, sha256: {rec.sha256[:12]})"
-            )
+        _cli_backup(args, effective_backup_dir, effective_backup_keep, audit_logger)
         return
 
     if args.diff:
-        if len(args.diff) > 2:
-            TextSanitizer.stderr("Error: --diff accepts 1 or 2 backup IDs.")
-            sys.exit(1)
-        try:
-            rec1, text1 = BackupStore.load_snapshot(effective_backup_dir, args.diff[0])
-            if len(args.diff) == 2:
-                rec2, text2 = BackupStore.load_snapshot(effective_backup_dir, args.diff[1])
-                diff_lines = BackupStore.diff_texts(
-                    text1,
-                    text2,
-                    from_label=f"backup:{rec1.snapshot_id}",
-                    to_label=f"backup:{rec2.snapshot_id}",
-                )
-                diff_target = f"{rec1.snapshot_id}..{rec2.snapshot_id}"
-            else:
-                if args.source:
-                    live_lines = CrontabLoader.load_lines(args.source, require_tty=False)
-                    live_text = ("\n".join(live_lines) + "\n") if live_lines else ""
-                    to_lbl = args.source
-                else:
-                    ok_live, live_text, live_err = CrontabLoader.read_system_crontab_optional()
-                    if not ok_live:
-                        audit_logger.log(
-                            action="diff",
-                            target=rec1.snapshot_id,
-                            result="error",
-                            details=f"mode=cli err={live_err}",
-                        )
-                        TextSanitizer.stderr(f"Error reading crontab -l: {live_err}")
-                        sys.exit(1)
-                    to_lbl = "current crontab"
-                diff_lines = BackupStore.diff_texts(
-                    text1,
-                    live_text,
-                    from_label=f"backup:{rec1.snapshot_id}",
-                    to_label=to_lbl,
-                )
-                diff_target = f"{rec1.snapshot_id}..{to_lbl}"
-        except (OSError, ValueError) as exc:
-            audit_logger.log(
-                action="diff",
-                target=args.diff[0],
-                result="error",
-                details=f"mode=cli err={exc}",
-            )
-            TextSanitizer.stderr(f"Error: {exc}")
-            sys.exit(1)
-        audit_logger.log(
-            action="diff",
-            target=diff_target,
-            result="ok",
-            details=f"mode=cli lines={len(diff_lines)}",
-        )
-        if diff_lines:
-            print("\n".join(TextSanitizer.sanitize(ln) for ln in diff_lines))
-        else:
-            print("No differences.")
+        _cli_diff(args, effective_backup_dir, audit_logger)
         return
 
     if args.restore:
-        if args.system:
-            TextSanitizer.stderr(
-                "Error: --restore only applies to user crontabs (not --system /etc/crontab)."
-            )
-            sys.exit(1)
-        ok_live, current_text, live_err = CrontabLoader.read_system_crontab_optional()
-        if not ok_live:
-            audit_logger.log(
-                action="restore",
-                target=args.restore,
-                result="error",
-                details=f"mode=cli err={live_err}",
-            )
-            TextSanitizer.stderr(f"Error reading crontab -l: {live_err}")
-            sys.exit(1)
-
-        if args.dry_run:
-            ok, msg, diff_lines, _pre = BackupStore.restore_snapshot(
-                backup_dir=effective_backup_dir,
-                snapshot_id=args.restore,
-                current_raw_text=current_text,
-                keep=effective_backup_keep,
-                dry_run=True,
-            )
-            audit_logger.log(
-                action="restore_dry_run",
-                target=args.restore,
-                result="ok" if ok else "error",
-                details=f"mode=cli diff_lines={len(diff_lines)} msg={msg}",
-            )
-            if not ok:
-                TextSanitizer.stderr(msg)
-                sys.exit(1)
-            if diff_lines:
-                print("\n".join(TextSanitizer.sanitize(ln) for ln in diff_lines))
-            else:
-                print("No differences.")
-            print(TextSanitizer.sanitize(msg))
-            return
-
-        # Preview diff, pin snapshot SHA-256, and require explicit confirmation unless --yes
-        try:
-            preview_rec, preview_text = BackupStore.load_snapshot(
-                effective_backup_dir, args.restore
-            )
-        except (OSError, ValueError) as exc:
-            audit_logger.log(
-                action="restore",
-                target=args.restore,
-                result="error",
-                details=f"mode=cli msg={exc}",
-            )
-            TextSanitizer.stderr(f"Error: {exc}")
-            sys.exit(1)
-
-        ok_prev, prev_msg, diff_lines, _ = BackupStore.restore_snapshot(
-            backup_dir=effective_backup_dir,
-            snapshot_id=args.restore,
-            current_raw_text=current_text,
-            keep=effective_backup_keep,
-            dry_run=True,
-            expected_sha256=preview_rec.sha256,
-        )
-        if not ok_prev:
-            audit_logger.log(
-                action="restore",
-                target=args.restore,
-                result="error",
-                details=f"mode=cli msg={prev_msg}",
-            )
-            TextSanitizer.stderr(prev_msg)
-            sys.exit(1)
-        if diff_lines:
-            print("\n".join(TextSanitizer.sanitize(ln) for ln in diff_lines))
-        else:
-            print("No differences between current crontab and target snapshot.")
-        if not preview_text.strip():
-            print(
-                f"WARNING: Target snapshot '{preview_rec.snapshot_id}' is EMPTY (0 jobs) "
-                f"— restoring it will clear your active crontab."
-            )
-
-        live_text_for_apply = current_text
-        if not args.yes:
-            if not sys.stdin.isatty():
-                audit_logger.log(
-                    action="restore",
-                    target=args.restore,
-                    result="error",
-                    details="mode=cli non-interactive stdin without --yes",
-                )
-                TextSanitizer.stderr(
-                    "Error: --restore requires interactive confirmation (or pass --yes)."
-                )
-                sys.exit(1)
-            try:
-                answer = input(
-                    f"Restore crontab from '{args.restore}'? Type 'yes' to confirm: "
-                ).strip()
-            except EOFError:
-                answer = ""
-            if answer != "yes":
-                audit_logger.log(
-                    action="restore",
-                    target=args.restore,
-                    result="cancelled",
-                    details="mode=cli user declined confirmation",
-                )
-                print("Restore cancelled.")
-                return
-            ok_recheck, latest_live, recheck_err = CrontabLoader.read_system_crontab_optional()
-            if not ok_recheck:
-                audit_logger.log(
-                    action="restore",
-                    target=args.restore,
-                    result="error",
-                    details=f"mode=cli recheck_err={recheck_err}",
-                )
-                TextSanitizer.stderr(f"Error re-reading crontab -l: {recheck_err}")
-                sys.exit(1)
-            if latest_live != current_text:
-                audit_logger.log(
-                    action="restore",
-                    target=args.restore,
-                    result="error",
-                    details="mode=cli live crontab changed during confirmation",
-                )
-                TextSanitizer.stderr(
-                    "Restore aborted: live crontab changed during confirmation. "
-                    "Re-run --restore to review the updated diff."
-                )
-                sys.exit(1)
-            live_text_for_apply = latest_live
-
-        ok, msg, _diff, pre_id = BackupStore.restore_snapshot(
-            backup_dir=effective_backup_dir,
-            snapshot_id=args.restore,
-            current_raw_text=live_text_for_apply,
-            keep=effective_backup_keep,
-            dry_run=False,
-            expected_sha256=preview_rec.sha256,
-        )
-        audit_logger.log(
-            action="restore",
-            target=args.restore,
-            result="ok" if ok else "error",
-            details=f"mode=cli pre_backup={pre_id or '-'} msg={msg}",
-        )
-        if not ok:
-            TextSanitizer.stderr(msg)
-            sys.exit(1)
-        print(TextSanitizer.sanitize(msg))
+        _cli_restore(args, effective_backup_dir, effective_backup_keep, audit_logger)
         return
 
     try:
@@ -6138,6 +6144,7 @@ def main() -> None:
         raw_lines=lines,
         source=args.source,
         audit_logger=audit_logger,
+        persisted_config=cfg,
     )
 
     def _handle_signal(signum: int, _frame: object) -> None:

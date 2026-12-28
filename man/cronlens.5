@@ -1,4 +1,4 @@
-.TH CRONLENS 5 "December 2026" "cronlens 1.9.2" "File Formats"
+.TH CRONLENS 5 "December 2026" "cronlens 1.9.3" "File Formats"
 .SH NAME
 cronlens \- configuration file format for cronlens (config.ini)
 .SH SYNOPSIS
@@ -214,6 +214,15 @@ and writes atomically via a temporary file with mode
 Symlink targets are explicitly rejected for
 .IR config.ini ,
 backup snapshots, and
+.IR audit.log .
+.IP \(bu 3
+On POSIX systems, concurrent audit log rotation is coordinated via an advisory
+non-blocking lock file
+.I .audit.lock
+(mode
+.BR 0600 ,
+bounded 0.5 s retry so NFS-mounted home directories never hang) in the same
+directory as
 .IR audit.log .
 .IP \(bu 3
 Invalid or malformed values fall back safely to built-in defaults with a

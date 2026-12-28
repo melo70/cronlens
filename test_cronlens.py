@@ -159,8 +159,9 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
                 )
             )
             self.assertTrue(ok)
-            self.assertEqual(stat.S_IMODE(os.stat(cfg_dir).st_mode), 0o700)
-            self.assertEqual(stat.S_IMODE(os.stat(cfg_file).st_mode), 0o600)
+            if os.name == "posix":
+                self.assertEqual(stat.S_IMODE(os.stat(cfg_dir).st_mode), 0o700)
+                self.assertEqual(stat.S_IMODE(os.stat(cfg_file).st_mode), 0o600)
             self.assertEqual(os.listdir(cfg_dir), ["config.ini"])
 
             loaded = ConfigStore.load(cfg_file)
@@ -173,11 +174,16 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
             with open(real_target, "w", encoding="utf-8") as fh:
                 fh.write("ORIGINAL_CONTENT")
             symlink_cfg = os.path.join(tmpdir, "link.ini")
-            os.symlink(real_target, symlink_cfg)
-
-            ok_sym, msg_sym = ConfigStore.save(
-                AppConfig(theme="Nord", config_path=symlink_cfg)
-            )
+            try:
+                os.symlink(real_target, symlink_cfg)
+                ok_sym, msg_sym = ConfigStore.save(
+                    AppConfig(theme="Nord", config_path=symlink_cfg)
+                )
+            except OSError:
+                with mock.patch.object(os.path, "islink", return_value=True):
+                    ok_sym, msg_sym = ConfigStore.save(
+                        AppConfig(theme="Nord", config_path=real_target)
+                    )
             self.assertFalse(ok_sym)
             self.assertIn("symlink", msg_sym.lower())
             with open(real_target, "r", encoding="utf-8") as fh:
@@ -226,6 +232,14 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
         self.assertEqual(entries[3].ora_label, "07:05")
 
     def test_sec08_find_crontab_prefers_system_path(self) -> None:
+        if os.name != "posix":
+            with mock.patch.object(
+                cronlens.shutil,
+                "which",
+                side_effect=lambda name, path=None: "/usr/bin/crontab" if path else "/tmp/fake/crontab",
+            ):
+                self.assertEqual(CrontabLoader.find_crontab_binary(), "/usr/bin/crontab")
+            return
         sys_crontab = None
         for candidate in ("/usr/bin/crontab", "/bin/crontab"):
             if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
@@ -2384,6 +2398,201 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
         ):
             app._disable_mouse()
         self.assertEqual(masks, [0])
+
+    def test_rev13_oneoff_nolog_does_not_disable_audit_in_config_ini(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ini_path = os.path.join(tmpdir, "config.ini")
+            persisted = AppConfig(
+                theme="Classic",
+                config_path=ini_path,
+                backup_dir="/srv/prod/backups",
+                backup_keep=30,
+                audit_log_file="/var/log/cronlens.log",
+                audit_enabled=True,
+                audit_max_bytes=1024 * 1024,
+                audit_verbose=True,
+            )
+            ConfigStore.save(persisted)
+
+            # Simulate launching TUI with one-off --no-log and --backup-dir /tmp/oneoff
+            effective = AppConfig(
+                theme="Nord",
+                config_path=ini_path,
+                backup_dir="/tmp/oneoff",
+                backup_keep=5,
+                audit_enabled=False,
+            )
+            app = CronLensApp(
+                entries=CronParser.parse_entries(["0 1 * * * /bin/a"]),
+                env_vars=[],
+                config=effective,
+                ascii_mode=True,
+                audit_logger=cronlens.AuditLogger(enabled=False),
+                persisted_config=persisted,
+            )
+            app._handle_main_key("w", 1, 10)
+            reloaded = ConfigStore.load(ini_path)
+            self.assertEqual(reloaded.theme, "Nord")
+            self.assertTrue(reloaded.audit_enabled)
+            self.assertTrue(reloaded.audit_verbose)
+            self.assertEqual(reloaded.audit_log_file, "/var/log/cronlens.log")
+            self.assertEqual(reloaded.backup_dir, "/srv/prod/backups")
+            self.assertEqual(reloaded.backup_keep, 30)
+
+    def test_rev14_mouse_wheel_in_backup_modal_clears_restore_confirmation(self) -> None:
+        from cronlens import BackupStore
+
+        w_dn = getattr(cronlens.curses, "BUTTON5_PRESSED", 0x200000)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bk_dir = os.path.join(tmpdir, "backups")
+            BackupStore.create_snapshot(bk_dir, "0 1 * * * /bin/a\n")
+            BackupStore.create_snapshot(bk_dir, "0 2 * * * /bin/b\n")
+            app = CronLensApp(
+                entries=CronParser.parse_entries(["0 2 * * * /bin/b"]),
+                env_vars=[],
+                config=AppConfig(backup_dir=bk_dir, audit_enabled=False),
+                ascii_mode=True,
+                raw_lines=["0 2 * * * /bin/b"],
+                source=None,
+            )
+            app._handle_main_key("v", 1, 10)
+            app._handle_backup_modal_key("R")
+            self.assertTrue(bool(app.backup_confirm_restore_id))
+            app._handle_mouse_event(10, 5, w_dn, 1, 10)
+            self.assertEqual(app.backup_confirm_restore_id, "")
+            self.assertEqual(app.backup_modal_cursor, 1)
+
+    def test_rev15_negative_keep_tail_and_conflicting_cli_actions_rejected(self) -> None:
+        for bad_argv in (
+            ["cronlens", "--backup-keep", "-1"],
+            ["cronlens", "--tail", "-5", "--log"],
+            ["cronlens", "--backup", "--list-backups"],
+            ["cronlens", "--list-themes", "--log"],
+        ):
+            err_buf = io.StringIO()
+            with mock.patch.object(sys, "argv", bad_argv), \
+                 mock.patch.object(sys, "stderr", err_buf):
+                with self.assertRaises(SystemExit) as cm:
+                    cronlens.main()
+            self.assertEqual(cm.exception.code, 2, f"Expected exit 2 for {bad_argv}")
+
+    def test_rev16_tui_quick_backup_and_diff_refresh_live_crontab(self) -> None:
+        from cronlens import BackupStore
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bk_dir = os.path.join(tmpdir, "backups")
+            app = CronLensApp(
+                entries=CronParser.parse_entries(["0 1 * * * /bin/old.sh"]),
+                env_vars=[],
+                config=AppConfig(backup_dir=bk_dir, audit_enabled=False),
+                ascii_mode=True,
+                raw_lines=["0 1 * * * /bin/old.sh"],
+                source=None,
+            )
+            with mock.patch.object(
+                CrontabLoader,
+                "read_system_crontab_optional",
+                return_value=(True, "0 9 * * * /bin/live_updated.sh\n", ""),
+            ):
+                app._handle_main_key("S", 1, 10)
+            snaps = BackupStore.list_snapshots(bk_dir)
+            self.assertEqual(len(snaps), 1)
+            _, saved_text = BackupStore.load_snapshot(bk_dir, snaps[0].snapshot_id)
+            self.assertIn("/bin/live_updated.sh", saved_text)
+            self.assertEqual(app.entries[0].executable, "/bin/live_updated.sh")
+
+    def test_rev18_filter_cap_year_9999_and_no_assert_in_mouse(self) -> None:
+        from cronlens import CronSchedule
+
+        # Year 9999 overflow guard
+        far = cronlens.datetime.datetime(9999, 12, 31, 23, 59)
+        self.assertIsNone(CronSchedule.next_run("0", "0", "1", "1", "*", now=far))
+        far_impossible = cronlens.datetime.datetime(9998, 6, 1, 0, 0)
+        self.assertIsNone(CronSchedule.next_run("0", "0", "31", "2", "*", now=far_impossible))
+
+        # Filter text capped at MAX_FILTER_LEN
+        app = CronLensApp(
+            entries=CronParser.parse_entries(["0 1 * * * /bin/a"]),
+            env_vars=[],
+            config=AppConfig(audit_enabled=False),
+            ascii_mode=True,
+        )
+        app.filtering = True
+        for _ in range(CronLensApp.MAX_FILTER_LEN + 50):
+            app._handle_filter_key("a")
+        self.assertEqual(len(app.filter_text), CronLensApp.MAX_FILTER_LEN)
+
+        # Mouse click with rect=None inside theme modal closes gracefully without AssertionError
+        b1_click = getattr(cronlens.curses, "BUTTON1_CLICKED", 4)
+        app.filtering = False
+        app.show_theme_modal = True
+        app._active_modal_rect = None
+        app._handle_mouse_event(5, 5, b1_click, 1, 10)
+        self.assertFalse(app.show_theme_modal)
+
+    def test_rev19_parse_meta_rejects_bad_sha_and_negative_counts(self) -> None:
+        import json
+        from cronlens import BackupStore
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cron_p = os.path.join(tmpdir, "snap1.cron")
+            meta_p = os.path.join(tmpdir, "snap1.json")
+            with open(cron_p, "w", encoding="utf-8") as fh:
+                fh.write("0 1 * * * /bin/a\n")
+
+            # Invalid SHA-256 rejected
+            with open(meta_p, "w", encoding="utf-8") as fh:
+                json.dump({"id": "snap1", "sha256": "not-a-valid-sha"}, fh)
+            self.assertIsNone(BackupStore._parse_meta(meta_p, cron_p))
+
+            # Boolean job_count rejected
+            valid_sha = "a" * 64
+            with open(meta_p, "w", encoding="utf-8") as fh:
+                json.dump({"id": "snap1", "sha256": valid_sha, "job_count": True}, fh)
+            self.assertIsNone(BackupStore._parse_meta(meta_p, cron_p))
+
+            # Negative counts clamped to 0
+            with open(meta_p, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {"id": "snap1", "sha256": valid_sha, "job_count": -3, "env_count": -1, "size_bytes": -9},
+                    fh,
+                )
+            rec = BackupStore._parse_meta(meta_p, cron_p)
+            self.assertIsNotNone(rec)
+            assert rec is not None
+            self.assertEqual(rec.job_count, 0)
+            self.assertEqual(rec.env_count, 0)
+            self.assertEqual(rec.size_bytes, 0)
+
+    def test_rev20_write_system_crontab_popen_paths(self) -> None:
+        class _FakeWriteProc:
+            def __init__(self, rc: int = 0, stderr_data: bytes = b"") -> None:
+                self.stdin = io.BytesIO()
+                self.stdout = io.BytesIO(b"")
+                self.stderr = io.BytesIO(stderr_data)
+                self.returncode = rc
+                self.killed = False
+
+            def kill(self) -> None:
+                self.killed = True
+
+            def wait(self, timeout: float | None = None) -> int:
+                return self.returncode
+
+        ok_proc = _FakeWriteProc(rc=0)
+        with mock.patch.object(CrontabLoader, "find_crontab_binary", return_value="/usr/bin/crontab"), \
+             mock.patch.object(cronlens.subprocess, "Popen", return_value=ok_proc):
+            ok, msg = CrontabLoader.write_system_crontab("0 5 * * * /bin/ok.sh")
+        self.assertTrue(ok)
+        self.assertIn("restored", msg.lower())
+
+        bad_proc = _FakeWriteProc(rc=1, stderr_data=b"bad minute \x1b[31merr\n")
+        with mock.patch.object(CrontabLoader, "find_crontab_binary", return_value="/usr/bin/crontab"), \
+             mock.patch.object(cronlens.subprocess, "Popen", return_value=bad_proc):
+            ok2, msg2 = CrontabLoader.write_system_crontab("bad cron")
+        self.assertFalse(ok2)
+        self.assertNotIn("\x1b", msg2)
+        self.assertIn("bad minute", msg2)
 
 
 if __name__ == "__main__":

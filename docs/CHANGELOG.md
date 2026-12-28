@@ -2,6 +2,19 @@
 
 All notable changes to **cronlens** (formerly `cron_pretty_curses`) are documented in this file.
 
+## [v1.9.3] - 2026-12-28
+
+### Fixed
+- **Preserve `[audit]` & `[backup]` on One-Off CLI Flags (`REV-13`)**: Pressing `w` in the TUI after launching with one-off flags such as `--no-log`, `--log-file`, `--backup-dir`, or `--backup-keep` no longer overwrites the persisted `[audit]`/`[backup]` settings in `config.ini`.
+- **Backup Modal Mouse-Wheel Confirmation Safety (`REV-14`)**: Scrolling the mouse wheel in the Backups modal now clears any pending `R` restore confirmation (`backup_confirm_restore_id`).
+- **Strict CLI Flag Validation (`REV-15`)**: Negative values for `--backup-keep` or `--tail` and conflicting CLI action flags (`--log`, `--list-themes`, `--list-backups`, `--backup`, `--diff`, `--restore`) now fail fast with clear usage errors instead of silently mapping to `0` (unlimited) or ignoring flags.
+- **Live Crontab Refresh for TUI Backup & Diff (`REV-16`)**: Quick backups (`S`, `v`→`n`) and diffs (`v`→`d`) refresh live `crontab -l` when viewing live production crontabs.
+- **Defensive Guards & Metadata Validation (`REV-18`, `REV-19`)**: Removed production `assert` in mouse handling, capped live filter length (`256` chars), guarded `CronSchedule.next_run()` against `year > 9999` overflow, and validated 64-char hex `SHA-256` and non-negative integer counts in `BackupStore._parse_meta()`.
+
+### Refactored & Tested
+- **Cleaner Internal Structure (`REV-17`)**: Deduplicated `CrontabLoader._run_crontab_list()` and decomposed `main()` into dedicated `_cli_show_log`, `_cli_list_backups`, `_cli_backup`, `_cli_diff`, and `_cli_restore` helpers.
+- **Expanded Cross-Platform Test Suite (`REV-20`)**: Added 7 new tests (`test_rev13`–`test_rev20`) reaching **62/62 passing tests** across POSIX and Windows, and documented `.audit.lock` in `cronlens(5)` man pages.
+
 ## [v1.9.2] - 2026-12-28
 
 ### Reliability & Hardening (SRE Production Safety)
