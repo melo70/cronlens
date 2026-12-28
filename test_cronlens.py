@@ -668,7 +668,7 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
         app.full_cron = True
         l4 = app._table_layout(v3, 60)
         self.assertIsNot(l4, l3)
-        self.assertEqual(len(l4[0]), 7)
+        self.assertEqual(len(l4[0]), 8)
 
     def test_controller_filter_pagination_and_config_errors(self) -> None:
         entries = CronParser.parse_entries(
@@ -1047,10 +1047,11 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
             system_crontab=True,
         )
         headers, rows, _gap, _widths = app._table_layout(entries, 100)
-        self.assertEqual(headers, ["TIME", "FREQ", "USER", "DIRECTORY", "SCRIPT / COMMAND"])
-        self.assertEqual(rows[0][2], "root")
-        self.assertEqual(len(cronlens.Theme.monochrome().cell_attrs(False, show_user=True)), 5)
-        self.assertEqual(len(cronlens.Theme.monochrome().cell_attrs(True, show_user=True)), 8)
+        self.assertEqual(headers, ["#", "TIME", "FREQ", "USER", "DIRECTORY", "SCRIPT / COMMAND"])
+        self.assertEqual(rows[0][0], "1")
+        self.assertEqual(rows[0][3], "root")
+        self.assertEqual(len(cronlens.Theme.monochrome().cell_attrs(False, show_user=True)), 6)
+        self.assertEqual(len(cronlens.Theme.monochrome().cell_attrs(True, show_user=True)), 9)
 
         with tempfile.TemporaryDirectory() as tmpdir:
             sys_cron = os.path.join(tmpdir, "etc_crontab")
@@ -2593,6 +2594,170 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
         self.assertFalse(ok2)
         self.assertNotIn("\x1b", msg2)
         self.assertIn("bad minute", msg2)
+
+    def test_v1100_job_order_column_follows_sort_and_header_shows_version(self) -> None:
+        lines = [
+            "00 20 * * * /bin/evening.sh",   # original #1
+            "30 12 * * * /bin/noon.sh",      # original #2
+            "15 00 * * * /bin/midnight.sh",  # original #3 (earliest by time!)
+        ]
+        entries = CronParser.parse_entries(lines)
+        app = CronLensApp(
+            entries=entries,
+            env_vars=[],
+            config=AppConfig(audit_enabled=False),
+            ascii_mode=True,
+            raw_lines=lines,
+        )
+
+        # Original sort: #1, #2, #3
+        v_orig = app._visible_entries()
+        headers, rows_orig, _, _ = app._table_layout(v_orig, 100)
+        self.assertEqual(headers[0], "#")
+        self.assertEqual([r[0] for r in rows_orig], ["1", "2", "3"])
+
+        # Sort by time: original #3 (00:15) moves to first row keeping "#" = "3"
+        app._handle_main_key("s", len(v_orig), 10)
+        v_time = app._visible_entries()
+        _, rows_time, _, _ = app._table_layout(v_time, 100)
+        self.assertEqual([r[0] for r in rows_time], ["3", "2", "1"])
+        self.assertEqual(rows_time[0][1], "00:15")
+
+        # 5-fields view also includes "#" as first column
+        app.full_cron = True
+        headers_full, rows_full, _, _ = app._table_layout(v_time, 100)
+        self.assertEqual(headers_full[0], "#")
+        self.assertEqual([r[0] for r in rows_full], ["3", "2", "1"])
+
+        # Header renders `cronlens v<__version__>` in top-left
+        class _FakeScr:
+            def __init__(self) -> None:
+                self.lines: list[str] = []
+
+            def getmaxyx(self) -> tuple[int, int]:
+                return 24, 100
+
+            def addnstr(self, _y: int, _x: int, text: str, _max_len: int, _attr: int = 0) -> None:
+                self.lines.append(text)
+
+            def noutrefresh(self) -> None:
+                pass
+
+        scr = _FakeScr()
+        app._render(scr, v_time, 24, 100)  # type: ignore[arg-type]
+        self.assertTrue(
+            any(f"cronlens v{cronlens.__version__}" in ln for ln in scr.lines),
+            f"Version missing from header: {scr.lines[:3]}",
+        )
+
+    def test_v1100_realtime_external_change_detection_popup_ignore_and_reload(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cron_file = os.path.join(tmpdir, "watched.cron")
+            with open(cron_file, "w", encoding="utf-8") as fh:
+                fh.write("00 05 * * * /bin/job1.sh\n")
+
+            lines = CrontabLoader.load_lines(cron_file)
+            entries = CronParser.parse_entries(lines)
+            app = CronLensApp(
+                entries=entries,
+                env_vars=[],
+                config=AppConfig(audit_enabled=False),
+                ascii_mode=True,
+                raw_lines=lines,
+                source=cron_file,
+            )
+
+            # Unchanged file does not trigger popup
+            self.assertFalse(app.check_external_change(force=True))
+            self.assertFalse(app.show_change_modal)
+
+            # External modification triggers centered popup with diff summary
+            with open(cron_file, "w", encoding="utf-8") as fh:
+                fh.write("00 05 * * * /bin/job1.sh\n30 06 * * * /bin/job2_new.sh\n")
+
+            self.assertTrue(app.check_external_change(force=True))
+            self.assertTrue(app.show_change_modal)
+            self.assertTrue(
+                any("1 -> 2" in txt for _kind, txt in app.pending_change_summary)
+            )
+
+            # Render popup modal cleanly
+            class _FakeWin:
+                def __init__(self, h: int, w: int) -> None:
+                    self.h = h
+                    self.w = w
+                    self.lines: list[str] = []
+
+                def getmaxyx(self) -> tuple[int, int]:
+                    return self.h, self.w
+
+                def erase(self) -> None:
+                    self.lines.clear()
+
+                def addnstr(self, _y: int, _x: int, text: str, _max_len: int, _attr: int = 0) -> None:
+                    self.lines.append(text)
+
+                def insstr(self, _y: int, _x: int, text: str, _attr: int = 0) -> None:
+                    self.lines.append(text)
+
+                def noutrefresh(self) -> None:
+                    pass
+
+            created: list[_FakeWin] = []
+            with mock.patch.object(
+                cronlens.curses,
+                "newwin",
+                side_effect=lambda h, w, _sy, _sx: created.append(_FakeWin(h, w)) or created[-1],
+            ):
+                CursesRenderer.draw_change_modal(
+                    _FakeWin(24, 90),  # type: ignore[arg-type]
+                    summary_lines=app.pending_change_summary,
+                    ascii_mode=True,
+                    theme=cronlens.Theme.monochrome(),
+                )
+            popup_text = "\n".join(created[-1].lines)
+            self.assertIn("Crontab Modified Externally", popup_text)
+            self.assertIn("reload now", popup_text)
+
+            # Ignoring (Esc) dismisses and suppresses duplicate popups for same content
+            app._handle_change_modal_key(27)
+            self.assertFalse(app.show_change_modal)
+            self.assertEqual(len(app.entries), 1)
+            self.assertFalse(app.check_external_change(force=True))
+
+            # A subsequent external edit triggers popup again, and Enter reloads immediately
+            with open(cron_file, "w", encoding="utf-8") as fh:
+                fh.write(
+                    "00 05 * * * /bin/job1.sh\n"
+                    "30 06 * * * /bin/job2_new.sh\n"
+                    "00 07 * * * /bin/job3_live.sh\n"
+                )
+            self.assertTrue(app.check_external_change(force=True))
+            self.assertTrue(app.show_change_modal)
+            app._handle_change_modal_key(10)  # Enter -> reload
+            self.assertFalse(app.show_change_modal)
+            self.assertEqual(len(app.entries), 3)
+            self.assertEqual(app.entries[2].executable, "/bin/job3_live.sh")
+            self.assertFalse(app.check_external_change(force=True))
+
+        # Live crontab -l (source=None) external change detection
+        live_app = CronLensApp(
+            entries=CronParser.parse_entries(["00 05 * * * /bin/a.sh"]),
+            env_vars=[],
+            config=AppConfig(audit_enabled=False),
+            ascii_mode=True,
+            raw_lines=["00 05 * * * /bin/a.sh"],
+            source=None,
+        )
+        with mock.patch.object(
+            CrontabLoader,
+            "read_system_crontab_optional",
+            return_value=(True, "00 05 * * * /bin/a.sh\n15 08 * * * /bin/b.sh\n", ""),
+        ):
+            self.assertTrue(live_app.check_external_change(force=True))
+            self.assertTrue(live_app.show_change_modal)
+            live_app._handle_change_modal_key("r")
+            self.assertEqual(len(live_app.entries), 2)
 
 
 if __name__ == "__main__":

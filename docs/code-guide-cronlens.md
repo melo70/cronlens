@@ -2,7 +2,7 @@
 
 *Language: **English** · [Italiano](./guida-al-codice-cronlens.md)*
 
-**Documented version:** `v1.9.3`  
+**Documented version:** `v1.10.0`  
 **Related documents:** [Roadmap (`ROADMAP.md`)](./ROADMAP.md) · [Code Review (`CODE_REVIEW.md`)](./CODE_REVIEW.md) · [Security Audit (`SECURITY_AUDIT.md`)](./SECURITY_AUDIT.md) · [Changelog (`CHANGELOG.md`)](./CHANGELOG.md)
 
 This document explains the object-oriented architecture, classes, execution workflow, and Python constructs used in `cronlens.py`. Its goal is twofold: to provide a deep understanding of how a production-hardened, zero-dependency `curses` application works, and to show you exactly where to make changes when customizing parsing, configuration, schedule evaluation, backup/recovery, colors, keybindings, or layout without introducing regressions.
@@ -13,7 +13,7 @@ This document explains the object-oriented architecture, classes, execution work
 
 `cronlens.py` is structured as a single-file, zero-dependency application compatible with **Python 3.7+**, organized into cohesive classes following the **Single Responsibility Principle (SRP)** with `main()` as the sole CLI entry point. Keeping data models, safe I/O, backup/versioning, schedule evaluation, parsing, theme management, and `curses` rendering cleanly separated makes every layer independently testable (`test_cronlens.py`) and safe to extend.
 
-### Full `cronlens` Execution Workflow (`v1.9.3`)
+### Full `cronlens` Execution Workflow (`v1.10.0`)
 
 ```mermaid
 flowchart TD
@@ -22,7 +22,7 @@ flowchart TD
 
     START --> CFG
 
-    CFG -->|"--version"| OUT_VER["Print cronlens v1.9.3 and exit"]:::cli
+    CFG -->|"--version"| OUT_VER["Print cronlens v1.10.0 and exit"]:::cli
     CFG -->|"--list-themes"| OUT_THEMES["ThemeManager.format_theme_list() - ANSI preview / plain"]:::tui
     CFG -->|"--log / --show-log"| OUT_LOG["AuditLogger.read_entries() - Last N lines or JSON"]:::audit
     CFG -->|"--list-backups"| BK_LIST["BackupStore.list_snapshots() + AuditLogger"]:::backup
@@ -39,7 +39,7 @@ flowchart TD
     SCHED -->|"Interactive TUI (TTY)"| SIG["SIGTERM/SIGHUP handlers + ESCDELAY=25 + AuditLogger + curses.wrapper()"]:::tui
 
     SIG --> APP["CronLensApp.run() - Cached _visible_entries & _table_layout"]:::tui
-    APP --> RENDER["CursesRenderer - Adaptive table + 6 Modals + Mouse hit-testing"]:::tui
+    APP --> RENDER["CursesRenderer - Adaptive table (#) + 7 Modals + Live Watch + Mouse"]:::tui
 
     APP -->|"Enter / Space"| M_DET["Job Details Modal - Summary, Next run, Comment, PgUp/PgDn scroll"]:::modal
     APP -->|"e / E"| M_ENV["Environment Modal - Sensitive [!] highlight, scrollable"]:::modal
@@ -81,7 +81,7 @@ flowchart TD
 #!/usr/bin/env python3
 from __future__ import annotations
 
-__version__ = "1.9.3"
+__version__ = "1.10.0"
 ```
 
 The **shebang** (`#!/usr/bin/env python3`) runs the script with the first `python3` interpreter in `PATH`. `from __future__ import annotations` defers evaluation of type annotations (such as `str | None` or `list[CronEntry]`) at runtime, preserving compatibility with **Python 3.7+** (including **Python 3.9** on enterprise Linux). `__version__` acts as the single source of truth exposed via `-v`/`-V`/`--version` and verified against `pyproject.toml` in the test suite.
@@ -196,13 +196,14 @@ Owns the 18-entry `PALETTES` catalog (12 8-color + 6 256-color), honors `palette
 ### `CursesRenderer`
 * **`safe_addnstr`**: catches `UnicodeEncodeError` and falls back to ASCII `replace` instead of dropping lines on `LC_ALL=C` terminals.
 * **`column_gap` & `compute_widths`**: automatically narrows column gaps from 2 spaces to 1 space on tight terminals and redistributes excess widths (`diff < 0`) so 7/8-column layouts (`--full-cron`, `--system`) never overflow.
-* **6 centered scrollable modals** (all showing `(first-last/total)` when taller than the viewport, with mouse hit-testing):
-  1. `draw_detail_modal`: 10+ fields (`Schedule`, `Summary`, `Next run`, `Expression`, optional `User`, `Directory`, `Command`, `Options`, `Environment`, `Redirect`, `Comment`, `Cron line`).
+* **7 centered modals** (showing `(first-last/total)` when scrollable, with mouse hit-testing):
+  1. `draw_detail_modal`: 11+ fields (`Job #`, `Schedule`, `Summary`, `Next run`, `Expression`, optional `User`, `Directory`, `Command`, `Options`, `Environment`, `Redirect`, `Comment`, `Cron line`).
   2. `draw_env_modal`: crontab environment directives with `[!]` highlighting for sensitive variables.
   3. `draw_theme_modal`: interactive theme picker (`t`/`T`) with live preview and `Esc` revert.
   4. `draw_help_modal`: interactive cursor-navigable Help catalog (`?`/`h`, `HelpTopic` via `help_topics()`) with list view + scrollable detail & practical examples pane on `Enter`/`Space`.
   5. `draw_backup_modal`: snapshot history (`v`/`V`), colored unified diff (`Enter`/`d`), new snapshot (`n`), and double-confirmed guided recovery (`R` → `Y`).
   6. `draw_log_modal`: read-only audit log viewer (`l`/`L`, newest entries first, `r` to refresh).
+  7. `draw_change_modal`: centered real-time notification popup triggered when the watched file or live `crontab -l` changes externally (`Enter`/`r` reloads live, `Esc`/`i` ignores).
 
 ---
 

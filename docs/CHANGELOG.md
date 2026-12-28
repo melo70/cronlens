@@ -2,6 +2,13 @@
 
 All notable changes to **cronlens** (formerly `cron_pretty_curses`) are documented in this file.
 
+## [v1.10.0] - 2026-12-28
+
+### Added
+- **Real-Time External Change Detection & Centered Popup (`CursesRenderer.draw_change_modal`)**: While the TUI is open, `cronlens` silently watches the loaded crontab file (`os.stat` every `1.0s`) or live `crontab -l` (every `3.0s`) via zero-flicker `stdscr.timeout(500)` polling. Whenever the crontab is modified externally, a centered high-contrast popup immediately alerts the user with the timestamp, job count delta, and a color-coded diff preview — press `Enter`/`r`/`Space` to reload on the fly, or `Esc`/`i`/`q` to ignore that revision.
+- **TUI Header Version Display**: Displays `cronlens v<version>` directly in the top-left header bar alongside the job count so users always know which version is running in production.
+- **Original Job Order Column (`#`)**: Added `#` as the first table column (and `Job #` in Job Details) displaying each job's 1-based original position in `crontab -l`. When sorting by time (`s`) or directory, each job carries its original `#` number with it so its source position remains immediately clear.
+
 ## [v1.9.3] - 2026-12-28
 
 ### Fixed

@@ -84,7 +84,7 @@ try:
 except ImportError:  # Non-POSIX platforms (e.g. Windows)
     fcntl = None  # type: ignore[assignment]
 
-__version__ = "1.9.3"
+__version__ = "1.10.0"
 
 
 # ---------------------------------------------------------------------------
@@ -170,11 +170,13 @@ class CronEntry:
     def row_cells(
         self, full_cron: bool, raw_mode: bool, show_user: bool = False
     ) -> list[str]:
+        job_num = str(self.index + 1)
         dir_val = "-" if raw_mode else self.directory
         cmd_val = self.raw_cmd if raw_mode else self.script
         if full_cron:
             if show_user:
                 return [
+                    job_num,
                     self.minute,
                     self.hour,
                     self.dom,
@@ -184,10 +186,19 @@ class CronEntry:
                     dir_val,
                     cmd_val,
                 ]
-            return [self.minute, self.hour, self.dom, self.month, self.dow, dir_val, cmd_val]
+            return [
+                job_num,
+                self.minute,
+                self.hour,
+                self.dom,
+                self.month,
+                self.dow,
+                dir_val,
+                cmd_val,
+            ]
         if show_user:
-            return [self.ora_label, self.freq_label, self.user, dir_val, cmd_val]
-        return [self.ora_label, self.freq_label, dir_val, cmd_val]
+            return [job_num, self.ora_label, self.freq_label, self.user, dir_val, cmd_val]
+        return [job_num, self.ora_label, self.freq_label, dir_val, cmd_val]
 
     def to_dict(self, now: datetime.datetime | None = None) -> dict[str, object]:
         nxt = self.next_run(now=now)
@@ -348,6 +359,7 @@ class Theme:
         if full_cron:
             if show_user:
                 return [
+                    self.dim,
                     self.time,
                     self.time,
                     self.freq,
@@ -358,6 +370,7 @@ class Theme:
                     self.command,
                 ]
             return [
+                self.dim,
                 self.time,
                 self.time,
                 self.freq,
@@ -367,8 +380,8 @@ class Theme:
                 self.command,
             ]
         if show_user:
-            return [self.time, self.freq, self.accent, self.directory, self.command]
-        return [self.time, self.freq, self.directory, self.command]
+            return [self.dim, self.time, self.freq, self.accent, self.directory, self.command]
+        return [self.dim, self.time, self.freq, self.directory, self.command]
 
 
 # ---------------------------------------------------------------------------
@@ -806,6 +819,33 @@ class CrontabLoader:
                 except OSError:
                     pass
         return data
+
+    @classmethod
+    def read_file_optional(cls, source: str) -> tuple[bool, str, str]:
+        """Reads a local crontab file safely without exiting (for real-time change polling)."""
+        try:
+            flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+            if hasattr(os, "O_NONBLOCK"):
+                flags |= os.O_NONBLOCK
+            fd = os.open(source, flags)
+            try:
+                st = os.fstat(fd)
+                if stat.S_ISDIR(st.st_mode):
+                    return False, "", f"Path is a directory: {source}"
+                if stat.S_ISFIFO(st.st_mode) or stat.S_ISSOCK(st.st_mode):
+                    return False, "", f"Refusing to read FIFO/socket: {source}"
+                with os.fdopen(fd, "rb") as fh:
+                    fd = -1
+                    raw_bytes = BoundedReader.read_bytes(fh, cls.MAX_CRONTAB_BYTES, source)
+            finally:
+                if fd >= 0:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+            return True, raw_bytes.decode("utf-8", errors="replace"), ""
+        except (OSError, ValueError) as exc:
+            return False, "", str(exc)
 
     @classmethod
     def _read_file(cls, source: str) -> list[str]:
@@ -2952,15 +2992,16 @@ class CursesRenderer:
             return widths
 
         min_col = 3 if usable >= cols * 3 else 1
+        col_mins = [min(min_col, max(1, w)) for w in natural]
         scale = usable / max(sum(widths), 1)
-        widths = [max(min_col, int(w * scale)) for w in widths]
+        widths = [max(col_mins[i], int(w * scale)) for i, w in enumerate(widths)]
         diff = usable - sum(widths)
         if diff > 0:
             widths[-1] += diff
         elif diff < 0:
             excess = -diff
             while excess > 0:
-                candidates = [i for i, w in enumerate(widths) if w > min_col]
+                candidates = [i for i, w in enumerate(widths) if w > col_mins[i]]
                 if not candidates:
                     break
                 widest = max(candidates, key=lambda i: widths[i])
@@ -3019,6 +3060,7 @@ class CursesRenderer:
             return 0, 0, 1
 
         fields: list[tuple[str, str, int]] = [
+            ("Job #", f"#{entry.index + 1}", theme.accent),
             ("Schedule", entry.schedule_summary, theme.time),
             ("Summary", entry.human_schedule, theme.freq),
             ("Next run", entry.next_run_display(), theme.accent),
@@ -3642,6 +3684,23 @@ class CursesRenderer:
                 ),
             ),
             HelpTopic(
+                keys="Live Watch",
+                summary="Real-time external change popup (reload or ignore)",
+                title="Real-Time External Change Detection",
+                description=(
+                    "While cronlens is open, it watches the loaded crontab file (via mtime/size "
+                    "every 1s) or live 'crontab -l' (every 3s) with minimal CPU overhead. When "
+                    "another user or deployment modifies the crontab, a centered notification "
+                    "popup alerts you immediately with a change summary and diff preview."
+                ),
+                related="Popup: Enter/r/Space reload now, Esc/i/q ignore",
+                examples=(
+                    "Edit the watched file in another terminal: cronlens pops up an alert within ~1s.",
+                    "Press Enter or 'r' in the popup to reload immediately without restarting.",
+                    "Press Esc or 'i' to dismiss and keep viewing your current snapshot.",
+                ),
+            ),
+            HelpTopic(
                 keys="q / Ctrl+C",
                 summary="Quit cronlens cleanly",
                 title="Quit cronlens (q / Q / Ctrl+C)",
@@ -4172,6 +4231,88 @@ class CursesRenderer:
             del win
         return clamped_offset, max_scroll, max_content_rows
 
+    @classmethod
+    def draw_change_modal(
+        cls,
+        stdscr: curses.window,
+        summary_lines: list[tuple[str, str]],
+        ascii_mode: bool,
+        theme: Theme,
+    ) -> None:
+        """Draws a centered real-time notification popup when the crontab changes externally."""
+        max_y, max_x = stdscr.getmaxyx()
+        if max_y < 10 or max_x < 40:
+            return
+
+        modal_w = min(max(62, max_x - 10), 88, max_x - 2)
+        inner_w = modal_w - 4
+
+        rendered: list[tuple[str, int]] = []
+        style_map = {
+            "title": theme.title,
+            "accent": theme.accent,
+            "add": theme.command,
+            "del": theme.accent,
+            "dim": theme.dim,
+            "normal": theme.env,
+        }
+        for kind, text in summary_lines:
+            attr = style_map.get(kind, theme.command)
+            if not text:
+                rendered.append(("", theme.dim))
+                continue
+            wrapped = textwrap.wrap(
+                text, width=inner_w, break_long_words=True, break_on_hyphens=False
+            ) or [text]
+            for chunk in wrapped:
+                rendered.append((chunk, attr))
+
+        desired_h = len(rendered) + 6
+        modal_h = min(desired_h, max_y - 2)
+        start_y = max(0, (max_y - modal_h) // 2)
+        start_x = max(0, (max_x - modal_w) // 2)
+        cls.last_modal_rect = (start_y, start_x, modal_h, modal_w)
+        max_content_rows = max(1, modal_h - 5)
+
+        try:
+            win = curses.newwin(modal_h, modal_w, start_y, start_x)
+        except curses.error:
+            return
+        try:
+            win.erase()
+            cls.draw_box(win, modal_h, modal_w, ascii_mode=ascii_mode, attr=theme.accent)
+            title = " [!] Crontab Modified Externally "
+            cls.safe_addnstr(
+                win,
+                0,
+                2,
+                TextSanitizer.truncate(title, modal_w - 4, ascii_mode=ascii_mode),
+                modal_w - 4,
+                theme.accent,
+            )
+            for row_i, (chunk, attr) in enumerate(rendered[:max_content_rows]):
+                if chunk:
+                    cls.safe_addnstr(
+                        win,
+                        2 + row_i,
+                        2,
+                        TextSanitizer.truncate(chunk, inner_w, ascii_mode=ascii_mode),
+                        inner_w,
+                        attr,
+                    )
+            footer_txt = "Enter / r / Space: reload now    Esc / i / q: ignore"
+            cls.safe_addnstr(
+                win,
+                modal_h - 2,
+                2,
+                TextSanitizer.truncate(footer_txt, inner_w, ascii_mode=ascii_mode),
+                inner_w,
+                theme.title,
+            )
+            win.noutrefresh()
+        finally:
+            del win
+
 
 # ---------------------------------------------------------------------------
 # TUI Application Controller
@@ -4183,6 +4324,10 @@ class CronLensApp:
 
     SORT_MODES = ("original", "time", "directory")
     MAX_FILTER_LEN = 256
+    POLL_TIMEOUT_MS = 500
+    FILE_POLL_INTERVAL_SEC = 1.0
+    CRONTAB_POLL_INTERVAL_SEC = 3.0
+    _KEY_TIMEOUT = -2
     SORT_INIT_MAP = {
         "original": 0,
         "time": 1,
@@ -4252,6 +4397,14 @@ class CronLensApp:
         self.show_help_modal = False
         self.show_backup_modal = False
         self.show_log_modal = False
+        self.show_change_modal = False
+        self._source_sha256 = hashlib.sha256(self.raw_text.encode("utf-8")).hexdigest()
+        self._dismissed_change_sha256 = ""
+        self._source_stat_sig = self._stat_source()
+        self._last_poll_monotonic = time.monotonic()
+        self.pending_change_text = ""
+        self.pending_change_sha256 = ""
+        self.pending_change_summary: list[tuple[str, str]] = []
         self.detail_modal_offset = 0
         self.detail_modal_max_scroll = 0
         self.detail_modal_page = 1
@@ -4305,6 +4458,11 @@ class CronLensApp:
         except curses.error:
             pass
         stdscr.keypad(True)
+        if hasattr(stdscr, "timeout"):
+            try:
+                stdscr.timeout(self.POLL_TIMEOUT_MS)
+            except curses.error:
+                pass
         self._init_mouse()
         self.theme_manager.init_curses_colors()
 
@@ -4328,7 +4486,17 @@ class CronLensApp:
                 list_height = self._render(stdscr, visible, max_y, max_x)
                 curses.doupdate()
 
-                key = self._read_key(stdscr)
+                while True:
+                    key = self._read_key(stdscr)
+                    if key == self._KEY_TIMEOUT:
+                        if self.check_external_change():
+                            break
+                        continue
+                    break
+
+                if key == self._KEY_TIMEOUT:
+                    continue
+
                 self.status_msg = ""
                 self.status_is_error = False
 
@@ -4339,6 +4507,9 @@ class CronLensApp:
                     continue
                 if key == getattr(curses, "KEY_MOUSE", -999):
                     self._handle_mouse(len(visible), list_height)
+                    continue
+                if self.show_change_modal:
+                    self._handle_change_modal_key(key)
                     continue
                 if self.show_help_modal:
                     self._handle_help_modal_key(key)
@@ -4387,15 +4558,15 @@ class CronLensApp:
             return self._layout_cache
         if self.full_cron:
             headers = (
-                ["MIN", "HOUR", "DOM", "MON", "DOW", "USER", "DIR", "COMMAND"]
+                ["#", "MIN", "HOUR", "DOM", "MON", "DOW", "USER", "DIR", "COMMAND"]
                 if self.system_crontab
-                else ["MIN", "HOUR", "DOM", "MON", "DOW", "DIR", "COMMAND"]
+                else ["#", "MIN", "HOUR", "DOM", "MON", "DOW", "DIR", "COMMAND"]
             )
         else:
             headers = (
-                ["TIME", "FREQ", "USER", "DIRECTORY", "SCRIPT / COMMAND"]
+                ["#", "TIME", "FREQ", "USER", "DIRECTORY", "SCRIPT / COMMAND"]
                 if self.system_crontab
-                else ["TIME", "FREQ", "DIRECTORY", "SCRIPT / COMMAND"]
+                else ["#", "TIME", "FREQ", "DIRECTORY", "SCRIPT / COMMAND"]
             )
         rows = [
             e.row_cells(
@@ -4415,6 +4586,9 @@ class CronLensApp:
         CursesRenderer.safe_addnstr(stdscr, 0, 0, "Window too small", max_x)
         stdscr.refresh()
         key = self._read_key(stdscr)
+        if key == self._KEY_TIMEOUT:
+            self.check_external_change()
+            return True
         if key in (-1, 3, "q", "Q", ord("q"), ord("Q")):
             return False
         if key in (curses.KEY_RESIZE, 12, curses.KEY_F5):
@@ -4442,7 +4616,7 @@ class CronLensApp:
             f" | skipped: {len(self.skipped_lines)}!" if self.skipped_lines else ""
         )
         sys_tag = " | system" if self.system_crontab else ""
-        title_left = f" cronlens  ({len(visible)}/{len(self.entries)} jobs)"
+        title_left = f" cronlens v{__version__}  ({len(visible)}/{len(self.entries)} jobs)"
         title_right = (
             f"[{mode_tag} | {cmd_tag} | sort: {sort_name} | "
             f"{self.theme_manager.header_tag}{sys_tag}{env_tag}{skipped_tag}] "
@@ -4510,7 +4684,14 @@ class CronLensApp:
         self._render_footer(stdscr, footer_y, max_x, theme)
         stdscr.noutrefresh()
 
-        if self.show_help_modal:
+        if self.show_change_modal:
+            CursesRenderer.draw_change_modal(
+                stdscr,
+                summary_lines=self.pending_change_summary,
+                ascii_mode=self.ascii_mode,
+                theme=theme,
+            )
+        elif self.show_help_modal:
             self.help_modal_offset, self.help_modal_max_scroll, self.help_modal_page = (
                 CursesRenderer.draw_help_modal(
                     stdscr,
@@ -4625,13 +4806,13 @@ class CronLensApp:
                 theme.dim,
             )
 
-    @staticmethod
-    def _read_key(stdscr: curses.window) -> int | str:
+    @classmethod
+    def _read_key(cls, stdscr: curses.window) -> int | str:
         """Reads a keypress supporting both Unicode characters (get_wch) and special keys."""
         try:
             ch = stdscr.get_wch()
         except curses.error:
-            return -1
+            return cls._KEY_TIMEOUT
         if isinstance(ch, str):
             if len(ch) == 1 and ord(ch) < 32:
                 return ord(ch)
@@ -4773,6 +4954,13 @@ class CronLensApp:
         rect = self._active_modal_rect
 
         # Active modals: clicking outside the frame closes/cancels
+        if self.show_change_modal:
+            if not self._point_in_rect(mx, my, rect):
+                self._handle_change_modal_key(27)
+            elif double_click:
+                self._handle_change_modal_key(10)
+            return
+
         if self.show_help_modal:
             if not self._point_in_rect(mx, my, rect):
                 if self.help_modal_view == "detail":
@@ -4898,9 +5086,131 @@ class CronLensApp:
             stdscr.clear()
             self.theme_manager.invalidate_cache()
 
+    def _stat_source(self) -> tuple[int, int] | None:
+        """Returns (st_mtime_ns, st_size) for file sources, or None."""
+        if not self.source or self.source == "-":
+            return None
+        try:
+            st = os.stat(self.source)
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
+    def check_external_change(self, force: bool = False) -> bool:
+        """Checks whether the underlying crontab file or `crontab -l` changed externally."""
+        if self.source == "-" or self.backup_confirm_restore_id:
+            return False
+        now_mono = time.monotonic()
+        interval = (
+            self.FILE_POLL_INTERVAL_SEC
+            if self.source is not None
+            else self.CRONTAB_POLL_INTERVAL_SEC
+        )
+        if not force and (now_mono - self._last_poll_monotonic) < interval:
+            return False
+        self._last_poll_monotonic = now_mono
+
+        if self.source is not None:
+            new_sig = self._stat_source()
+            if new_sig is None:
+                return False
+            if not force and new_sig == self._source_stat_sig:
+                return False
+            ok, new_text, _err = CrontabLoader.read_file_optional(self.source)
+            if not ok:
+                return False
+            self._source_stat_sig = new_sig
+            src_label = self.source
+        else:
+            ok, new_text, _err = CrontabLoader.read_system_crontab_optional()
+            if not ok:
+                return False
+            src_label = "crontab -l"
+
+        normalized = "\n".join(BoundedReader.split_cron_lines(new_text))
+        if normalized:
+            normalized += "\n"
+        new_sha = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+        if new_sha == self._source_sha256 or new_sha == self._dismissed_change_sha256:
+            return False
+        if self.show_change_modal and new_sha == self.pending_change_sha256:
+            return False
+
+        new_lines = BoundedReader.split_cron_lines(normalized)
+        new_entries = CronParser.parse_entries(new_lines, system_crontab=self.system_crontab)
+        diff_lines = BackupStore.diff_texts(
+            self.raw_text,
+            normalized,
+            from_label="loaded",
+            to_label="updated",
+        )
+        added = sum(1 for ln in diff_lines if ln.startswith("+") and not ln.startswith("+++"))
+        removed = sum(1 for ln in diff_lines if ln.startswith("-") and not ln.startswith("---"))
+        detected_at = datetime.datetime.now().strftime("%H:%M:%S")
+
+        summary: list[tuple[str, str]] = [
+            ("title", f"Source changed at {detected_at}: {TextSanitizer.sanitize(src_label)}"),
+            (
+                "normal",
+                f"Jobs: {len(self.entries)} -> {len(new_entries)}   "
+                f"(+{added} / -{removed} lines)",
+            ),
+            ("dim", ""),
+            ("title", "Preview of changes:"),
+        ]
+        preview_rows = [
+            ln
+            for ln in diff_lines
+            if (ln.startswith("+") and not ln.startswith("+++"))
+            or (ln.startswith("-") and not ln.startswith("---"))
+        ]
+        if preview_rows:
+            for ln in preview_rows[:5]:
+                kind = "add" if ln.startswith("+") else "del"
+                summary.append((kind, f"  {TextSanitizer.sanitize(ln)}"))
+            if len(preview_rows) > 5:
+                summary.append(("dim", f"  ... (+{len(preview_rows) - 5} more changed lines)"))
+        else:
+            summary.append(("dim", "  (whitespace or metadata update)"))
+
+        self.pending_change_text = normalized
+        self.pending_change_sha256 = new_sha
+        self.pending_change_summary = summary
+        self.show_change_modal = True
+        return True
+
+    def _handle_change_modal_key(self, key: int | str) -> None:
+        if key in (10, 13, curses.KEY_ENTER, " ", "r", "R"):
+            new_text = self.pending_change_text
+            self.show_change_modal = False
+            self.pending_change_text = ""
+            self.pending_change_sha256 = ""
+            self.pending_change_summary = []
+            self._reload_from_text(new_text)
+            if self.audit_logger.verbose:
+                self.audit_logger.log(
+                    action="reload",
+                    target=self.source or "crontab -l",
+                    result="ok",
+                    details=f"mode=tui jobs={len(self.entries)}",
+                )
+            self.status_msg = f"Reloaded updated crontab ({len(self.entries)} jobs)."
+            self.status_is_error = False
+        elif key in (27, "i", "I", "q", "Q"):
+            self._dismissed_change_sha256 = self.pending_change_sha256
+            self.show_change_modal = False
+            self.pending_change_text = ""
+            self.pending_change_sha256 = ""
+            self.pending_change_summary = []
+            self.status_msg = "External change ignored."
+            self.status_is_error = False
+
     def _reload_from_text(self, raw_text: str) -> None:
-        """Reloads parsed entries/env/skipped state after a live restore."""
+        """Reloads parsed entries/env/skipped state after a live restore or external update."""
         self.raw_text = raw_text
+        self._source_sha256 = hashlib.sha256(raw_text.encode("utf-8")).hexdigest()
+        self._source_stat_sig = self._stat_source()
+        self._dismissed_change_sha256 = ""
         lines = BoundedReader.split_cron_lines(raw_text)
         self.env_vars = CronParser.parse_env_vars(lines)
         self.has_sensitive_env = any(CronParser.is_sensitive_env(v) for v in self.env_vars)
