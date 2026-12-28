@@ -2,6 +2,16 @@
 
 All notable changes to **cronlens** (formerly `cron_pretty_curses`) are documented in this file.
 
+## [v1.9.1] - 2026-12-28
+
+### Security & Hardening
+- **Sanitized CLI Output (`SEC-09`)**: Stripped ANSI/CSI/OSC/BiDi control sequences from CLI `stdout` in `--diff`, `--restore` (including pre-confirmation previews), `--list-backups` metadata/paths, `--backup`, and `--log`.
+- **Restore TOCTOU & Live Pre-Restore Hardening (`SEC-10`)**: Pinned the previewed snapshot `SHA-256` (`expected_sha256`), re-checked live `crontab -l` after interactive CLI confirmation (aborting if production crontab changed mid-prompt), and refreshed live `crontab -l` in TUI restore before saving the pre-restore safety backup.
+- **Anti-INI-Injection (`SEC-11`)**: Sanitized `theme`, `backup_dir`, and `audit_log_file` in `ConfigStore._serialize()` to prevent newline-based INI key/section injection.
+- **Hardened File Reads & Private Directories (`SEC-12`, `SEC-15`)**: Added `BoundedReader.read_regular_file()` (`O_RDONLY | O_NOFOLLOW | O_NONBLOCK` + `fstat` `S_ISREG`) for config, snapshot, and audit log reads, rejected FIFOs/sockets in `CrontabLoader._read_file()`, tightened owned `cronlens`/`backups` directories to `0o700`, added POSIX `fcntl.flock` locking around `AuditLogger` rotation/append, and fixed duplicate `session_end` entries on `curses.error`.
+- **Expanded Sensitive Environment Detection (`SEC-13`)**: Added `HOME`, `CDPATH`, `IFS`, `LD_AUDIT`, `PYTHONSTARTUP`, `PERL5LIB`, `RUBYLIB`, `NODE_OPTIONS`, and `JAVA_TOOL_OPTIONS` to `CronParser.SENSITIVE_ENV_VARS`.
+- **Hardened `write_system_crontab()` & Atomic Snapshot Reservation (`SEC-14`, `SEC-16`)**: Rejected NUL bytes (`\x00`) and oversized payloads, switched `write_system_crontab()` to bounded `Popen` + `Timer` + 64 KiB `stderr` draining, expanded preferred system paths to `/usr/bin:/bin:/usr/sbin:/sbin`, reserved snapshot IDs atomically with `O_CREAT | O_EXCL`, and flagged bare `@macro` lines without commands in `skipped_lines`.
+
 ## [v1.9.0] - 2026-12-27
 
 ### Added

@@ -2111,6 +2111,219 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
         app._handle_mouse_event(0, 0, b1_click, 1, 10)
         self.assertFalse(app.show_help_modal)
 
+    def test_sec09_cli_diff_restore_and_list_backups_sanitize_stdout(self) -> None:
+        from cronlens import BackupStore
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bk_dir = os.path.join(tmpdir, "backups")
+            evil_cron = os.path.join(tmpdir, "evil.cron")
+            with open(evil_cron, "w", encoding="utf-8") as fh:
+                fh.write("00 05 * * * /bin/echo \x1b[31mred\u202ehidden\n")
+
+            rec, _, _ = BackupStore.create_snapshot(
+                bk_dir,
+                "00 05 * * * /bin/echo safe\n",
+                message="ok",
+            )
+            # CLI --diff must strip ANSI & BiDi control chars from stdout
+            buf_diff = io.StringIO()
+            with mock.patch.object(
+                sys, "argv", ["cronlens", "--diff", rec.snapshot_id, "--backup-dir", bk_dir, "--no-log", evil_cron]
+            ), mock.patch.object(sys, "stdout", buf_diff):
+                cronlens.main()
+            diff_out = buf_diff.getvalue()
+            self.assertNotIn("\x1b", diff_out)
+            self.assertNotIn("\u202e", diff_out)
+
+            # Crafted metadata fields in format_list_table must also be sanitized
+            rec2 = cronlens.BackupRecord(
+                snapshot_id=rec.snapshot_id,
+                created_at="2026-12-28T10:00:00\x1b[31m",
+                sha256="abcdef123456\x1b]0;pwn\x07",
+                user="u",
+                source="s",
+                job_count=1,
+                env_count=0,
+                size_bytes=10,
+                message="note\u202e",
+            )
+            tbl = BackupStore.format_list_table([rec2], bk_dir + "\x1b[2J")
+            self.assertNotIn("\x1b", tbl)
+            self.assertNotIn("\x07", tbl)
+            self.assertNotIn("\u202e", tbl)
+
+    def test_sec10_restore_expected_sha256_and_live_toctou_abort(self) -> None:
+        from cronlens import BackupStore
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bk_dir = os.path.join(tmpdir, "backups")
+            rec, _, _ = BackupStore.create_snapshot(bk_dir, "00 01 * * * /bin/v1.sh\n")
+
+            # Mismatched expected_sha256 aborts restore
+            ok, msg, _, _ = BackupStore.restore_snapshot(
+                bk_dir,
+                rec.snapshot_id,
+                current_raw_text="00 02 * * * /bin/v2.sh\n",
+                dry_run=False,
+                expected_sha256="0" * 64,
+            )
+            self.assertFalse(ok)
+            self.assertIn("changed since preview", msg.lower())
+
+            # CLI interactive --restore aborts if live crontab changes during confirmation
+            err_buf = io.StringIO()
+            with mock.patch.object(
+                sys, "argv", ["cronlens", "--restore", rec.snapshot_id, "--backup-dir", bk_dir, "--no-log"]
+            ), mock.patch.object(
+                CrontabLoader,
+                "read_system_crontab_optional",
+                side_effect=[
+                    (True, "00 02 * * * /bin/before_prompt.sh\n", ""),
+                    (True, "00 03 * * * /bin/concurrent_deploy.sh\n", ""),
+                ],
+            ), mock.patch.object(sys.stdin, "isatty", return_value=True), \
+                 mock.patch("builtins.input", return_value="yes"), \
+                 mock.patch.object(sys, "stdout", io.StringIO()), \
+                 mock.patch.object(sys, "stderr", err_buf):
+                with self.assertRaises(SystemExit) as cm:
+                    cronlens.main()
+            self.assertEqual(cm.exception.code, 1)
+            self.assertIn("changed during confirmation", err_buf.getvalue().lower())
+
+            # TUI restore captures live crontab for pre-restore safety backup (not stale startup raw_text)
+            entries = CronParser.parse_entries(["00 02 * * * /bin/stale_startup.sh"])
+            app = CronLensApp(
+                entries=entries,
+                env_vars=[],
+                config=AppConfig(backup_dir=bk_dir, audit_enabled=False),
+                ascii_mode=True,
+                raw_lines=["00 02 * * * /bin/stale_startup.sh"],
+                source=None,
+            )
+            app._handle_main_key("v", 1, 10)
+            target_idx = next(
+                i for i, r in enumerate(app.backup_records) if r.snapshot_id == rec.snapshot_id
+            )
+            app.backup_modal_cursor = target_idx
+            with mock.patch.object(
+                CrontabLoader,
+                "read_system_crontab_optional",
+                return_value=(True, "00 09 * * * /bin/fresh_live_prod.sh\n", ""),
+            ), mock.patch.object(
+                CrontabLoader,
+                "write_system_crontab",
+                return_value=(True, "ok"),
+            ):
+                app._handle_backup_modal_key("R")
+                app._handle_backup_modal_key("Y")
+            snaps = BackupStore.list_snapshots(bk_dir)
+            pre_snap = next(s for s in snaps if "auto pre-restore" in s.message)
+            _, pre_text = BackupStore.load_snapshot(bk_dir, pre_snap.snapshot_id)
+            self.assertIn("/bin/fresh_live_prod.sh", pre_text)
+
+    def test_sec11_config_serialize_blocks_ini_injection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ini_path = os.path.join(tmpdir, "config.ini")
+            cfg = AppConfig(
+                theme="Nord\n[audit]\nenabled = false",
+                backup_dir="/tmp/bk\nkeep = 0",
+                audit_log_file="/tmp/a.log\r\nverbose = true",
+                audit_enabled=True,
+                audit_verbose=False,
+                backup_keep=50,
+                config_path=ini_path,
+            )
+            ok, _ = ConfigStore.save(cfg)
+            self.assertTrue(ok)
+            reloaded = ConfigStore.load(ini_path)
+            self.assertTrue(reloaded.audit_enabled)
+            self.assertFalse(reloaded.audit_verbose)
+            self.assertEqual(reloaded.backup_keep, 50)
+
+    def test_sec12_read_regular_file_rejects_symlink_and_non_regular(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            real_f = os.path.join(tmpdir, "real.txt")
+            with open(real_f, "w", encoding="utf-8") as fh:
+                fh.write("ok")
+            self.assertEqual(
+                BoundedReader.read_regular_file(real_f, 1024, real_f, reject_symlink=True),
+                b"ok",
+            )
+            with mock.patch.object(os.path, "islink", return_value=True):
+                with self.assertRaises(OSError):
+                    BoundedReader.read_regular_file(real_f, 1024, real_f, reject_symlink=True)
+            with self.assertRaises(IsADirectoryError):
+                BoundedReader.read_regular_file(tmpdir, 1024, tmpdir, reject_symlink=False)
+            fake_fifo = types.SimpleNamespace(st_mode=stat.S_IFIFO | 0o600)
+            with mock.patch.object(os, "fstat", return_value=fake_fifo):
+                with self.assertRaises(OSError):
+                    BoundedReader.read_regular_file(real_f, 1024, real_f, reject_symlink=False)
+
+    def test_sec13_extended_sensitive_env_vars(self) -> None:
+        for var in (
+            "HOME=/tmp/evil",
+            "CDPATH=/tmp/evil:.",
+            "IFS=:",
+            "LD_AUDIT=/tmp/audit.so",
+            "PYTHONSTARTUP=/tmp/p.py",
+            "NODE_OPTIONS=--require=/tmp/n.js",
+            "JAVA_TOOL_OPTIONS=-javaagent:/tmp/j.jar",
+        ):
+            self.assertTrue(CronParser.is_sensitive_env(var), f"Expected sensitive: {var}")
+
+    def test_sec14_write_system_crontab_rejects_nul_and_oversized(self) -> None:
+        ok_nul, msg_nul = CrontabLoader.write_system_crontab("0 * * * * /bin/ok\x00evil\n")
+        self.assertFalse(ok_nul)
+        self.assertIn("nul", msg_nul.lower())
+
+        with mock.patch.object(CrontabLoader, "find_crontab_binary", return_value="/usr/bin/crontab"):
+            big = "a" * (CrontabLoader.MAX_CRONTAB_BYTES + 16)
+            ok_big, msg_big = CrontabLoader.write_system_crontab(big)
+            self.assertFalse(ok_big)
+            self.assertIn("limit", msg_big.lower())
+
+    def test_sec15_session_end_logged_once_on_curses_error(self) -> None:
+        from cronlens import AuditLogger
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_file = os.path.join(tmpdir, "audit.log")
+            sample_path = os.path.join(os.path.dirname(__file__), "sample_crontab.txt")
+            with mock.patch.object(
+                sys, "argv", ["cronlens", "--log-file", log_file, sample_path]
+            ), mock.patch.object(sys.stdout, "isatty", return_value=True), \
+                 mock.patch.object(
+                     cronlens.curses, "wrapper", side_effect=cronlens.curses.error("term fail")
+                 ), mock.patch.object(sys, "stderr", io.StringIO()):
+                with self.assertRaises(SystemExit) as cm:
+                    cronlens.main()
+            self.assertEqual(cm.exception.code, 1)
+            entries = [AuditLogger.parse_entry(ln) for ln in AuditLogger.read_entries(log_file)]
+            end_events = [e for e in entries if e["action"] == "session_end"]
+            self.assertEqual(len(end_events), 1)
+            self.assertEqual(end_events[0]["result"], "error")
+
+    def test_sec16_snapshot_atomic_id_reservation_and_bare_macro_skipped(self) -> None:
+        from cronlens import BackupStore
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bk_dir = os.path.join(tmpdir, "backups")
+            fixed_now = cronlens.datetime.datetime(2026, 12, 28, 15, 0, 0)
+            r1, c1, _ = BackupStore.create_snapshot(
+                bk_dir, "0 1 * * * /bin/a\n", force=True, now=fixed_now
+            )
+            r2, c2, _ = BackupStore.create_snapshot(
+                bk_dir, "0 1 * * * /bin/a\n", force=True, now=fixed_now
+            )
+            self.assertTrue(c1 and c2)
+            self.assertNotEqual(r1.snapshot_id, r2.snapshot_id)
+            self.assertEqual(len(BackupStore.list_snapshots(bk_dir)), 2)
+
+        lines = ["@daily", "@hourly /bin/ok.sh"]
+        self.assertEqual(CronParser.parse_skipped_lines(lines), [(1, "@daily")])
+        entries = CronParser.parse_entries(lines)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0].ora_label, "@hourly")
+
 
 if __name__ == "__main__":
     unittest.main()

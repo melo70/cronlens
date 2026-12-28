@@ -70,6 +70,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -77,7 +78,12 @@ import textwrap
 import threading
 from dataclasses import dataclass
 
-__version__ = "1.9.0"
+try:
+    import fcntl
+except ImportError:  # Non-POSIX platforms (e.g. Windows)
+    fcntl = None  # type: ignore[assignment]
+
+__version__ = "1.9.1"
 
 
 # ---------------------------------------------------------------------------
@@ -437,6 +443,63 @@ class BoundedReader:
             lines.pop()
         return [line[:-1] if line.endswith("\r") else line for line in lines]
 
+    @classmethod
+    def read_regular_file(
+        cls,
+        path: str,
+        max_bytes: int,
+        label: str,
+        reject_symlink: bool = True,
+    ) -> bytes:
+        """Opens a regular file safely (O_NOFOLLOW/O_NONBLOCK + fstat S_ISREG) and reads bounded bytes."""
+        if reject_symlink and os.path.islink(path):
+            raise OSError(f"Refusing to follow symlink: {label}")
+        if os.path.isdir(path):
+            raise IsADirectoryError(f"Path is a directory: {label}")
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+        if reject_symlink and hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        if hasattr(os, "O_NONBLOCK"):
+            flags |= os.O_NONBLOCK
+        fd = os.open(path, flags)
+        try:
+            st = os.fstat(fd)
+            if stat.S_ISDIR(st.st_mode):
+                raise IsADirectoryError(f"Path is a directory: {label}")
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError(f"Refusing to read non-regular file: {label}")
+            with os.fdopen(fd, "rb") as fh:
+                fd = -1
+                return cls.read_bytes(fh, max_bytes, label)
+        finally:
+            if fd >= 0:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+    @staticmethod
+    def ensure_private_dir(path: str, tighten_existing: bool = False) -> None:
+        """Creates a directory with 0700 permissions, rejecting symlinks and tightening owned dirs."""
+        abs_dir = os.path.abspath(path)
+        if os.path.islink(abs_dir):
+            raise OSError("target directory is a symlink")
+        existed = os.path.isdir(abs_dir)
+        os.makedirs(abs_dir, mode=0o700, exist_ok=True)
+        if os.name == "posix":
+            st = os.lstat(abs_dir)
+            if stat.S_ISLNK(st.st_mode):
+                raise OSError("target directory is a symlink")
+            should_tighten = (not existed) or tighten_existing or (
+                os.path.basename(abs_dir) in ("cronlens", "backups")
+            )
+            if should_tighten and hasattr(os, "getuid") and st.st_uid == os.getuid():
+                if stat.S_IMODE(st.st_mode) != 0o700:
+                    try:
+                        os.chmod(abs_dir, 0o700)
+                    except OSError:
+                        pass
+
 
 # ---------------------------------------------------------------------------
 # INI Configuration Persistence
@@ -498,8 +561,9 @@ class ConfigStore:
 
         parser = configparser.ConfigParser(interpolation=None)
         try:
-            with open(cfg_path, "rb") as fh:
-                raw_cfg = BoundedReader.read_bytes(fh, cls.MAX_CONFIG_BYTES, cfg_path)
+            raw_cfg = BoundedReader.read_regular_file(
+                cfg_path, cls.MAX_CONFIG_BYTES, cfg_path, reject_symlink=False
+            )
             parser.read_string(raw_cfg.decode("utf-8", errors="replace"), source=cfg_path)
         except (configparser.Error, OSError, ValueError) as exc:
             TextSanitizer.stderr(f"Warning: invalid configuration in {cfg_path}: {exc}")
@@ -582,15 +646,18 @@ class ConfigStore:
         raw_out = "true" if config.raw else "false"
         borders_out = config.borders if config.borders in cls.VALID_BORDERS else "auto"
         mouse_out = "true" if config.mouse else "false"
+        safe_theme = TextSanitizer.sanitize(config.theme).strip() or "Classic"
+        safe_backup_dir = TextSanitizer.sanitize(config.backup_dir).strip()
+        safe_audit_log = TextSanitizer.sanitize(config.audit_log_file).strip()
 
         backup_dir_line = (
-            f"dir = {config.backup_dir}"
-            if config.backup_dir
+            f"dir = {safe_backup_dir}"
+            if safe_backup_dir
             else "# dir = ~/.local/state/cronlens/backups"
         )
         audit_log_line = (
-            f"log_file = {config.audit_log_file}"
-            if config.audit_log_file
+            f"log_file = {safe_audit_log}"
+            if safe_audit_log
             else "# log_file = ~/.local/state/cronlens/audit.log"
         )
         audit_enabled_out = "true" if config.audit_enabled else "false"
@@ -602,7 +669,7 @@ class ConfigStore:
             "# Full reference: man 5 cronlens\n\n"
             "[ui]\n"
             "# Color theme name (run 'cronlens --list-themes' to see all 18 palettes)\n"
-            f"theme = {config.theme}\n\n"
+            f"theme = {safe_theme}\n\n"
             "# Enable colors on startup (true / false)\n"
             f"color = {color_out}\n\n"
             "# Border style: auto | ascii | unicode\n"
@@ -641,7 +708,7 @@ class ConfigStore:
                 return False, "Error saving config: target path is a symlink"
             parent = os.path.dirname(abs_cfg_path)
             if parent:
-                os.makedirs(parent, mode=0o700, exist_ok=True)
+                BoundedReader.ensure_private_dir(parent)
             tmp_path: str | None = None
             try:
                 fd, tmp_path = tempfile.mkstemp(prefix=".cronlens.", suffix=".tmp", dir=parent)
@@ -689,7 +756,10 @@ class CrontabLoader:
     @staticmethod
     def find_crontab_binary() -> str | None:
         """Prefers standard system paths for 'crontab' before searching user PATH."""
-        return shutil.which("crontab", path="/usr/bin:/bin") or shutil.which("crontab")
+        return (
+            shutil.which("crontab", path="/usr/bin:/bin:/usr/sbin:/sbin")
+            or shutil.which("crontab")
+        )
 
     @classmethod
     def load_lines(cls, source: str | None, require_tty: bool = True) -> list[str]:
@@ -739,8 +809,25 @@ class CrontabLoader:
     @classmethod
     def _read_file(cls, source: str) -> list[str]:
         try:
-            with open(source, "rb") as fh:
-                raw_bytes = BoundedReader.read_bytes(fh, cls.MAX_CRONTAB_BYTES, source)
+            flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+            if hasattr(os, "O_NONBLOCK"):
+                flags |= os.O_NONBLOCK
+            fd = os.open(source, flags)
+            try:
+                st = os.fstat(fd)
+                if stat.S_ISDIR(st.st_mode):
+                    raise IsADirectoryError(f"Path is a directory: {source}")
+                if stat.S_ISFIFO(st.st_mode) or stat.S_ISSOCK(st.st_mode):
+                    raise OSError(f"Refusing to read FIFO/socket: {source}")
+                with os.fdopen(fd, "rb") as fh:
+                    fd = -1
+                    raw_bytes = BoundedReader.read_bytes(fh, cls.MAX_CRONTAB_BYTES, source)
+            finally:
+                if fd >= 0:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
             return BoundedReader.split_cron_lines(raw_bytes.decode("utf-8", errors="replace"))
         except FileNotFoundError:
             TextSanitizer.stderr(f"Error: file not found: {source}")
@@ -971,31 +1058,102 @@ class CrontabLoader:
     @classmethod
     def write_system_crontab(cls, raw_text: str) -> tuple[bool, str]:
         """Applies raw_text to the current user's crontab via `crontab -` safely."""
+        if "\x00" in raw_text:
+            return False, "Error: crontab payload contains NUL bytes."
         crontab_bin = cls.find_crontab_binary()
         if not crontab_bin:
             return False, "Error: 'crontab' command not found in PATH."
         payload = raw_text
         if payload and not payload.endswith("\n"):
             payload += "\n"
+        encoded = payload.encode("utf-8")
+        if len(encoded) > cls.MAX_CRONTAB_BYTES:
+            limit_mib = max(1, cls.MAX_CRONTAB_BYTES // (1024 * 1024))
+            return False, f"Error: crontab payload exceeds {limit_mib} MiB limit."
         try:
-            res = subprocess.run(
+            proc = subprocess.Popen(
                 [crontab_bin, "-"],
-                input=payload.encode("utf-8"),
-                capture_output=True,
-                timeout=cls.TIMEOUT_SEC,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
             )
-        except subprocess.TimeoutExpired:
-            return False, f"Error: timeout ({cls.TIMEOUT_SEC}s) while applying 'crontab -'."
         except FileNotFoundError:
             return False, "Error: 'crontab' command not found in PATH."
         except OSError as exc:
-            return False, f"Error executing 'crontab -': {exc}"
+            return False, TextSanitizer.sanitize(f"Error executing 'crontab -': {exc}")
 
-        if res.returncode != 0:
-            err_msg = res.stderr.decode("utf-8", errors="replace").strip() or (
-                f"exit code {res.returncode}"
+        timed_out = threading.Event()
+
+        def _on_timeout() -> None:
+            timed_out.set()
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+        stderr_chunks: list[bytes] = []
+
+        def _drain_stream(stream: object, collect: bool) -> None:
+            if stream is None:
+                return
+            captured = 0
+            try:
+                while True:
+                    chunk = stream.read(4096)  # type: ignore[attr-defined]
+                    if not chunk:
+                        break
+                    if collect and captured < cls.MAX_STDERR_BYTES:
+                        take = chunk[: cls.MAX_STDERR_BYTES - captured]
+                        stderr_chunks.append(take)
+                        captured += len(take)
+            except OSError:
+                pass
+
+        timer = threading.Timer(cls.TIMEOUT_SEC, _on_timeout)
+        timer.daemon = True
+        stdout_thread = threading.Thread(
+            target=_drain_stream, args=(proc.stdout, False), daemon=True
+        )
+        stderr_thread = threading.Thread(
+            target=_drain_stream, args=(proc.stderr, True), daemon=True
+        )
+        timer.start()
+        stdout_thread.start()
+        stderr_thread.start()
+
+        write_error: str | None = None
+        try:
+            if proc.stdin is not None:
+                proc.stdin.write(encoded)
+                proc.stdin.close()
+        except BrokenPipeError:
+            pass
+        except OSError as exc:
+            write_error = str(exc)
+        finally:
+            try:
+                proc.wait()
+            except OSError:
+                pass
+            timer.cancel()
+            stdout_thread.join(timeout=1.0)
+            stderr_thread.join(timeout=1.0)
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+
+        if timed_out.is_set():
+            return False, f"Error: timeout ({cls.TIMEOUT_SEC}s) while applying 'crontab -'."
+        if proc.returncode != 0:
+            err_msg = b"".join(stderr_chunks).decode("utf-8", errors="replace").strip() or (
+                write_error or f"exit code {proc.returncode}"
             )
-            return False, f"Error applying crontab: {err_msg}"
+            return False, TextSanitizer.sanitize(f"Error applying crontab: {err_msg}")
+        if write_error is not None:
+            return False, TextSanitizer.sanitize(f"Error executing 'crontab -': {write_error}")
         return True, "Crontab restored successfully."
 
 
@@ -1043,7 +1201,7 @@ class BackupStore:
             raise OSError("target path is a symlink")
         parent = os.path.dirname(abs_path)
         if parent:
-            os.makedirs(parent, mode=0o700, exist_ok=True)
+            BoundedReader.ensure_private_dir(parent)
         tmp_path: str | None = None
         try:
             fd, tmp_path = tempfile.mkstemp(prefix=".cronlens-bk.", suffix=".tmp", dir=parent)
@@ -1075,8 +1233,9 @@ class BackupStore:
         if not (os.path.isfile(meta_path) and os.path.isfile(cron_path)):
             return None
         try:
-            with open(meta_path, "rb") as fh:
-                raw_meta = BoundedReader.read_bytes(fh, cls.MAX_META_BYTES, meta_path)
+            raw_meta = BoundedReader.read_regular_file(
+                meta_path, cls.MAX_META_BYTES, meta_path, reject_symlink=True
+            )
             data = json.loads(raw_meta.decode("utf-8", errors="replace"))
             if not isinstance(data, dict):
                 return None
@@ -1085,10 +1244,10 @@ class BackupStore:
                 return None
             return BackupRecord(
                 snapshot_id=sid,
-                created_at=str(data.get("created_at", "")),
-                sha256=str(data.get("sha256", "")),
-                user=str(data.get("user", "")),
-                source=str(data.get("source", "")),
+                created_at=TextSanitizer.sanitize(str(data.get("created_at", ""))),
+                sha256=TextSanitizer.sanitize(str(data.get("sha256", ""))),
+                user=TextSanitizer.sanitize(str(data.get("user", ""))),
+                source=TextSanitizer.sanitize(str(data.get("source", ""))),
                 job_count=int(data.get("job_count", 0)),
                 env_count=int(data.get("env_count", 0)),
                 size_bytes=int(data.get("size_bytes", 0)),
@@ -1141,10 +1300,9 @@ class BackupStore:
         rec = cls._parse_meta(meta_path, cron_path)
         if rec is None:
             raise FileNotFoundError(f"Snapshot not found or corrupted: '{snapshot_id}'")
-        with open(cron_path, "rb") as fh:
-            raw_bytes = BoundedReader.read_bytes(
-                fh, CrontabLoader.MAX_CRONTAB_BYTES, cron_path
-            )
+        raw_bytes = BoundedReader.read_regular_file(
+            cron_path, CrontabLoader.MAX_CRONTAB_BYTES, cron_path, reject_symlink=True
+        )
         actual_sha = hashlib.sha256(raw_bytes).hexdigest()
         if not rec.sha256 or actual_sha != rec.sha256:
             raise ValueError(
@@ -1182,7 +1340,7 @@ class BackupStore:
         abs_dir = os.path.abspath(backup_dir)
         if os.path.islink(abs_dir):
             raise OSError("Backup directory cannot be a symlink.")
-        os.makedirs(abs_dir, mode=0o700, exist_ok=True)
+        BoundedReader.ensure_private_dir(abs_dir, tighten_existing=True)
 
         normalized = raw_text
         if normalized and not normalized.endswith("\n"):
@@ -1199,12 +1357,27 @@ class BackupStore:
         base_id = f"{ref.strftime('%Y%m%d-%H%M%S')}-{sha[:8]}"
         sid = base_id
         suffix = 2
-        while (
-            os.path.exists(os.path.join(abs_dir, f"{sid}.cron"))
-            or os.path.exists(os.path.join(abs_dir, f"{sid}.json"))
-        ):
-            sid = f"{base_id}-{suffix}"
-            suffix += 1
+        excl_flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+        if hasattr(os, "O_NOFOLLOW"):
+            excl_flags |= os.O_NOFOLLOW
+        cron_path = ""
+        meta_path = ""
+        while True:
+            cand_cron = os.path.join(abs_dir, f"{sid}.cron")
+            cand_meta = os.path.join(abs_dir, f"{sid}.json")
+            if os.path.exists(cand_meta):
+                sid = f"{base_id}-{suffix}"
+                suffix += 1
+                continue
+            try:
+                rfd = os.open(cand_cron, excl_flags, 0o600)
+                os.close(rfd)
+                cron_path = cand_cron
+                meta_path = cand_meta
+                break
+            except FileExistsError:
+                sid = f"{base_id}-{suffix}"
+                suffix += 1
 
         lines = BoundedReader.split_cron_lines(normalized)
         job_count = len(CronParser.parse_entries(lines, system_crontab=system_crontab))
@@ -1214,8 +1387,6 @@ class BackupStore:
         except Exception:
             current_user = os.environ.get("USER", "unknown")
 
-        cron_path = os.path.join(abs_dir, f"{sid}.cron")
-        meta_path = os.path.join(abs_dir, f"{sid}.json")
         record = BackupRecord(
             snapshot_id=sid,
             created_at=ref.isoformat(timespec="seconds"),
@@ -1255,19 +1426,21 @@ class BackupStore:
 
     @staticmethod
     def format_list_table(records: list[BackupRecord], backup_dir: str) -> str:
+        safe_dir = TextSanitizer.sanitize(backup_dir)
         if not records:
-            return f"No backups found in {backup_dir}."
+            return f"No backups found in {safe_dir}."
         lines: list[str] = [
-            f"Saved crontab backups ({len(records)}) in {backup_dir}:",
+            f"Saved crontab backups ({len(records)}) in {safe_dir}:",
             f"  {'ID':<26}  {'CREATED':<19}  {'JOBS':>4}  {'SHA-256':<12}  MESSAGE",
             f"  {'-' * 26}  {'-' * 19}  {'-' * 4}  {'-' * 12}  {'-' * 20}",
         ]
         for rec in records:
-            created = rec.created_at.replace("T", " ")[:19]
-            msg = rec.message or "-"
+            created = TextSanitizer.sanitize(rec.created_at).replace("T", " ")[:19]
+            msg = TextSanitizer.sanitize(rec.message) or "-"
+            sha_short = TextSanitizer.sanitize(rec.sha256)[:12]
             lines.append(
                 f"  {rec.snapshot_id:<26}  {created:<19}  {rec.job_count:>4}  "
-                f"{rec.sha256[:12]:<12}  {msg}"
+                f"{sha_short:<12}  {msg}"
             )
         return "\n".join(lines)
 
@@ -1280,12 +1453,21 @@ class BackupStore:
         keep: int = DEFAULT_KEEP,
         dry_run: bool = False,
         writer: object | None = None,
+        expected_sha256: str | None = None,
     ) -> tuple[bool, str, list[str], str | None]:
         """Verifies integrity, creates a pre-restore safety backup, and restores crontab."""
         try:
             target_rec, target_text = cls.load_snapshot(backup_dir, snapshot_id)
         except (OSError, ValueError) as exc:
             return False, f"Error: {exc}", [], None
+
+        if expected_sha256 is not None and target_rec.sha256 != expected_sha256:
+            return (
+                False,
+                f"Restore aborted: snapshot '{snapshot_id}' SHA-256 changed since preview.",
+                [],
+                None,
+            )
 
         diff_lines = cls.diff_texts(
             current_raw_text,
@@ -1473,26 +1655,56 @@ class AuditLogger:
                 return False, "Error writing audit log: target path is a symlink"
             parent = os.path.dirname(abs_path)
             if parent:
-                os.makedirs(parent, mode=0o700, exist_ok=True)
-            self._rotate_if_needed(abs_path, self.max_bytes)
-            flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
-            if hasattr(os, "O_NOFOLLOW"):
-                flags |= os.O_NOFOLLOW
-            fd = os.open(abs_path, flags, 0o600)
-            try:
-                try:
-                    os.chmod(fd, 0o600)
-                except OSError:
-                    pass
-                with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as fh:
-                    fh.write(line + "\n")
-                    fh.flush()
-                    os.fsync(fh.fileno())
-                    fd = -1
-            finally:
-                if fd >= 0:
+                BoundedReader.ensure_private_dir(parent, tighten_existing=True)
+
+            lock_fd = -1
+            if fcntl is not None and parent:
+                lock_path = os.path.join(parent, ".audit.lock")
+                if not os.path.islink(lock_path):
+                    lflags = os.O_CREAT | os.O_RDWR
+                    if hasattr(os, "O_NOFOLLOW"):
+                        lflags |= os.O_NOFOLLOW
                     try:
-                        os.close(fd)
+                        lock_fd = os.open(lock_path, lflags, 0o600)
+                        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+                    except OSError:
+                        if lock_fd >= 0:
+                            try:
+                                os.close(lock_fd)
+                            except OSError:
+                                pass
+                            lock_fd = -1
+            try:
+                self._rotate_if_needed(abs_path, self.max_bytes)
+                flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+                if hasattr(os, "O_NOFOLLOW"):
+                    flags |= os.O_NOFOLLOW
+                fd = os.open(abs_path, flags, 0o600)
+                try:
+                    try:
+                        os.chmod(fd, 0o600)
+                    except OSError:
+                        pass
+                    with os.fdopen(fd, "a", encoding="utf-8", newline="\n") as fh:
+                        fh.write(line + "\n")
+                        fh.flush()
+                        os.fsync(fh.fileno())
+                        fd = -1
+                finally:
+                    if fd >= 0:
+                        try:
+                            os.close(fd)
+                        except OSError:
+                            pass
+            finally:
+                if lock_fd >= 0:
+                    try:
+                        if fcntl is not None:
+                            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+                    try:
+                        os.close(lock_fd)
                     except OSError:
                         pass
             return True, line
@@ -1505,10 +1717,11 @@ class AuditLogger:
         abs_path = os.path.abspath(log_path)
         if os.path.islink(abs_path):
             raise ValueError("Audit log path cannot be a symlink.")
-        if not os.path.isfile(abs_path):
+        if not os.path.exists(abs_path):
             return []
-        with open(abs_path, "rb") as fh:
-            raw_bytes = BoundedReader.read_bytes(fh, cls.MAX_READ_BYTES, abs_path)
+        raw_bytes = BoundedReader.read_regular_file(
+            abs_path, cls.MAX_READ_BYTES, abs_path, reject_symlink=True
+        )
         lines = [
             TextSanitizer.sanitize(ln)
             for ln in BoundedReader.split_cron_lines(
@@ -1935,14 +2148,23 @@ class CronParser:
         {
             "SHELL",
             "PATH",
+            "HOME",
+            "CDPATH",
+            "IFS",
             "LD_PRELOAD",
             "LD_LIBRARY_PATH",
+            "LD_AUDIT",
             "BASH_ENV",
             "ENV",
             "PROMPT_COMMAND",
             "PYTHONPATH",
+            "PYTHONSTARTUP",
             "PERL5OPT",
+            "PERL5LIB",
             "RUBYOPT",
+            "RUBYLIB",
+            "NODE_OPTIONS",
+            "JAVA_TOOL_OPTIONS",
         }
     )
     CD_RE = re.compile(r"^cd\s+([^\s;&|`()<>%]+)\s*(?:&&|;)\s*(.+)$")
@@ -2087,7 +2309,8 @@ class CronParser:
             if not stripped or stripped.startswith("#") or cls.ENV_VAR_RE.match(stripped):
                 continue
             if stripped.startswith("@"):
-                if system_crontab and len(stripped.split(None, 2)) < 3:
+                min_at = 3 if system_crontab else 2
+                if len(stripped.split(None, min_at - 1)) < min_at:
                     skipped.append((lineno, stripped))
                 continue
             if len(stripped.split(None, min_parts - 1)) < min_parts:
@@ -2122,9 +2345,12 @@ class CronParser:
                     when, user_val, cmd = sched_parts
                 else:
                     sched_parts = stripped.split(None, 1)
+                    if len(sched_parts) < 2:
+                        pending_comments.clear()
+                        continue
                     when = sched_parts[0]
                     user_val = "-"
-                    cmd = sched_parts[1] if len(sched_parts) > 1 else ""
+                    cmd = sched_parts[1]
                 directory, script, exe, opts, profile, redirect = cls.clean_command(cmd)
                 comment_val = "\n".join(pending_comments) if pending_comments else "-"
                 pending_comments.clear()
@@ -4804,10 +5030,12 @@ class CronLensApp:
             target_id = self.backup_confirm_restore_id
             self.backup_confirm_restore_id = ""
             if key == "Y":
+                ok_live, live_text, _live_err = CrontabLoader.read_system_crontab_optional()
+                current_for_backup = live_text if ok_live else self.raw_text
                 ok, msg, _diff, pre_id = BackupStore.restore_snapshot(
                     backup_dir=self.backup_dir,
                     snapshot_id=target_id,
-                    current_raw_text=self.raw_text,
+                    current_raw_text=current_for_backup,
                     keep=self.backup_keep,
                     dry_run=False,
                 )
@@ -5476,7 +5704,7 @@ def main() -> None:
         elif log_entries:
             print("\n".join(log_entries))
         else:
-            print(f"No audit log entries found in {audit_logger.log_path}.")
+            print(f"No audit log entries found in {TextSanitizer.sanitize(audit_logger.log_path)}.")
         return
 
     if args.list_themes:
@@ -5556,7 +5784,10 @@ def main() -> None:
                 )
             )
         else:
-            print(f"{msg}  (jobs: {rec.job_count}, sha256: {rec.sha256[:12]})")
+            print(
+                f"{TextSanitizer.sanitize(msg)}  "
+                f"(jobs: {rec.job_count}, sha256: {rec.sha256[:12]})"
+            )
         return
 
     if args.diff:
@@ -5614,7 +5845,7 @@ def main() -> None:
             details=f"mode=cli lines={len(diff_lines)}",
         )
         if diff_lines:
-            print("\n".join(diff_lines))
+            print("\n".join(TextSanitizer.sanitize(ln) for ln in diff_lines))
         else:
             print("No differences.")
         return
@@ -5654,19 +5885,34 @@ def main() -> None:
                 TextSanitizer.stderr(msg)
                 sys.exit(1)
             if diff_lines:
-                print("\n".join(diff_lines))
+                print("\n".join(TextSanitizer.sanitize(ln) for ln in diff_lines))
             else:
                 print("No differences.")
-            print(msg)
+            print(TextSanitizer.sanitize(msg))
             return
 
-        # Preview diff and require explicit confirmation unless --yes
+        # Preview diff, pin snapshot SHA-256, and require explicit confirmation unless --yes
+        try:
+            preview_rec, _preview_text = BackupStore.load_snapshot(
+                effective_backup_dir, args.restore
+            )
+        except (OSError, ValueError) as exc:
+            audit_logger.log(
+                action="restore",
+                target=args.restore,
+                result="error",
+                details=f"mode=cli msg={exc}",
+            )
+            TextSanitizer.stderr(f"Error: {exc}")
+            sys.exit(1)
+
         ok_prev, prev_msg, diff_lines, _ = BackupStore.restore_snapshot(
             backup_dir=effective_backup_dir,
             snapshot_id=args.restore,
             current_raw_text=current_text,
             keep=effective_backup_keep,
             dry_run=True,
+            expected_sha256=preview_rec.sha256,
         )
         if not ok_prev:
             audit_logger.log(
@@ -5678,10 +5924,11 @@ def main() -> None:
             TextSanitizer.stderr(prev_msg)
             sys.exit(1)
         if diff_lines:
-            print("\n".join(diff_lines))
+            print("\n".join(TextSanitizer.sanitize(ln) for ln in diff_lines))
         else:
             print("No differences between current crontab and target snapshot.")
 
+        live_text_for_apply = current_text
         if not args.yes:
             if not sys.stdin.isatty():
                 audit_logger.log(
@@ -5709,13 +5956,37 @@ def main() -> None:
                 )
                 print("Restore cancelled.")
                 return
+            ok_recheck, latest_live, recheck_err = CrontabLoader.read_system_crontab_optional()
+            if not ok_recheck:
+                audit_logger.log(
+                    action="restore",
+                    target=args.restore,
+                    result="error",
+                    details=f"mode=cli recheck_err={recheck_err}",
+                )
+                TextSanitizer.stderr(f"Error re-reading crontab -l: {recheck_err}")
+                sys.exit(1)
+            if latest_live != current_text:
+                audit_logger.log(
+                    action="restore",
+                    target=args.restore,
+                    result="error",
+                    details="mode=cli live crontab changed during confirmation",
+                )
+                TextSanitizer.stderr(
+                    "Restore aborted: live crontab changed during confirmation. "
+                    "Re-run --restore to review the updated diff."
+                )
+                sys.exit(1)
+            live_text_for_apply = latest_live
 
         ok, msg, _diff, pre_id = BackupStore.restore_snapshot(
             backup_dir=effective_backup_dir,
             snapshot_id=args.restore,
-            current_raw_text=current_text,
+            current_raw_text=live_text_for_apply,
             keep=effective_backup_keep,
             dry_run=False,
+            expected_sha256=preview_rec.sha256,
         )
         audit_logger.log(
             action="restore",
@@ -5726,7 +5997,7 @@ def main() -> None:
         if not ok:
             TextSanitizer.stderr(msg)
             sys.exit(1)
-        print(msg)
+        print(TextSanitizer.sanitize(msg))
         return
 
     try:
@@ -5837,6 +6108,7 @@ def main() -> None:
         details=f"mode=tui jobs={len(entries)} system={args.system}",
     )
 
+    session_end_logged = False
     try:
         curses.wrapper(app.run)
     except (KeyboardInterrupt, _SignalExit):
@@ -5848,15 +6120,17 @@ def main() -> None:
             result="error",
             details=f"mode=tui err={exc}",
         )
+        session_end_logged = True
         TextSanitizer.stderr(f"Error initializing curses terminal: {exc}")
         sys.exit(1)
     finally:
-        audit_logger.log(
-            action="session_end",
-            target=tui_source,
-            result="ok",
-            details="mode=tui",
-        )
+        if not session_end_logged:
+            audit_logger.log(
+                action="session_end",
+                target=tui_source,
+                result="ok",
+                details="mode=tui",
+            )
         for sig, prev in prev_handlers.items():
             try:
                 signal.signal(sig, prev)

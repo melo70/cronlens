@@ -2,10 +2,10 @@
 
 *Language: **Italiano** · [English](./SECURITY_AUDIT.md)*
 
-**Data analisi:** 2026-12-20  
-**Target:** `cronlens.py` (revisione pre-hardening)  
+**Data analisi:** 2026-12-20 (ciclo 1: `SEC-01`–`SEC-08`) · 2026-12-28 (ciclo 2: `SEC-09`–`SEC-16`, `v1.9.0` → risolti in `v1.9.1`)  
+**Target:** `cronlens.py` (`v1.9.1`)  
 **Tipologia:** Analisi statica del codice sorgente (white-box)  
-**Stato complessivo:** Tutte le vulnerabilità rilevate sono state corrette e verificate tramite test automatici (`test_cronlens.py`).
+**Stato complessivo:** Tutte le **16** criticità rilevate nei due cicli di audit (`SEC-01`–`SEC-16`) sono state risolte e verificate tramite test automatici (`test_cronlens.py`).
 
 ---
 
@@ -18,7 +18,7 @@
 - Parsing INI con `configparser.ConfigParser(interpolation=None)`.
 - Ripristino pulito del terminale su `SIGINT`, `SIGTERM` e `SIGHUP`.
 
-L'audit ha comunque individuato **3 criticità di severità Media**, **4 di severità Bassa** e **1 nota di Hardening (Informativa)**, legate soprattutto all'affidabilità della rappresentazione dei job (rischio di occultamento comandi in contesto di audit), alla sanitizzazione dei caratteri per il terminale, alla gestione sicura dei file di configurazione e alla resilienza contro input anomali (DoS/OOM/ReDoS).
+L'audit ha individuato complessivamente **6 criticità di severità Media**, **8 di severità Bassa** e **2 note di Hardening (Informative)** su due cicli (`SEC-01`–`SEC-08` sulla base `v1.1.0`; `SEC-09`–`SEC-16` dopo l'introduzione di backup/diff/recovery, audit logging e nuovi flag CLI fino alla `v1.9.0`), tutte risolte entro la **`v1.9.1`**.
 
 ---
 
@@ -33,7 +33,15 @@ L'audit ha comunque individuato **3 criticità di severità Media**, **4 di seve
 | SEC-05 | Scrittura config non atomica, symlink-following e `XDG_CONFIG_HOME` relativo | **Bassa** | CWE-59 / CWE-362 | Risolto |
 | SEC-06 | Lettura senza limiti di dimensione da file/stdin/config (OOM / DoS) | **Bassa** | CWE-400 / Uncontrolled Resource Consumption | Risolto |
 | SEC-07 | Eccezione `ValueError` non gestita su cifre Unicode o campi numerici lunghi | **Bassa** | CWE-20 / Improper Input Validation | Risolto |
-| SEC-08 | Risoluzione del binario `crontab` tramite `PATH` utente | **Informativa** | CWE-426 / Untrusted Search Path | Risolto |
+| SEC-08 | Risoluzione del binario `crontab` tramite `PATH` utente | **Informativa** | CWE-426 / Untrusted Search Path | Risolto (`v1.1.0`) |
+| SEC-09 | Escape ANSI / BiDi non sanitizzati su `stdout` in `--diff`, `--restore` e `--list-backups` | **Media** | CWE-150 / CWE-451 | Risolto (`v1.9.1`) |
+| SEC-10 | TOCTOU su `--restore` CLI e backup pre-restore potenzialmente obsoleto in TUI | **Media** | CWE-362 / CWE-367 | Risolto (`v1.9.1`) |
+| SEC-11 | INI Injection in `ConfigStore._serialize()` tramite newline in percorsi/campi | **Media** | CWE-74 / CWE-116 | Risolto (`v1.9.1`) |
+| SEC-12 | Letture file senza `O_NOFOLLOW` / `S_ISREG` (TOCTOU symlink & blocco FIFO) | **Bassa** | CWE-59 / CWE-362 | Risolto (`v1.9.1`) |
+| SEC-13 | `SENSITIVE_ENV_VARS` incompleta (`HOME`, `CDPATH`, `IFS`, `LD_AUDIT`, opzioni runtime) | **Bassa** | CWE-451 / Audit Evasion | Risolto (`v1.9.1`) |
+| SEC-14 | `write_system_crontab()` con cattura output unbounded, senza blocco NUL (`\x00`) e limiti payload | **Bassa** | CWE-400 / CWE-426 | Risolto (`v1.9.1`) |
+| SEC-15 | Race condition in rotazione `AuditLogger`, permessi directory preesistenti e `session_end` duplicato | **Bassa** | CWE-362 / CWE-732 | Risolto (`v1.9.1`) |
+| SEC-16 | Race condition su ID snapshot concorrenti (`--force`) e `@macro` senza comando non segnalate | **Informativa** | CWE-362 / CWE-20 | Risolto (`v1.9.1`) |
 
 ---
 
@@ -101,16 +109,81 @@ L'audit ha comunque individuato **3 criticità di severità Media**, **4 di seve
 
 ### SEC-08 — Risoluzione del binario `crontab` tramite `PATH` utente
 - **Severità:** Informativa (Hardening)
-- **Area interessata:** `read_lines()`
+- **Area interessata:** `CrontabLoader.find_crontab_binary()`
 - **Descrizione:** L'invocazione di `crontab -l` tramite solo nome eseguibile si affidava interamente al `PATH` dell'ambiente corrente.
 - **Impatto:** In ambienti con `PATH` non fidato o manipolato (o in esecuzione con privilegi elevati), poteva essere eseguito un binario `crontab` diverso da quello di sistema.
-- **Rimedio:** Introdotto `_find_crontab_binary()`, che dà precedenza ai percorsi standard di sistema (`/usr/bin:/bin`) con fallback al `PATH` solo se assente nei percorsi standard.
+- **Rimedio:** Introdotto `find_crontab_binary()`, che dà precedenza ai percorsi standard di sistema (`/usr/bin:/bin:/usr/sbin:/sbin`) con fallback al `PATH` solo se assente nei percorsi standard.
+
+---
+
+### Ciclo 2 — Post-`v1.9.0` (Backup, Recovery, Audit Log e CLI) — Risolti in `v1.9.1`
+
+### SEC-09 — Escape ANSI / BiDi non sanitizzati su `stdout` in `--diff`, `--restore` e `--list-backups`
+- **Severità:** Media
+- **Area interessata:** `BackupStore._parse_meta()`, `BackupStore.format_list_table()`, `main()` (`--diff`, `--restore`, `--backup`, `--log`)
+- **Descrizione:** Mentre la TUI sanitizzava ogni stringa tramite `TextSanitizer.sanitize()`, l'output CLI di `--diff`, dell'anteprima pre-conferma di `--restore` e di alcuni campi metadati di `--list-backups` (`created_at`, `sha256`, `backup_dir`) veniva stampato direttamente su `stdout`.
+- **Impatto:** Una riga contenente sequenze ANSI/CSI/OSC o BiDi override (`\u202e`) nella crontab o in uno snapshot poteva alterare visivamente il diff prima che l'amministratore confermasse `--restore` con `yes`, o iniettare sequenze di controllo nel terminale.
+- **Rimedio:** Sanitizzati con `TextSanitizer.sanitize()` tutti i campi caricati in `BackupStore._parse_meta()`, la tabella `format_list_table()` e tutte le righe di output CLI di `--diff`, `--restore`, `--backup` e `--log`.
+
+### SEC-10 — TOCTOU su `--restore` CLI e backup pre-restore potenzialmente obsoleto in TUI
+- **Severità:** Media
+- **Area interessata:** `BackupStore.restore_snapshot()`, `CronLensApp._handle_backup_modal_key()`, `main()` (`--restore`)
+- **Descrizione:**
+  - In CLI (`--restore`), il contenuto live veniva letto prima del prompt interattivo `input()` e riutilizzato dopo la conferma senza verificare se la crontab live o lo snapshot su disco fossero cambiati nel frattempo.
+  - In TUI (`v` → `R` → `Y`), il backup preventivo pre-restore salvava `self.raw_text` (catturato all'avvio della sessione TUI) anziché rileggere `crontab -l` al momento del ripristino.
+- **Impatto:** Modifiche concorrenti alla crontab in produzione potevano essere sovrascritte senza essere salvate nel backup pre-restore, oppure uno snapshot sostituito tra anteprima e conferma poteva essere applicato con un `SHA-256` diverso.
+- **Rimedio:** Aggiunto il parametro `expected_sha256` a `BackupStore.restore_snapshot()` per bloccare qualsiasi variazione tra anteprima e applicazione; in CLI `--restore` la crontab live viene riletta dopo la conferma (`yes`) interrompendo il ripristino se è cambiata; in TUI il ripristino rilegge `CrontabLoader.read_system_crontab_optional()` prima di creare il backup pre-restore.
+
+### SEC-11 — INI Injection in `ConfigStore._serialize()`
+- **Severità:** Media
+- **Area interessata:** `ConfigStore._serialize()`
+- **Descrizione:** I campi stringa `theme`, `backup_dir` e `audit_log_file` venivano interpolati nel file `config.ini` senza rimuovere `\n` e `\r`.
+- **Impatto:** Un percorso POSIX contenente caratteri di newline (legale su ext4/xfs) o un parametro CLI alterato poteva iniettare nuove chiavi o sezioni INI (es. `[audit]\nenabled = false`) al salvataggio con `w`.
+- **Rimedio:** Tutti i campi stringa serializzati in `ConfigStore._serialize()` passano ora da `TextSanitizer.sanitize(...).strip()`.
+
+### SEC-12 — Letture file senza `O_NOFOLLOW` / `S_ISREG` (TOCTOU symlink & blocco FIFO)
+- **Severità:** Bassa
+- **Area interessata:** `BoundedReader`, `ConfigStore.load()`, `BackupStore._parse_meta()`, `BackupStore.load_snapshot()`, `AuditLogger.read_entries()`, `CrontabLoader._read_file()`
+- **Descrizione:** Le letture su disco usavano `open(path, "rb")` dopo `os.path.islink()` (finestra TOCTOU) senza verificare tramite `fstat()` che il descrittore aperto fosse un file regolare (`S_ISREG`), esponendo l'apertura a possibili blocchi su FIFO/named pipe o sostituzioni symlink.
+- **Impatto:** Possibile blocco locale su FIFO o bypass del controllo symlink tra check e `open()`.
+- **Rimedio:** Introdotto `BoundedReader.read_regular_file()` con `os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK` + controllo `stat.S_ISREG(os.fstat(fd))` per configurazione, snapshot e audit log; aggiunto rifiuto esplicito di FIFO e socket in `CrontabLoader._read_file()`.
+
+### SEC-13 — `SENSITIVE_ENV_VARS` incompleta (`HOME`, `CDPATH`, `IFS`, `LD_AUDIT`, opzioni runtime)
+- **Severità:** Bassa
+- **Area interessata:** `CronParser.SENSITIVE_ENV_VARS`
+- **Descrizione:** Mancavano variabili ad alto impatto in ambito cron/shell, in particolare `HOME` (che dirotta `. $HOME/.bash_profile;`), `CDPATH` (che dirotta i `cd <dir_relativa>`), `IFS`, `LD_AUDIT`, `PYTHONSTARTUP`, `PERL5LIB`, `RUBYLIB`, `NODE_OPTIONS` e `JAVA_TOOL_OPTIONS`.
+- **Impatto:** Direttive in grado di alterare l'esecuzione dei job non venivano evidenziate dal badge `env: N!` né dal marcatore `[!]` nel modale ambiente.
+- **Rimedio:** Esteso `CronParser.SENSITIVE_ENV_VARS` per includere tutte le variabili sopra indicate.
+
+### SEC-14 — Hardening di `CrontabLoader.write_system_crontab()`
+- **Severità:** Bassa
+- **Area interessata:** `CrontabLoader.write_system_crontab()`, `CrontabLoader.find_crontab_binary()`
+- **Descrizione:** `write_system_crontab()` usava `subprocess.run(..., capture_output=True)` senza tetto sui byte di `stderr`/`stdout`, senza rifiutare byte NUL (`\x00`) né verificare `MAX_CRONTAB_BYTES` prima di invocare `crontab -`.
+- **Impatto:** Rischio di troncamento silenzioso della crontab su byte NUL o consumo di memoria non limitato su stderr anomalo.
+- **Rimedio:** Rifiuto esplicito di `\x00` e payload oltre `MAX_CRONTAB_BYTES`; sostituito `subprocess.run` con `Popen` + `Timer` + drenaggio limitato (`64 KiB`) e sanitizzazione del messaggio d'errore; ampliati i percorsi di sistema preferiti a `/usr/bin:/bin:/usr/sbin:/sbin`.
+
+### SEC-15 — Race condition in rotazione `AuditLogger`, permessi directory e `session_end` duplicato
+- **Severità:** Bassa
+- **Area interessata:** `AuditLogger.log()`, `BoundedReader.ensure_private_dir()`, `main()`
+- **Descrizione:**
+  - `AuditLogger._rotate_if_needed()` poteva eseguire rotazioni concorrenti senza lock, perdendo file ruotati.
+  - `os.makedirs(..., mode=0o700, exist_ok=True)` non restringeva i permessi di directory `cronlens`/`backups` preesistenti con permessi più permissivi (es. `0o755`).
+  - Su `curses.error`, `main()` registrava sia `session_end | error` sia `session_end | ok` nel blocco `finally`.
+- **Impatto:** Perdita parziale di log in scenari concorrenti, visibilità dei nomi file ad altri utenti locali su server multi-utente o traccia audit contraddittoria.
+- **Rimedio:** Introdotto lock esclusivo `fcntl.flock` (POSIX) attorno a rotazione e append di `AuditLogger`, `BoundedReader.ensure_private_dir()` con rafforzamento `0o700` sulle directory di proprietà dell'utente e guardia `session_end_logged` in `main()`.
+
+### SEC-16 — Race condition su ID snapshot concorrenti (`--force`) e `@macro` malformate
+- **Severità:** Informativa (Hardening)
+- **Area interessata:** `BackupStore.create_snapshot()`, `CronParser.parse_skipped_lines()`, `CronParser.parse_entries()`
+- **Descrizione:** Due esecuzioni concorrenti di `--backup --force` nello stesso secondo potevano calcolare lo stesso ID e sovrascrivere lo snapshot precedente; inoltre una riga `@daily` priva di comando in crontab utente non veniva segnalata in `skipped_lines`.
+- **Impatto:** Possibile perdita di uno snapshot concorrente o riga malformata non evidenziata dal badge `skipped: N!`.
+- **Rimedio:** Prenotazione atomica dell'ID snapshot tramite `os.open(..., O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0o600)` con incremento automatico del suffisso su `FileExistsError`; rilevamento delle righe `@macro` prive di comando in `parse_skipped_lines()` e scarto coerente in `parse_entries()`.
 
 ---
 
 ## 4. Verifica
 
-Tutte le correzioni (`SEC-01`–`SEC-08`) sono verificate tramite test di regressione automatici nella suite standard-library `test_cronlens.py`:
+Tutte le correzioni (`SEC-01`–`SEC-16`) sono verificate tramite test di regressione automatici nella suite standard-library `test_cronlens.py`:
 
 ```bash
 python3 -m unittest -v test_cronlens.py
