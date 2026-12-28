@@ -3,7 +3,7 @@
 *Language: **English** · [Italiano](./SECURITY_AUDIT.it.md)*
 
 **Audit dates:** 2026-12-20 (Cycle 1: `SEC-01`–`SEC-08`) · 2026-12-28 (Cycle 2: `SEC-09`–`SEC-16`, `v1.9.0` → resolved in `v1.9.1`)  
-**Target:** `cronlens.py` (`v1.9.1`)  
+**Target:** `cronlens.py` (`v1.9.2`)  
 **Scope:** Static source-code review (white-box)  
 **Overall status:** All **16** findings across both audit cycles (`SEC-01`–`SEC-16`) have been remediated and verified via automated tests (`test_cronlens.py`).
 
@@ -181,9 +181,25 @@ Across two audit cycles, the review identified **6 Medium-severity**, **8 Low-se
 
 ---
 
-## 4. Verification
+## 4. Production Reliability & Crash-Safety (SRE Hardening — `v1.9.2`)
 
-All fixes (`SEC-01`–`SEC-16`) are covered by automated regression tests in the zero-dependency suite `test_cronlens.py`:
+In addition to the 16 application security findings (`SEC-01`–`SEC-16`), `cronlens` was audited against key production server operational failure modes (OOM, disk exhaustion, NFS/PAM stalls, CPU spikes, live crontab integrity, and SSH terminal state):
+
+| Operational Risk Vector | Implemented Safeguards |
+| --- | --- |
+| **RAM / OOM** | Chunked reads (`64 KiB`) with strict hard caps: `10 MiB` crontab/stdin/audit, `1 MiB` config, `256 KiB` snapshot metadata, `64 KiB` subprocess stderr. |
+| **Disk Full (`ENOSPC`)** | Rotating audit log (`5 MiB × 4` files, max ~20 MiB), backup retention (`keep = 50` with `SHA-256` deduplication), automatic orphan `.cron`/`.json` cleanup if snapshot writes fail, and bounded `MAX_SUFFIX_ATTEMPTS = 1000`. |
+| **NFS / LDAP / PAM Hangs** | Non-blocking `fcntl.flock(LOCK_EX \| LOCK_NB)` with bounded retry (20 × 25 ms = 0.5 s max) in `AuditLogger.log()` so NFS-mounted `$HOME` directories never hang; `proc.wait(timeout=2.0)` in `CrontabLoader` `finally` blocks so kernel `D`-state children cannot block exit past timeout. |
+| **CPU Spikes / Infinite Loops** | Linear-time `O(n)` anti-ReDoS regexes; hard `MAX_FIELD_LEN = 256` cap in `CronSchedule.parse_field()` and `MAX_NEXT_RUN_ITERS = 5000` iteration ceiling in `CronSchedule.next_run()`. |
+| **Live `crontab` Integrity** | Strictly read-only by default; `restore_snapshot()` shields the target snapshot from pruning (`protect_ids`) even when `keep = 1`; explicit CLI warning (`WARNING: Target snapshot ... is EMPTY (0 jobs)`) before restoring an empty snapshot. |
+| **Read-Only `$HOME`** | `AuditLogger.log()`, `ConfigStore`, and `BackupStore` catch all `OSError` exceptions and degrade gracefully without crashing the TUI. |
+| **SSH / SecureCRT Terminals** | `curses.wrapper` + `SIGTERM`/`SIGHUP` handlers + explicit `CronLensApp._disable_mouse()` (`curses.mousemask(0)`) in `run()`'s `finally` block so mouse tracking is always cleanly turned off on exit. |
+
+---
+
+## 5. Verification
+
+All fixes (`SEC-01`–`SEC-16` and SRE hardening) are covered by automated regression tests in the zero-dependency suite `test_cronlens.py`:
 
 ```bash
 python3 -m unittest -v test_cronlens.py

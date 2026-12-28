@@ -518,7 +518,7 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
             def kill(self) -> None:
                 self.killed = True
 
-            def wait(self) -> int:
+            def wait(self, timeout: float | None = None) -> int:
                 return self.returncode
 
         # 1. Normal read
@@ -574,7 +574,7 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
                 self.killed = True
                 unblock.set()
 
-            def wait(self) -> int:
+            def wait(self, timeout: float | None = None) -> int:
                 return self.returncode
 
         hung_proc = _HungProc()
@@ -2323,6 +2323,67 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
         entries = CronParser.parse_entries(lines)
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0].ora_label, "@hourly")
+
+    def test_sre_production_safety_hardening(self) -> None:
+        from cronlens import BackupStore, CronSchedule
+
+        # 1. Zero orphan .cron files left if disk fills (ENOSPC) during create_snapshot
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bk_dir = os.path.join(tmpdir, "backups")
+            with mock.patch.object(
+                BackupStore, "_atomic_write_text", side_effect=OSError("No space left on device")
+            ):
+                with self.assertRaises(OSError):
+                    BackupStore.create_snapshot(bk_dir, "0 1 * * * /bin/a\n")
+            self.assertEqual(os.listdir(bk_dir), [])
+
+            # 2. Target snapshot protected from pruning even when keep=1 during restore
+            r1, _, _ = BackupStore.create_snapshot(bk_dir, "0 1 * * * /bin/v1.sh\n", keep=0)
+            ok, _msg, _diff, pre_id = BackupStore.restore_snapshot(
+                bk_dir,
+                r1.snapshot_id,
+                current_raw_text="0 2 * * * /bin/v2.sh\n",
+                keep=1,
+                dry_run=False,
+                writer=lambda _txt: (True, "ok"),
+            )
+            self.assertTrue(ok)
+            self.assertIsNotNone(pre_id)
+            remaining_ids = {s.snapshot_id for s in BackupStore.list_snapshots(bk_dir)}
+            self.assertIn(r1.snapshot_id, remaining_ids)
+
+            # 3. Empty snapshot restore emits explicit EMPTY (0 jobs) warning
+            empty_rec, _, _ = BackupStore.create_snapshot(bk_dir, "", force=True)
+            out_buf = io.StringIO()
+            with mock.patch.object(
+                sys,
+                "argv",
+                ["cronlens", "--restore", empty_rec.snapshot_id, "--yes", "--backup-dir", bk_dir, "--no-log"],
+            ), mock.patch.object(
+                CrontabLoader, "read_system_crontab_optional", return_value=(True, "0 1 * * * /bin/a\n", "")
+            ), mock.patch.object(
+                CrontabLoader, "write_system_crontab", return_value=(True, "ok")
+            ), mock.patch.object(sys, "stdout", out_buf):
+                cronlens.main()
+            self.assertIn("EMPTY (0 jobs)", out_buf.getvalue())
+
+        # 4. CronSchedule.parse_field rejects oversized fields immediately (O(1))
+        huge_field = ",".join(["1"] * 500)
+        self.assertIsNone(CronSchedule.parse_field(huge_field, 0, 59))
+
+        # 5. CronLensApp._disable_mouse resets mousemask(0) on exit
+        masks: list[int] = []
+        app = CronLensApp(
+            entries=CronParser.parse_entries(["0 1 * * * /bin/a"]),
+            env_vars=[],
+            config=AppConfig(mouse=True),
+            ascii_mode=True,
+        )
+        with mock.patch.object(
+            cronlens.curses, "mousemask", side_effect=lambda m: masks.append(m), create=True
+        ):
+            app._disable_mouse()
+        self.assertEqual(masks, [0])
 
 
 if __name__ == "__main__":

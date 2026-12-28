@@ -2,6 +2,14 @@
 
 All notable changes to **cronlens** (formerly `cron_pretty_curses`) are documented in this file.
 
+## [v1.9.2] - 2026-12-28
+
+### Reliability & Hardening (SRE Production Safety)
+- **NFS-Safe Audit Locking**: Switched `AuditLogger` locking to non-blocking `fcntl.flock(LOCK_EX | LOCK_NB)` with a bounded 0.5 s retry (20 × 25 ms) so NFS-mounted `$HOME` directories with stalled `lockd` never hang the terminal.
+- **Bounded Subprocess Reaping**: Updated `CrontabLoader` `finally` blocks (`_read_system_crontab`, `read_system_crontab_optional`, `write_system_crontab`) to use `proc.wait(timeout=2.0)` so child processes stuck in kernel `D`-state cannot defeat the 10-second timeout.
+- **Disk-Full (`ENOSPC`) Safety & Restore Safeguards**: Added automatic orphan `.cron`/`.json` cleanup when `BackupStore.create_snapshot()` fails mid-write, capped suffix allocation at `MAX_SUFFIX_ATTEMPTS = 1000`, shielded the target snapshot from pruning (`protect_ids`) during `restore_snapshot()` even when `keep = 1`, and added an explicit `WARNING: Target snapshot ... is EMPTY (0 jobs)` alert before restoring empty snapshots.
+- **Hard CPU Bounds & Clean SSH Mouse Exit**: Added `MAX_FIELD_LEN = 256` in `CronSchedule.parse_field()`, `MAX_NEXT_RUN_ITERS = 5000` in `CronSchedule.next_run()`, and explicit `CronLensApp._disable_mouse()` (`curses.mousemask(0)`) in `run()`'s `finally` block for legacy SSH clients.
+
 ## [v1.9.1] - 2026-12-28
 
 ### Security & Hardening

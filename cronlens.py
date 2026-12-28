@@ -76,6 +76,7 @@ import sys
 import tempfile
 import textwrap
 import threading
+import time
 from dataclasses import dataclass
 
 try:
@@ -83,7 +84,7 @@ try:
 except ImportError:  # Non-POSIX platforms (e.g. Windows)
     fcntl = None  # type: ignore[assignment]
 
-__version__ = "1.9.1"
+__version__ = "1.9.2"
 
 
 # ---------------------------------------------------------------------------
@@ -922,8 +923,8 @@ class CrontabLoader:
                 pass
         finally:
             try:
-                proc.wait()
-            except OSError:
+                proc.wait(timeout=2.0)
+            except (OSError, subprocess.TimeoutExpired):
                 pass
             timer.cancel()
             stderr_thread.join(timeout=1.0)
@@ -1030,8 +1031,8 @@ class CrontabLoader:
                 pass
         finally:
             try:
-                proc.wait()
-            except OSError:
+                proc.wait(timeout=2.0)
+            except (OSError, subprocess.TimeoutExpired):
                 pass
             timer.cancel()
             stderr_thread.join(timeout=1.0)
@@ -1132,8 +1133,8 @@ class CrontabLoader:
             write_error = str(exc)
         finally:
             try:
-                proc.wait()
-            except OSError:
+                proc.wait(timeout=2.0)
+            except (OSError, subprocess.TimeoutExpired):
                 pass
             timer.cancel()
             stdout_thread.join(timeout=1.0)
@@ -1167,6 +1168,7 @@ class BackupStore:
 
     DEFAULT_KEEP = 50
     MAX_META_BYTES = 256 * 1024  # 256 KiB
+    MAX_SUFFIX_ATTEMPTS = 1000
     SNAPSHOT_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
     @staticmethod
@@ -1312,11 +1314,19 @@ class BackupStore:
         return rec, raw_bytes.decode("utf-8", errors="replace")
 
     @classmethod
-    def _prune(cls, backup_dir: str, keep: int) -> None:
+    def _prune(
+        cls,
+        backup_dir: str,
+        keep: int,
+        protect_ids: set[str] | None = None,
+    ) -> None:
         if keep <= 0:
             return
+        protected = protect_ids or set()
         records = cls.list_snapshots(backup_dir)
         for old in records[keep:]:
+            if old.snapshot_id in protected:
+                continue
             for path in (old.cron_path, old.meta_path):
                 if path and not os.path.islink(path):
                     try:
@@ -1335,6 +1345,7 @@ class BackupStore:
         force: bool = False,
         system_crontab: bool = False,
         now: datetime.datetime | None = None,
+        protect_ids: set[str] | None = None,
     ) -> tuple[BackupRecord, bool, str]:
         """Creates an immutable crontab snapshot (deduplicating if unchanged unless force=True)."""
         abs_dir = os.path.abspath(backup_dir)
@@ -1356,18 +1367,16 @@ class BackupStore:
         ref = now if now is not None else datetime.datetime.now()
         base_id = f"{ref.strftime('%Y%m%d-%H%M%S')}-{sha[:8]}"
         sid = base_id
-        suffix = 2
         excl_flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
         if hasattr(os, "O_NOFOLLOW"):
             excl_flags |= os.O_NOFOLLOW
         cron_path = ""
         meta_path = ""
-        while True:
+        for attempt in range(1, cls.MAX_SUFFIX_ATTEMPTS + 1):
+            sid = base_id if attempt == 1 else f"{base_id}-{attempt}"
             cand_cron = os.path.join(abs_dir, f"{sid}.cron")
             cand_meta = os.path.join(abs_dir, f"{sid}.json")
             if os.path.exists(cand_meta):
-                sid = f"{base_id}-{suffix}"
-                suffix += 1
                 continue
             try:
                 rfd = os.open(cand_cron, excl_flags, 0o600)
@@ -1376,8 +1385,11 @@ class BackupStore:
                 meta_path = cand_meta
                 break
             except FileExistsError:
-                sid = f"{base_id}-{suffix}"
-                suffix += 1
+                continue
+        if not cron_path:
+            raise OSError(
+                f"Unable to allocate unique snapshot ID after {cls.MAX_SUFFIX_ATTEMPTS} attempts."
+            )
 
         lines = BoundedReader.split_cron_lines(normalized)
         job_count = len(CronParser.parse_entries(lines, system_crontab=system_crontab))
@@ -1401,11 +1413,20 @@ class BackupStore:
             meta_path=meta_path,
         )
 
-        cls._atomic_write_text(cron_path, normalized)
-        cls._atomic_write_text(
-            meta_path, json.dumps(record.to_dict(), indent=2, ensure_ascii=False) + "\n"
-        )
-        cls._prune(abs_dir, keep)
+        try:
+            cls._atomic_write_text(cron_path, normalized)
+            cls._atomic_write_text(
+                meta_path, json.dumps(record.to_dict(), indent=2, ensure_ascii=False) + "\n"
+            )
+        except Exception:
+            for orphan in (meta_path, cron_path):
+                if orphan and not os.path.islink(orphan):
+                    try:
+                        os.unlink(orphan)
+                    except OSError:
+                        pass
+            raise
+        cls._prune(abs_dir, keep, protect_ids=protect_ids)
         return record, True, f"Backup created: {record.snapshot_id}"
 
     @staticmethod
@@ -1492,6 +1513,7 @@ class BackupStore:
                 message=f"auto pre-restore before {target_rec.snapshot_id}",
                 keep=keep,
                 force=False,
+                protect_ids={target_rec.snapshot_id},
             )
         except OSError as exc:
             return (
@@ -1658,6 +1680,7 @@ class AuditLogger:
                 BoundedReader.ensure_private_dir(parent, tighten_existing=True)
 
             lock_fd = -1
+            lock_acquired = False
             if fcntl is not None and parent:
                 lock_path = os.path.join(parent, ".audit.lock")
                 if not os.path.islink(lock_path):
@@ -1666,7 +1689,13 @@ class AuditLogger:
                         lflags |= os.O_NOFOLLOW
                     try:
                         lock_fd = os.open(lock_path, lflags, 0o600)
-                        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+                        for _ in range(20):
+                            try:
+                                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                                lock_acquired = True
+                                break
+                            except BlockingIOError:
+                                time.sleep(0.025)
                     except OSError:
                         if lock_fd >= 0:
                             try:
@@ -1698,11 +1727,11 @@ class AuditLogger:
                             pass
             finally:
                 if lock_fd >= 0:
-                    try:
-                        if fcntl is not None:
+                    if lock_acquired and fcntl is not None:
+                        try:
                             fcntl.flock(lock_fd, fcntl.LOCK_UN)
-                    except OSError:
-                        pass
+                        except OSError:
+                            pass
                     try:
                         os.close(lock_fd)
                     except OSError:
@@ -1801,6 +1830,8 @@ class CronSchedule:
     }
     DOW_LABELS: tuple[str, ...] = ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
     MAX_SEARCH_YEARS = 8
+    MAX_FIELD_LEN = 256
+    MAX_NEXT_RUN_ITERS = 5000
 
     @staticmethod
     def _parse_int_atom(
@@ -1831,7 +1862,7 @@ class CronSchedule:
     ) -> set[int] | None:
         """Parses a single cron field into the matching integer set, or None if invalid."""
         raw = field.strip()
-        if not raw:
+        if not raw or len(raw) > cls.MAX_FIELD_LEN:
             return None
         values: set[int] = set()
         for part in raw.split(","):
@@ -1923,7 +1954,9 @@ class CronSchedule:
         candidate = ref.replace(second=0, microsecond=0) + datetime.timedelta(minutes=1)
         max_year = candidate.year + cls.MAX_SEARCH_YEARS
 
-        while candidate.year <= max_year:
+        iters = 0
+        while candidate.year <= max_year and iters < cls.MAX_NEXT_RUN_ITERS:
+            iters += 1
             if candidate.month not in months:
                 next_months = [m for m in sorted_months if m > candidate.month]
                 if next_months:
@@ -4333,60 +4366,63 @@ class CronLensApp:
         self._init_mouse()
         self.theme_manager.init_curses_colors()
 
-        while True:
-            visible = self._visible_entries()
-            if visible:
-                self.selected = max(0, min(self.selected, len(visible) - 1))
-            else:
-                self.selected = 0
-                self.show_modal = False
+        try:
+            while True:
+                visible = self._visible_entries()
+                if visible:
+                    self.selected = max(0, min(self.selected, len(visible) - 1))
+                else:
+                    self.selected = 0
+                    self.show_modal = False
 
-            stdscr.erase()
-            max_y, max_x = stdscr.getmaxyx()
+                stdscr.erase()
+                max_y, max_x = stdscr.getmaxyx()
 
-            if max_y < 6 or max_x < 24:
-                if not self._render_too_small(stdscr, max_x):
+                if max_y < 6 or max_x < 24:
+                    if not self._render_too_small(stdscr, max_x):
+                        break
+                    continue
+
+                list_height = self._render(stdscr, visible, max_y, max_x)
+                curses.doupdate()
+
+                key = self._read_key(stdscr)
+                self.status_msg = ""
+                self.status_is_error = False
+
+                if key in (-1, 3):
                     break
-                continue
-
-            list_height = self._render(stdscr, visible, max_y, max_x)
-            curses.doupdate()
-
-            key = self._read_key(stdscr)
-            self.status_msg = ""
-            self.status_is_error = False
-
-            if key in (-1, 3):
-                break
-            if key in (curses.KEY_RESIZE, 12, curses.KEY_F5):
-                self._handle_resize_or_redraw(stdscr, key)
-                continue
-            if key == getattr(curses, "KEY_MOUSE", -999):
-                self._handle_mouse(len(visible), list_height)
-                continue
-            if self.show_help_modal:
-                self._handle_help_modal_key(key)
-                continue
-            if self.show_log_modal:
-                self._handle_log_modal_key(key)
-                continue
-            if self.show_backup_modal:
-                self._handle_backup_modal_key(key)
-                continue
-            if self.show_theme_modal:
-                self._handle_theme_modal_key(key)
-                continue
-            if self.show_env_modal:
-                self._handle_env_modal_key(key)
-                continue
-            if self.show_modal:
-                self._handle_detail_modal_key(key, len(visible))
-                continue
-            if self.filtering:
-                self._handle_filter_key(key)
-                continue
-            if not self._handle_main_key(key, len(visible), list_height):
-                break
+                if key in (curses.KEY_RESIZE, 12, curses.KEY_F5):
+                    self._handle_resize_or_redraw(stdscr, key)
+                    continue
+                if key == getattr(curses, "KEY_MOUSE", -999):
+                    self._handle_mouse(len(visible), list_height)
+                    continue
+                if self.show_help_modal:
+                    self._handle_help_modal_key(key)
+                    continue
+                if self.show_log_modal:
+                    self._handle_log_modal_key(key)
+                    continue
+                if self.show_backup_modal:
+                    self._handle_backup_modal_key(key)
+                    continue
+                if self.show_theme_modal:
+                    self._handle_theme_modal_key(key)
+                    continue
+                if self.show_env_modal:
+                    self._handle_env_modal_key(key)
+                    continue
+                if self.show_modal:
+                    self._handle_detail_modal_key(key, len(visible))
+                    continue
+                if self.filtering:
+                    self._handle_filter_key(key)
+                    continue
+                if not self._handle_main_key(key, len(visible), list_height):
+                    break
+        finally:
+            self._disable_mouse()
 
     def _visible_entries(self) -> list[CronEntry]:
         cache_key = (self.filter_text, self.sort_idx)
@@ -4682,6 +4718,18 @@ class CronLensApp:
             mouseinterval_fn = getattr(curses, "mouseinterval", None)
             if callable(mouseinterval_fn):
                 mouseinterval_fn(200)
+        except curses.error:
+            pass
+
+    def _disable_mouse(self) -> None:
+        """Disables curses mouse reporting cleanly on exit for legacy SSH clients."""
+        if not self.mouse_enabled:
+            return
+        mousemask_fn = getattr(curses, "mousemask", None)
+        if not callable(mousemask_fn):
+            return
+        try:
+            mousemask_fn(0)
         except curses.error:
             pass
 
@@ -5893,7 +5941,7 @@ def main() -> None:
 
         # Preview diff, pin snapshot SHA-256, and require explicit confirmation unless --yes
         try:
-            preview_rec, _preview_text = BackupStore.load_snapshot(
+            preview_rec, preview_text = BackupStore.load_snapshot(
                 effective_backup_dir, args.restore
             )
         except (OSError, ValueError) as exc:
@@ -5927,6 +5975,11 @@ def main() -> None:
             print("\n".join(TextSanitizer.sanitize(ln) for ln in diff_lines))
         else:
             print("No differences between current crontab and target snapshot.")
+        if not preview_text.strip():
+            print(
+                f"WARNING: Target snapshot '{preview_rec.snapshot_id}' is EMPTY (0 jobs) "
+                f"— restoring it will clear your active crontab."
+            )
 
         live_text_for_apply = current_text
         if not args.yes:

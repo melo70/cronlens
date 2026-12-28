@@ -2,7 +2,7 @@
 
 *Language: **English** · [Italiano](./guida-al-codice-cronlens.md)*
 
-**Documented version:** `v1.9.1`  
+**Documented version:** `v1.9.2`  
 **Related documents:** [Roadmap (`ROADMAP.md`)](./ROADMAP.md) · [Code Review (`CODE_REVIEW.md`)](./CODE_REVIEW.md) · [Security Audit (`SECURITY_AUDIT.md`)](./SECURITY_AUDIT.md) · [Changelog (`CHANGELOG.md`)](./CHANGELOG.md)
 
 This document explains the object-oriented architecture, classes, execution workflow, and Python constructs used in `cronlens.py`. Its goal is twofold: to provide a deep understanding of how a production-hardened, zero-dependency `curses` application works, and to show you exactly where to make changes when customizing parsing, configuration, schedule evaluation, backup/recovery, colors, keybindings, or layout without introducing regressions.
@@ -13,7 +13,7 @@ This document explains the object-oriented architecture, classes, execution work
 
 `cronlens.py` is structured as a single-file, zero-dependency application compatible with **Python 3.7+**, organized into cohesive classes following the **Single Responsibility Principle (SRP)** with `main()` as the sole CLI entry point. Keeping data models, safe I/O, backup/versioning, schedule evaluation, parsing, theme management, and `curses` rendering cleanly separated makes every layer independently testable (`test_cronlens.py`) and safe to extend.
 
-### Full `cronlens` Execution Workflow (`v1.9.1`)
+### Full `cronlens` Execution Workflow (`v1.9.2`)
 
 ```mermaid
 flowchart TD
@@ -22,7 +22,7 @@ flowchart TD
 
     START --> CFG
 
-    CFG -->|"--version"| OUT_VER["Print cronlens v1.9.1 and exit"]:::cli
+    CFG -->|"--version"| OUT_VER["Print cronlens v1.9.2 and exit"]:::cli
     CFG -->|"--list-themes"| OUT_THEMES["ThemeManager.format_theme_list() - ANSI preview / plain"]:::tui
     CFG -->|"--log / --show-log"| OUT_LOG["AuditLogger.read_entries() - Last N lines or JSON"]:::audit
     CFG -->|"--list-backups"| BK_LIST["BackupStore.list_snapshots() + AuditLogger"]:::backup
@@ -81,7 +81,7 @@ flowchart TD
 #!/usr/bin/env python3
 from __future__ import annotations
 
-__version__ = "1.9.1"
+__version__ = "1.9.2"
 ```
 
 The **shebang** (`#!/usr/bin/env python3`) runs the script with the first `python3` interpreter in `PATH`. `from __future__ import annotations` defers evaluation of type annotations (such as `str | None` or `list[CronEntry]`) at runtime, preserving compatibility with **Python 3.7+** (including **Python 3.9** on enterprise Linux). `__version__` acts as the single source of truth exposed via `-v`/`-V`/`--version` and verified against `pyproject.toml` in the test suite.
@@ -97,6 +97,7 @@ Every imported module belongs to the Python **standard library**:
 | `dataclasses` | Generates boilerplate for `CronEntry`, `AppConfig`, `BackupRecord`, `ColorPalette`, and `Theme`. |
 | `datetime` | Computes timestamps, relative countdowns, and next-run dates (`CronSchedule`) plus snapshot ISO-8601 timestamps (`BackupStore`). |
 | `difflib` | Generates unified diffs (`unified_diff`) between snapshots and live crontabs in both CLI (`--diff`/`--restore`) and TUI. |
+| `fcntl` *(POSIX)* | Non-blocking exclusive locking (`LOCK_EX \| LOCK_NB`, bounded 0.5 s retry, NFS-safe) around audit log rotation and appends. |
 | `getpass` | Records the current username in backup snapshot metadata. |
 | `hashlib` | Computes and verifies `SHA-256` checksums for snapshot deduplication and tamper detection in `BackupStore`. |
 | `json` | Serializes `--json` output and reads/writes `<id>.json` backup metadata. |
@@ -106,11 +107,13 @@ Every imported module belongs to the Python **standard library**:
 | `shlex` | POSIX-compliant unquoting of the executable token when splitting command and options. |
 | `shutil` | Resolves the `crontab` binary preferring standard system directories (`/usr/bin:/bin`). |
 | `signal` | Traps `SIGTERM` and `SIGHUP` for guaranteed terminal restoration. |
-| `subprocess` | Runs bounded streaming `crontab -l` (`Popen`) and explicit restores via `crontab -` (`shell=False`, 10-second timeout). |
+| `stat` | Verifies `S_ISREG`/`S_ISLNK`/`S_ISFIFO` on opened file descriptors (`O_NOFOLLOW`/`O_NONBLOCK`) and enforces `0700` on private directories. |
+| `subprocess` | Runs bounded streaming `crontab -l` and `crontab -` (`Popen`, `wait(timeout=2.0)`, `shell=False`, 10-second timeout). |
 | `sys` | Provides access to `stdin`, `stdout`, `stderr`, and `sys.exit()`. |
 | `tempfile` | Creates secure `0600` temporary files in the target directory for atomic `config.ini` and snapshot writes. |
 | `textwrap` | Wraps long lines cleanly inside the detail, environment, and help modals. |
-| `threading` | Drives `Timer` timeout enforcement on `crontab -l` and bounded `stderr` draining without pipe deadlocks. |
+| `threading` | Drives `Timer` timeout enforcement on `crontab -l`/`crontab -` and bounded `stderr` draining without pipe deadlocks. |
+| `time` | Short 25 ms sleeps in `AuditLogger`'s bounded non-blocking `flock` retry loop. |
 
 ---
 
