@@ -2429,15 +2429,16 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
                 backup_keep=5,
                 audit_enabled=False,
             )
-            app = CronLensApp(
-                entries=CronParser.parse_entries(["0 1 * * * /bin/a"]),
-                env_vars=[],
-                config=effective,
-                ascii_mode=True,
-                audit_logger=cronlens.AuditLogger(enabled=False),
-                persisted_config=persisted,
-            )
-            app._handle_main_key("w", 1, 10)
+            with mock.patch.object(cronlens.curses, "COLORS", 256, create=True):
+                app = CronLensApp(
+                    entries=CronParser.parse_entries(["0 1 * * * /bin/a"]),
+                    env_vars=[],
+                    config=effective,
+                    ascii_mode=True,
+                    audit_logger=cronlens.AuditLogger(enabled=False),
+                    persisted_config=persisted,
+                )
+                app._handle_main_key("w", 1, 10)
             reloaded = ConfigStore.load(ini_path)
             self.assertEqual(reloaded.theme, "Nord")
             self.assertTrue(reloaded.audit_enabled)

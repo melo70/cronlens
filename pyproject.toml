@@ -56,10 +56,10 @@ Changelog = "https://github.com/melo70/cronlens/blob/main/docs/CHANGELOG.md"
 cronlens = "cronlens.cli:main"
 
 [tool.setuptools]
-packages = ["cronlens", "cronlens.core", "cronlens.services", "cronlens.ui"]
+packages = ["cronlens", "cronlens.core", "cronlens.definitions", "cronlens.services", "cronlens.ui"]
 
 [tool.setuptools.package-data]
-cronlens = ["definitions/*.json"]
+"cronlens.definitions" = ["*.json"]
 
 [tool.setuptools.data-files]
 "share/man/man1" = ["man/cronlens.1"]
