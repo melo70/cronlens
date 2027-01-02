@@ -1,0 +1,2806 @@
+# ==============================================================================
+# Enterprise-Scale Synthetic Crontab Showcase (1,000 jobs)
+# Designed to demonstrate cronlens v2.0.2 performance, 24h workload histogram,
+# Next Up live countdowns, instant filtering (/), btop presets (p), and audit.
+# Run:  cronlens sample_crontab_1000.txt --preset btop
+# ==============================================================================
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+MAILTO=""
+CRON_TZ=Europe/Rome
+LANG=en_US.UTF-8
+APP_ENV=production-demo
+WAREHOUSE_REGION=eu-central
+PYTHONPATH=/opt/enterprise/shared_libs
+BASH_ENV=/opt/enterprise/etc/cron_env.sh
+JAVA_TOOL_OPTIONS=-Xmx512m
+
+# ==============================================================================
+# DOMAIN 01/10 — CORE_INFRA (100 jobs)
+# ==============================================================================
+
+# [0001] Internal DNS latency probe (catalog / eu-west, startup)
+@reboot cd /opt/atlas/infra && /usr/bin/python3 dns_resolver_check.py --zone eu-west.internal --format json >> /var/log/enterprise/infra/catalog_eu-west_001.log 2>&1
+
+# [0002] Filesystem quota monitor (identity / us-west, startup)
+@reboot cd /opt/atlas/infra && ./disk_quota_watch.sh --mount /srv/identity --warn 80 --crit 92 >> /var/log/enterprise/infra/identity_us-west_002.log 2>&1
+
+# [0003] Clock drift guard (notify / us-west, startup)
+@reboot cd /opt/atlas/infra && ./ntp_drift_guard.sh --max-offset 50ms >> /var/log/enterprise/infra/notify_us-west_003.log 2>&1
+
+@reboot . ~/.bash_profile; cd /opt/atlas/infra && ./check_endpoints.sh --mode strict --region uk-lon >> /var/log/enterprise/infra/billing_uk-lon_004.log 2>&1
+
+# [0005] Critical service status check (ledger / us-east, startup)
+@reboot cd /opt/atlas/infra && ./systemd_unit_audit.sh --tier gold >/dev/null 2>&1
+
+# [0006] Critical service status check (crm / uk-lon, startup)
+@reboot cd /opt/atlas/infra && ./systemd_unit_audit.sh --tier silver
+
+# [0007] Cluster heartbeat ping (shipping / eu-west, every minute)
+* * * * * cd /opt/atlas/infra && ./heartbeat_agent.sh --cluster nova --quiet >/dev/null 2>&1
+
+* * * * * cd /opt/atlas/infra && ./disk_quota_watch.sh --mount /srv/shipping --warn 80 --crit 92 >/dev/null 2>&1
+
+# [0009] Internal DNS latency probe (catalog / uk-lon, every minute)
+* * * * * cd /opt/atlas/infra && /usr/bin/python3 dns_resolver_check.py --zone uk-lon.internal --format json >/dev/null 2>&1
+
+# [0010] Internal DNS latency probe (ledger / eu-central, every minute)
+* * * * * . ~/.bash_profile; cd /opt/atlas/infra && /usr/bin/python3 dns_resolver_check.py --zone eu-central.internal --format json >> /var/log/enterprise/infra/ledger_eu-central_010.log 2>&1
+
+# [0011] Filesystem quota monitor (payments / us-west, every minute)
+* * * * * /opt/atlas/infra/disk_quota_watch.sh --mount /srv/payments --warn 80 --crit 92 >/dev/null 2>&1
+
+* * * * * cd /opt/atlas/infra && /usr/bin/python3 dns_resolver_check.py --zone eu-central.internal --format json >/dev/null 2>&1
+
+# [0013] Cluster heartbeat ping (shipping / uk-lon, every 5m)
+*/5 * * * * cd /opt/atlas/infra && ./heartbeat_agent.sh --cluster nova --quiet >/dev/null 2>&1
+
+# [0014] Cluster heartbeat ping (billing / eu-west, every 2m)
+*/2 * * * * . $HOME/.bash_profile; cd /opt/atlas/infra && ./heartbeat_agent.sh --cluster vortex --quiet >> /var/log/enterprise/infra/billing_eu-west_014.log 2>&1
+
+# [0015] Filesystem quota monitor (shipping / us-west, every 2m)
+*/2 * * * * /opt/atlas/infra/disk_quota_watch.sh --mount /srv/shipping --warn 80 --crit 92 >> /var/log/enterprise/infra/shipping_us-west_015.log 2>&1
+
+*/2 * * * * cd /opt/atlas/infra && ./health_probe.sh --timeout 3 --retries 2 >/dev/null 2>&1
+
+# [0017] Regional API endpoint check (notify / us-east, every 3m)
+*/3 * * * * cd /opt/atlas/infra && ./check_endpoints.sh --mode strict --region us-east >/dev/null 2>&1
+
+# [0018] Cluster heartbeat ping (shipping / us-east, every 2m)
+*/2 * * * * cd /opt/atlas/infra && ./heartbeat_agent.sh --cluster cobalt --quiet
+
+# [0019] Edge cache pre-warming (catalog / ap-south, every 2m)
+*/2 * * * * cd /opt/atlas/infra && ./warm_edge_cache.sh --region ap-south --concurrency 8 >/dev/null 2>&1
+
+*/2 * * * * cd /opt/atlas/infra && ./check_endpoints.sh --mode strict --region ap-south >/dev/null 2>&1
+
+# [0021] Endpoint health probe (notify / us-west, every 30m)
+*/30 * * * * /opt/atlas/infra/health_probe.sh --timeout 3 --retries 2 >/dev/null 2>&1
+
+# [0022] Critical service status check (crm / eu-central, every 20m)
+*/20 * * * * cd /opt/atlas/infra && ./systemd_unit_audit.sh --tier silver >> /var/log/enterprise/infra/crm_eu-central_022.log 2>&1
+
+# [0023] Regional API endpoint check (ledger / uk-lon, every 30m)
+*/30 * * * * cd /opt/atlas/infra && ./check_endpoints.sh --mode strict --region uk-lon >> /var/log/enterprise/infra/ledger_uk-lon_023.log 2>&1
+
+*/15 * * * * /opt/atlas/infra/warm_edge_cache.sh --region us-west --concurrency 8 >/dev/null 2>&1
+
+# [0025] Edge cache pre-warming (search / ap-south, every 30m)
+*/30 * * * * cd /opt/atlas/infra && ./warm_edge_cache.sh --region ap-south --concurrency 8 >> /var/log/enterprise/infra/search_ap-south_025.log 2>&1
+
+# [0026] Endpoint health probe (notify / eu-central, every 30m)
+*/30 * * * * cd /opt/atlas/infra && ./health_probe.sh --timeout 3 --retries 2 >/dev/null 2>&1
+
+# [0027] Filesystem quota monitor (shipping / eu-central, every 10m)
+*/10 * * * * /opt/atlas/infra/disk_quota_watch.sh --mount /srv/shipping --warn 80 --crit 92
+
+*/15 * * * * cd /opt/atlas/infra && ./health_probe.sh --timeout 3 --retries 2 2>&1
+
+# [0029] Endpoint health probe (analytics / eu-central, every 30m)
+*/30 * * * * /opt/atlas/infra/health_probe.sh --timeout 3 --retries 2 >> /var/log/enterprise/infra/analytics_eu-central_029.log 2>&1
+
+# [0030] Regional API endpoint check (notify / uk-lon, every 10m)
+*/10 * * * * cd /opt/atlas/infra && ./check_endpoints.sh --mode strict --region uk-lon >> /var/log/enterprise/infra/notify_uk-lon_030.log 2>&1
+
+# [0031] Clock drift guard (search / us-east, every 10m)
+*/10 * * * * cd /opt/atlas/infra && ./ntp_drift_guard.sh --max-offset 50ms >> /var/log/enterprise/infra/search_us-east_031.log 2>&1
+
+*/20 * * * * cd /opt/atlas/infra && ./heartbeat_agent.sh --cluster vortex --quiet >/dev/null 2>&1
+
+# [0033] Internal DNS latency probe (inventory / eu-west, hourly)
+@hourly cd /opt/atlas/infra && /usr/bin/python3 dns_resolver_check.py --zone eu-west.internal --format json >/dev/null 2>&1
+
+# [0034] Regional API endpoint check (notify / uk-lon, hourly)
+@hourly /opt/atlas/infra/check_endpoints.sh --mode strict --region uk-lon
+
+# [0035] Regional API endpoint check (ledger / eu-central, hourly)
+@hourly /opt/atlas/infra/check_endpoints.sh --mode strict --region eu-central >/dev/null 2>&1
+
+@hourly /opt/atlas/infra/systemd_unit_audit.sh --tier edge >/dev/null 2>&1
+
+# [0037] Filesystem quota monitor (analytics / eu-central, hourly)
+@hourly cd /opt/atlas/infra && ./disk_quota_watch.sh --mount /srv/analytics --warn 80 --crit 92 >/dev/null 2>&1
+
+# [0038] Critical service status check (identity / us-east, hourly)
+@hourly cd /opt/atlas/infra && ./systemd_unit_audit.sh --tier silver >> /var/log/enterprise/infra/identity_us-east_038.log 2>&1
+
+# [0039] Regional API endpoint check (catalog / us-east, hourly)
+@hourly cd /opt/atlas/infra && ./check_endpoints.sh --mode strict --region us-east >/dev/null 2>&1
+
+@hourly . ~/.bash_profile; cd /opt/atlas/infra && ./health_probe.sh --timeout 3 --retries 2 >/dev/null 2>&1
+
+# [0041] Edge cache pre-warming (billing / uk-lon, every 4h)
+45 */4 * * * cd /opt/atlas/infra && ./warm_edge_cache.sh --region uk-lon --concurrency 8 >/dev/null 2>&1
+
+# [0042] Endpoint health probe (billing / uk-lon, every 6h)
+00 */6 * * * /opt/atlas/infra/health_probe.sh --timeout 3 --retries 2 >/dev/null 2>&1
+
+# [0043] Endpoint health probe (search / us-west, every 4h)
+30 */4 * * * cd /opt/atlas/infra && ./health_probe.sh --timeout 3 --retries 2 >/dev/null 2>&1
+
+10 */3 * * * /opt/atlas/infra/disk_quota_watch.sh --mount /srv/orders --warn 80 --crit 92 >> /var/log/enterprise/infra/orders_us-east_044.log 2>&1
+
+# [0045] Cluster heartbeat ping (notify / us-east, every 4h)
+05 */4 * * * /opt/atlas/infra/heartbeat_agent.sh --cluster zenith --quiet >/dev/null 2>&1
+
+# [0046] Filesystem quota monitor (orders / uk-lon, every 4h)
+45 */4 * * * /opt/atlas/infra/disk_quota_watch.sh --mount /srv/orders --warn 80 --crit 92 >> /var/log/enterprise/infra/orders_uk-lon_046.log 2>&1
+
+# [0047] Critical service status check (billing / uk-lon, every 6h)
+45 */6 * * * cd /opt/atlas/infra && ./systemd_unit_audit.sh --tier core >> /var/log/enterprise/infra/billing_uk-lon_047.log 2>&1
+
+05 */3 * * * cd /opt/atlas/infra && ./disk_quota_watch.sh --mount /srv/billing --warn 80 --crit 92 >> /var/log/enterprise/infra/billing_us-east_048.log 2>&1
+
+# [0049] Clock drift guard (ledger / uk-lon, every 3h)
+10 */3 * * * cd /opt/atlas/infra && ./ntp_drift_guard.sh --max-offset 50ms >> /var/log/enterprise/infra/ledger_uk-lon_049.log 2>&1
+
+# [0050] Edge cache pre-warming (billing / us-east, every 4h)
+30 */4 * * * cd /opt/atlas/infra && ./warm_edge_cache.sh --region us-east --concurrency 8 >> /var/log/enterprise/infra/billing_us-east_050.log 2>&1
+
+# [0051] Critical service status check (billing / us-east, every 3h)
+00 */3 * * * cd /opt/atlas/infra && ./systemd_unit_audit.sh --tier core >/dev/null 2>&1
+
+15 */3 * * * cd /opt/atlas/infra && ./ntp_drift_guard.sh --max-offset 50ms >> /var/log/enterprise/infra/billing_us-east_052.log 2>&1
+
+# [0053] Clock drift guard (shipping / us-west, every 3h)
+45 */3 * * * cd /opt/atlas/infra && ./ntp_drift_guard.sh --max-offset 50ms >> /var/log/enterprise/infra/shipping_us-west_053.log 2>&1
+
+# [0054] Edge cache pre-warming (analytics / us-east, every 6h)
+00 */6 * * * cd /opt/atlas/infra && ./warm_edge_cache.sh --region us-east --concurrency 8 >/dev/null 2>&1
+
+# [0055] Internal DNS latency probe (crm / us-east, daily)
+59 02 * * * . ~/.bash_profile; cd /opt/atlas/infra && /usr/bin/python3 dns_resolver_check.py --zone us-east.internal --format json >/dev/null 2>&1
+
+54 07 * * * /opt/atlas/infra/check_endpoints.sh --mode strict --region us-west >> /var/log/enterprise/infra/inventory_us-west_056.log 2>&1
+
+# [0057] Cluster heartbeat ping (analytics / uk-lon, daily)
+42 12 * * * /opt/atlas/infra/heartbeat_agent.sh --cluster cobalt --quiet >> /var/log/enterprise/infra/analytics_uk-lon_057.log 2>&1
+
+# [0058] Critical service status check (catalog / ap-south, daily)
+47 12 * * * cd /opt/atlas/infra && ./systemd_unit_audit.sh --tier silver >> /var/log/enterprise/infra/catalog_ap-south_058.log 2>&1
+
+# [0059] Cluster heartbeat ping (payments / ap-south, daily)
+37 02 * * * cd /opt/atlas/infra && ./heartbeat_agent.sh --cluster vortex --quiet >> /var/log/enterprise/infra/payments_ap-south_059.log 2>&1
+
+54 23 * * * cd /opt/atlas/infra && ./heartbeat_agent.sh --cluster zenith --quiet >/dev/null 2>&1
+
+# [0061] Cluster heartbeat ping (crm / us-west, daily)
+03 03 * * * cd /opt/atlas/infra && ./heartbeat_agent.sh --cluster helix --quiet >> /var/log/enterprise/infra/crm_us-west_061.log 2>&1
+
+# [0062] Regional API endpoint check (inventory / us-west, daily)
+20 02 * * * cd /opt/atlas/infra && ./check_endpoints.sh --mode strict --region us-west 2>&1
+
+# [0063] Internal DNS latency probe (ledger / eu-west, daily)
+29 07 * * * cd /opt/atlas/infra && /usr/bin/python3 dns_resolver_check.py --zone eu-west.internal --format json
+
+49 03 * * * /opt/atlas/infra/disk_quota_watch.sh --mount /srv/shipping --warn 80 --crit 92 >/dev/null 2>&1
+
+# [0065] Critical service status check (identity / uk-lon, daily)
+57 03 * * * cd /opt/atlas/infra && ./systemd_unit_audit.sh --tier gold >> /var/log/enterprise/infra/identity_uk-lon_065.log 2>&1
+
+# [0066] Endpoint health probe (identity / eu-west, daily)
+40 03 * * * cd /opt/atlas/infra && ./health_probe.sh --timeout 3 --retries 2 >> /var/log/enterprise/infra/identity_eu-west_066.log 2>&1
+
+# [0067] Filesystem quota monitor (ledger / us-west, daily)
+40 08 * * * /opt/atlas/infra/disk_quota_watch.sh --mount /srv/ledger --warn 80 --crit 92 >> /var/log/enterprise/infra/ledger_us-west_067.log 2>&1
+
+18 17 * * * cd /opt/atlas/infra && ./systemd_unit_audit.sh --tier edge >> /var/log/enterprise/infra/search_uk-lon_068.log 2>&1
+
+# [0069] Endpoint health probe (orders / us-east, daily)
+11 02 * * * cd /opt/atlas/infra && ./health_probe.sh --timeout 3 --retries 2 >> /var/log/enterprise/infra/orders_us-east_069.log 2>&1
+
+# [0070] Internal DNS latency probe (shipping / eu-west, daily)
+15 00 * * * cd /opt/atlas/infra && /usr/bin/python3 dns_resolver_check.py --zone eu-west.internal --format json >/dev/null 2>&1
+
+# [0071] Critical service status check (catalog / eu-west, daily)
+03 02 * * * /opt/atlas/infra/systemd_unit_audit.sh --tier core >/dev/null 2>&1
+
+14 17 * * * cd /opt/atlas/infra && ./check_endpoints.sh --mode strict --region us-west >> /var/log/enterprise/infra/orders_us-west_072.log 2>&1
+
+# [0073] Internal DNS latency probe (search / uk-lon, daily)
+32 03 * * * cd /opt/atlas/infra && /usr/bin/python3 dns_resolver_check.py --zone uk-lon.internal --format json >> /var/log/enterprise/infra/search_uk-lon_073.log 2>&1
+
+# [0074] Clock drift guard (identity / us-east, daily)
+39 02 * * * /opt/atlas/infra/ntp_drift_guard.sh --max-offset 50ms >> /var/log/enterprise/infra/identity_us-east_074.log 2>&1
+
+# [0075] Clock drift guard (shipping / eu-west, daily)
+10 02 * * * cd /opt/atlas/infra && ./ntp_drift_guard.sh --max-offset 50ms
+
+56 17 * * * cd /opt/atlas/infra && ./systemd_unit_audit.sh --tier edge >> /var/log/enterprise/infra/search_us-east_076.log 2>&1
+
+# [0077] Clock drift guard (billing / ap-south, daily)
+58 01 * * * cd /opt/atlas/infra && ./ntp_drift_guard.sh --max-offset 50ms >/dev/null 2>&1
+
+# [0078] Regional API endpoint check (catalog / ap-south, daily)
+12 01 * * * /opt/atlas/infra/check_endpoints.sh --mode strict --region ap-south 2>&1
+
+# [0079] Regional API endpoint check (inventory / us-east, daily)
+49 07 * * * cd /opt/atlas/infra && ./check_endpoints.sh --mode strict --region us-east 2>&1
+
+22 17 * * * cd /opt/atlas/infra && ./heartbeat_agent.sh --cluster orion --quiet >> /var/log/enterprise/infra/notify_uk-lon_080.log 2>&1
+
+# [0081] Edge cache pre-warming (catalog / us-east, daily)
+46 08 * * * /opt/atlas/infra/warm_edge_cache.sh --region us-east --concurrency 8 2>&1
+
+# [0082] Internal DNS latency probe (inventory / uk-lon, daily)
+12 01 * * * cd /opt/atlas/infra && /usr/bin/python3 dns_resolver_check.py --zone uk-lon.internal --format json 2>&1
+
+# [0083] Internal DNS latency probe (inventory / us-west, daily)
+38 02 * * * cd /opt/atlas/infra && /usr/bin/python3 dns_resolver_check.py --zone us-west.internal --format json >/dev/null 2>&1
+
+24 22 * * * cd /opt/atlas/infra && ./check_endpoints.sh --mode strict --region eu-west 2>&1
+
+# [0085] Edge cache pre-warming (search / uk-lon, daily)
+34 17 * * * /opt/atlas/infra/warm_edge_cache.sh --region uk-lon --concurrency 8 2>&1
+
+# [0086] Cluster heartbeat ping (identity / eu-central, daily)
+13 02 * * * . ~/.bash_profile; cd /opt/atlas/infra && ./heartbeat_agent.sh --cluster zenith --quiet >> /var/log/enterprise/infra/identity_eu-central_086.log 2>&1
+
+# [0087] Filesystem quota monitor (analytics / eu-central, daily)
+15 03 * * * /opt/atlas/infra/disk_quota_watch.sh --mount /srv/analytics --warn 80 --crit 92 >> /var/log/enterprise/infra/analytics_eu-central_087.log 2>&1
+
+50 17 * * * cd /opt/atlas/infra && ./health_probe.sh --timeout 3 --retries 2 >/dev/null 2>&1
+
+# [0089] Critical service status check (orders / us-east, daily)
+26 23 * * * . ~/.bash_profile; cd /opt/atlas/infra && ./systemd_unit_audit.sh --tier gold >/dev/null 2>&1
+
+# [0090] Endpoint health probe (search / us-west, daily)
+53 02 * * * /opt/atlas/infra/health_probe.sh --timeout 3 --retries 2 >> /var/log/enterprise/infra/search_us-west_090.log 2>&1
+
+# [0091] Regional API endpoint check (crm / us-east, daily)
+26 03 * * * cd /opt/atlas/infra && ./check_endpoints.sh --mode strict --region us-east >> /var/log/enterprise/infra/crm_us-east_091.log 2>&1
+
+41 08 * * * /opt/atlas/infra/ntp_drift_guard.sh --max-offset 50ms 2>&1
+
+# [0093] Cluster heartbeat ping (billing / ap-south, daily)
+02 22 * * * cd /opt/atlas/infra && ./heartbeat_agent.sh --cluster meridian --quiet >/dev/null 2>&1
+
+# [0094] Critical service status check (notify / ap-south, daily)
+17 02 * * * cd /opt/atlas/infra && ./systemd_unit_audit.sh --tier silver >/dev/null 2>&1
+
+# [0095] Cluster heartbeat ping (crm / eu-west, daily)
+44 03 * * * . ~/.bash_profile; cd /opt/atlas/infra && ./heartbeat_agent.sh --cluster stratos --quiet >/dev/null 2>&1
+
+38 00 * * * cd /opt/atlas/infra && ./heartbeat_agent.sh --cluster zenith --quiet >/dev/null 2>&1
+
+# [0097] Edge cache pre-warming (notify / ap-south, daily)
+21 02 * * * /opt/atlas/infra/warm_edge_cache.sh --region ap-south --concurrency 8 >> /var/log/enterprise/infra/notify_ap-south_097.log 2>&1
+
+# [0098] Cluster heartbeat ping (analytics / ap-south, daily)
+32 02 * * * cd /opt/atlas/infra && ./heartbeat_agent.sh --cluster prism --quiet
+
+# [0099] Internal DNS latency probe (inventory / eu-central, daily)
+00 23 * * * /usr/bin/python3 /opt/atlas/infra/dns_resolver_check.py --zone eu-central.internal --format json >/dev/null 2>&1
+
+24 02 * * * cd /opt/atlas/infra && /usr/bin/python3 dns_resolver_check.py --zone ap-south.internal --format json >> /var/log/enterprise/infra/identity_ap-south_100.log 2>&1
+
+# ==============================================================================
+# DOMAIN 02/10 — NIGHTLY_ETL (100 jobs)
+# ==============================================================================
+
+# [0101] Data lake Parquet compaction (shipping / ap-south, nightly batch)
+30 02 * * * cd ALPHA_ETL && /usr/bin/python3 compact_parquet.py --bucket lake-ap-south --target-mb 256
+
+# [0102] Clickstream event transformation (identity / eu-central, nightly batch)
+40 00 * * 1-6 cd ALPHA_ETL && /usr/bin/python3 transform_events.py --partition daily --workers 12
+
+# [0103] Clickstream event transformation (ledger / eu-west, nightly batch)
+35 03 * * * cd ALPHA_ETL && /usr/bin/python3 transform_events.py --partition daily --workers 4 >> /var/log/enterprise/etl/ledger_eu-west_003.log 2>&1
+
+10 01 * * 1-6 . $HOME/.bash_profile; cd ALPHA_ETL && ./merge_dimensions.ksh --domain search --strict
+
+# [0105] Clickstream event transformation (catalog / us-west, nightly batch)
+45 00 * * 1-5 cd ALPHA_ETL && /usr/bin/python3 transform_events.py --partition daily --workers 4 >/dev/null 2>&1
+
+# [0106] Data lake Parquet compaction (inventory / us-west, twice-daily ETL)
+45 01,12 * * 1-5 . $HOME/.bash_profile; cd ALPHA_ETL && /usr/bin/python3 compact_parquet.py --bucket lake-us-west --target-mb 256 >/dev/null 2>&1
+
+# [0107] Data quality assertion suite (notify / us-east, nightly batch)
+25 02 * * * cd ALPHA_ETL && /usr/bin/python3 validate_dq_rules.py --suite notify_core --fail-fast >/dev/null 2>&1
+
+25 04 * * * . ~/.bash_profile; cd ALPHA_ETL && ./extract_orders.ksh --region us-west --batch-size 25000
+
+# [0109] Order ledger extraction (search / us-east, scheduled ETL)
+45 08 * * * . ~/.bash_profile; cd ALPHA_ETL && ./extract_orders.ksh --region us-east --batch-size 5000 >> /var/log/enterprise/etl/search_us-east_009.log 2>&1
+
+# [0110] Data lake Parquet compaction (analytics / us-west, nightly batch)
+45 01 * * 1-5 cd ALPHA_ETL && /usr/bin/python3 compact_parquet.py --bucket lake-us-west --target-mb 256 >/dev/null 2>&1
+
+# [0111] Warehouse staging load (search / eu-central, nightly batch)
+10 01 * * 1-6 . ~/.bash_profile; cd ALPHA_ETL && ./load_warehouse.ksh --schema search --mode upsert >> /var/log/enterprise/etl/search_eu-central_011.log 2>&1
+
+30 22 * * * . ~/.bash_profile; cd ALPHA_ETL && ./merge_dimensions.ksh --domain notify --strict >> /var/log/enterprise/etl/notify_eu-central_012.log 2>&1
+
+# [0113] Data quality assertion suite (search / eu-central, nightly batch)
+15 02 * * 1-6 cd ALPHA_ETL && /usr/bin/python3 validate_dq_rules.py --suite search_core --fail-fast >/dev/null 2>&1
+
+# [0114] Clickstream event transformation (crm / eu-central, nightly batch)
+50 04 * * 1-6 cd ALPHA_ETL && /usr/bin/python3 transform_events.py --partition daily --workers 4 >/dev/null 2>&1
+
+# [0115] Partner SFTP feed ingestion (orders / us-west, nightly batch)
+50 02 * * * . ~/.bash_profile; cd ALPHA_ETL && ./ingest_partner_sftp.sh --partner meridian --verify-sha256 >> /var/log/enterprise/etl/orders_us-west_015.log 2>&1
+
+20 03 * * * . $HOME/.bash_profile; cd ALPHA_ETL && ./publish_datamart.ksh --mart orders --refresh-views >/dev/null 2>&1
+
+# [0117] Warehouse staging load (orders / ap-south, nightly batch)
+20 02 * * 1-6 . $HOME/.bash_profile; cd ALPHA_ETL && ./load_warehouse.ksh --schema orders --mode upsert >/dev/null 2>&1
+
+# [0118] Analytics datamart refresh (notify / ap-south, nightly batch)
+10 02 * * 1-6 . $HOME/.bash_profile; cd ALPHA_ETL && ./publish_datamart.ksh --mart notify --refresh-views >> /var/log/enterprise/etl/notify_ap-south_018.log 2>&1
+
+# [0119] Warehouse staging load (billing / uk-lon, nightly batch)
+10 03 * * * . ~/.bash_profile; cd ALPHA_ETL && ./load_warehouse.ksh --schema billing --mode upsert >/dev/null 2>&1
+
+45 04 * * * . $HOME/.bash_profile; cd ALPHA_ETL && ./extract_orders.ksh --region eu-central --batch-size 25000
+
+# [0121] Slowly-changing dimension merge (crm / uk-lon, scheduled ETL)
+45 08 * * * . ~/.bash_profile; cd ALPHA_ETL && ./merge_dimensions.ksh --domain crm --strict >/dev/null 2>&1
+
+# [0122] Warehouse staging load (payments / us-west, nightly batch)
+30 02 * * * . ~/.bash_profile; cd ALPHA_ETL && ./load_warehouse.ksh --schema payments --mode upsert 2>&1
+
+# [0123] Slowly-changing dimension merge (payments / ap-south, nightly batch)
+05 04 * * 1-5 . $HOME/.bash_profile; cd ALPHA_ETL && ./merge_dimensions.ksh --domain payments --strict >> /var/log/enterprise/etl/payments_ap-south_023.log 2>&1
+
+10 03 * * 1-6 . ~/.bash_profile; cd ALPHA_ETL && ./load_warehouse.ksh --schema billing --mode upsert >/dev/null 2>&1
+
+# [0125] Order ledger extraction (ledger / uk-lon, nightly batch)
+25 03 * * * . $HOME/.bash_profile; cd ALPHA_ETL && ./extract_orders.ksh --region uk-lon --batch-size 2500 >/dev/null 2>&1
+
+# [0126] Data lake Parquet compaction (crm / us-east, nightly batch)
+20 01 * * 1-6 cd ALPHA_ETL && /usr/bin/python3 compact_parquet.py --bucket lake-us-east --target-mb 256 >> /var/log/enterprise/etl/crm_us-east_026.log 2>&1
+
+# [0127] Slowly-changing dimension merge (crm / ap-south, scheduled ETL)
+00 22 * * * . ~/.bash_profile; cd ALPHA_ETL && ./merge_dimensions.ksh --domain crm --strict 2>&1
+
+05 04 * * * cd ALPHA_ETL && /usr/bin/python3 validate_dq_rules.py --suite crm_core --fail-fast >/dev/null 2>&1
+
+# [0129] Warehouse staging load (catalog / eu-west, nightly batch)
+20 00 * * * . $HOME/.bash_profile; cd ALPHA_ETL && ./load_warehouse.ksh --schema catalog --mode upsert
+
+# [0130] Analytics datamart refresh (inventory / eu-west, nightly batch)
+15 01 * * * . ~/.bash_profile; cd ALPHA_ETL && ./publish_datamart.ksh --mart inventory --refresh-views >/dev/null 2>&1
+
+# [0131] Warehouse staging load (crm / us-east, twice-daily ETL)
+30 01,17 * * 1-5 . ~/.bash_profile; cd ALPHA_ETL && ./load_warehouse.ksh --schema crm --mode upsert
+
+05 02 * * 1-5 . $HOME/.bash_profile; cd ALPHA_ETL && ./extract_orders.ksh --region us-east --batch-size 10000 >/dev/null 2>&1
+
+# [0133] Order ledger extraction (inventory / eu-central, twice-daily ETL)
+45 01,17 * * 1-5 . ~/.bash_profile; cd ALPHA_ETL && ./extract_orders.ksh --region eu-central --batch-size 1000 >/dev/null 2>&1
+
+# [0134] Slowly-changing dimension merge (payments / uk-lon, nightly batch)
+15 00 * * 1-6 . ~/.bash_profile; cd ALPHA_ETL && ./merge_dimensions.ksh --domain payments --strict >> /var/log/enterprise/etl/payments_uk-lon_034.log 2>&1
+
+# [0135] Data quality assertion suite (identity / us-west, twice-daily ETL)
+30 03,17 * * 1-5 cd ALPHA_ETL && /usr/bin/python3 validate_dq_rules.py --suite identity_core --fail-fast >> /var/log/enterprise/etl/identity_us-west_035.log 2>&1
+
+10 02 * * 1-5 . $HOME/.bash_profile; cd ALPHA_ETL && /usr/bin/python3 validate_dq_rules.py --suite crm_core --fail-fast >> /var/log/enterprise/etl/crm_eu-central_036.log 2>&1
+
+# [0137] Partner SFTP feed ingestion (orders / uk-lon, nightly batch)
+05 02 * * * . $HOME/.bash_profile; cd ALPHA_ETL && ./ingest_partner_sftp.sh --partner cobalt --verify-sha256 >> /var/log/enterprise/etl/orders_uk-lon_037.log 2>&1
+
+# [0138] Slowly-changing dimension merge (ledger / uk-lon, nightly batch)
+40 01 * * 1-6 . $HOME/.bash_profile; cd ALPHA_ETL && ./merge_dimensions.ksh --domain ledger --strict >> /var/log/enterprise/etl/ledger_uk-lon_038.log 2>&1
+
+# [0139] Partner SFTP feed ingestion (ledger / us-west, nightly batch)
+15 01 * * 1-5 cd ALPHA_ETL && ./ingest_partner_sftp.sh --partner stratos --verify-sha256 >> /var/log/enterprise/etl/ledger_us-west_039.log 2>&1
+
+25 01 * * * . ~/.bash_profile; cd ALPHA_ETL && ./extract_orders.ksh --region ap-south --batch-size 5000 >/dev/null 2>&1
+
+# [0141] Analytics datamart refresh (search / uk-lon, nightly batch)
+00 04 * * 1-5 . ~/.bash_profile; cd ALPHA_ETL && ./publish_datamart.ksh --mart search --refresh-views >/dev/null 2>&1
+
+# [0142] Partner SFTP feed ingestion (inventory / us-east, scheduled ETL)
+15 07 * * * . ~/.bash_profile; cd ALPHA_ETL && ./ingest_partner_sftp.sh --partner alpha --verify-sha256 >/dev/null 2>&1
+
+# [0143] Slowly-changing dimension merge (crm / eu-west, twice-daily ETL)
+45 03,12 * * 1-5 . $HOME/.bash_profile; cd ALPHA_ETL && ./merge_dimensions.ksh --domain crm --strict >/dev/null 2>&1
+
+15 08 * * * . $HOME/.bash_profile; cd ALPHA_ETL && /usr/bin/python3 validate_dq_rules.py --suite inventory_core --fail-fast >/dev/null 2>&1
+
+# [0145] Clickstream event transformation (billing / us-west, twice-daily ETL)
+15 02,17 * * 1-5 cd ALPHA_ETL && /usr/bin/python3 transform_events.py --partition daily --workers 4 >/dev/null 2>&1
+
+# [0146] Warehouse staging load (billing / us-west, nightly batch)
+30 02 * * 1-6 . $HOME/.bash_profile; cd ALPHA_ETL && ./load_warehouse.ksh --schema billing --mode upsert >> /var/log/enterprise/etl/billing_us-west_046.log 2>&1
+
+# [0147] Partner SFTP feed ingestion (notify / uk-lon, scheduled ETL)
+00 23 * * * cd ALPHA_ETL && ./ingest_partner_sftp.sh --partner orion --verify-sha256 >> /var/log/enterprise/etl/notify_uk-lon_047.log 2>&1
+
+20 01 * * 1-5 . $HOME/.bash_profile; cd ALPHA_ETL && /usr/bin/python3 compact_parquet.py --bucket lake-eu-west --target-mb 256 >/dev/null 2>&1
+
+# [0149] Order ledger extraction (shipping / eu-central, nightly batch)
+20 02 * * * . $HOME/.bash_profile; cd ALPHA_ETL && ./extract_orders.ksh --region eu-central --batch-size 1000 2>&1
+
+# [0150] Slowly-changing dimension merge (identity / us-east, twice-daily ETL)
+45 02,22 * * 1-5 . $HOME/.bash_profile; cd ALPHA_ETL && ./merge_dimensions.ksh --domain identity --strict >/dev/null 2>&1
+
+# [0151] Partner SFTP feed ingestion (inventory / eu-west, scheduled ETL)
+15 22 * * * . ~/.bash_profile; cd ALPHA_ETL && ./ingest_partner_sftp.sh --partner cobalt --verify-sha256 >> /var/log/enterprise/etl/inventory_eu-west_051.log 2>&1
+
+00 22 * * * cd ALPHA_ETL && /usr/bin/python3 transform_events.py --partition daily --workers 12 2>&1
+
+# [0153] Slowly-changing dimension merge (inventory / ap-south, nightly batch)
+15 03 * * * . $HOME/.bash_profile; cd ALPHA_ETL && ./merge_dimensions.ksh --domain inventory --strict >> /var/log/enterprise/etl/inventory_ap-south_053.log 2>&1
+
+# [0154] Warehouse staging load (orders / ap-south, nightly batch)
+00 02 * * 1-5 . ~/.bash_profile; cd ALPHA_ETL && ./load_warehouse.ksh --schema orders --mode upsert >> /var/log/enterprise/etl/orders_ap-south_054.log 2>&1
+
+# [0155] Partner SFTP feed ingestion (identity / ap-south, twice-daily ETL)
+00 03,22 * * 1-5 cd ALPHA_ETL && ./ingest_partner_sftp.sh --partner zenith --verify-sha256 >> /var/log/enterprise/etl/identity_ap-south_055.log 2>&1
+
+00 01,17 * * 1-5 . $HOME/.bash_profile; cd ALPHA_ETL && ./load_warehouse.ksh --schema inventory --mode upsert
+
+# [0157] Data quality assertion suite (shipping / eu-central, nightly batch)
+50 00 * * 1-5 . $HOME/.bash_profile; cd ALPHA_ETL && /usr/bin/python3 validate_dq_rules.py --suite shipping_core --fail-fast >> /var/log/enterprise/etl/shipping_eu-central_057.log 2>&1
+
+# [0158] Partner SFTP feed ingestion (orders / eu-west, nightly batch)
+35 04 * * 1-5 cd ALPHA_ETL && ./ingest_partner_sftp.sh --partner vortex --verify-sha256 >> /var/log/enterprise/etl/orders_eu-west_058.log 2>&1
+
+# [0159] Order ledger extraction (payments / us-east, nightly batch)
+25 03 * * 1-5 . ~/.bash_profile; cd ALPHA_ETL && ./extract_orders.ksh --region us-east --batch-size 500 >/dev/null 2>&1
+
+25 01 * * * cd ALPHA_ETL && /usr/bin/python3 validate_dq_rules.py --suite catalog_core --fail-fast >/dev/null 2>&1
+
+# [0161] Clickstream event transformation (inventory / eu-central, nightly batch)
+35 02 * * * cd ALPHA_ETL && /usr/bin/python3 transform_events.py --partition daily --workers 16
+
+# [0162] Analytics datamart refresh (payments / uk-lon, scheduled ETL)
+15 23 * * * . $HOME/.bash_profile; cd ALPHA_ETL && ./publish_datamart.ksh --mart payments --refresh-views >/dev/null 2>&1
+
+# [0163] Clickstream event transformation (analytics / eu-west, nightly batch)
+30 01 * * 1-6 cd ALPHA_ETL && /usr/bin/python3 transform_events.py --partition daily --workers 24 >> /var/log/enterprise/etl/analytics_eu-west_063.log 2>&1
+
+15 07 * * * cd ALPHA_ETL && /usr/bin/python3 validate_dq_rules.py --suite shipping_core --fail-fast >/dev/null 2>&1
+
+# [0165] Warehouse staging load (ledger / uk-lon, scheduled ETL)
+15 22 * * * . $HOME/.bash_profile; cd ALPHA_ETL && ./load_warehouse.ksh --schema ledger --mode upsert >> /var/log/enterprise/etl/ledger_uk-lon_065.log 2>&1
+
+# [0166] Warehouse staging load (analytics / us-west, nightly batch)
+35 01 * * 1-6 . $HOME/.bash_profile; cd ALPHA_ETL && ./load_warehouse.ksh --schema analytics --mode upsert
+
+# [0167] Data quality assertion suite (catalog / eu-central, nightly batch)
+15 00 * * 1-5 cd ALPHA_ETL && /usr/bin/python3 validate_dq_rules.py --suite catalog_core --fail-fast >/dev/null 2>&1
+
+45 02 * * 1-6 . ~/.bash_profile; cd ALPHA_ETL && ./publish_datamart.ksh --mart analytics --refresh-views >> /var/log/enterprise/etl/analytics_eu-west_068.log 2>&1
+
+# [0169] Analytics datamart refresh (billing / eu-central, nightly batch)
+50 04 * * * . ~/.bash_profile; cd ALPHA_ETL && ./publish_datamart.ksh --mart billing --refresh-views >/dev/null 2>&1
+
+# [0170] Warehouse staging load (search / eu-west, nightly batch)
+25 02 * * * . ~/.bash_profile; cd ALPHA_ETL && ./load_warehouse.ksh --schema search --mode upsert >/dev/null 2>&1
+
+# [0171] Partner SFTP feed ingestion (billing / us-west, scheduled ETL)
+00 23 * * * . $HOME/.bash_profile; cd ALPHA_ETL && ./ingest_partner_sftp.sh --partner prism --verify-sha256 >/dev/null 2>&1
+
+30 22 * * * . $HOME/.bash_profile; cd ALPHA_ETL && ./merge_dimensions.ksh --domain crm --strict >/dev/null 2>&1
+
+# [0173] Clickstream event transformation (analytics / us-west, scheduled ETL)
+00 07 * * * . ~/.bash_profile; cd ALPHA_ETL && /usr/bin/python3 transform_events.py --partition daily --workers 8 >> /var/log/enterprise/etl/analytics_us-west_073.log 2>&1
+
+# [0174] Clickstream event transformation (identity / us-east, nightly batch)
+25 03 * * * . $HOME/.bash_profile; cd ALPHA_ETL && /usr/bin/python3 transform_events.py --partition daily --workers 8 >/dev/null 2>&1
+
+# [0175] Data lake Parquet compaction (analytics / eu-central, nightly batch)
+40 00 * * * . ~/.bash_profile; cd ALPHA_ETL && /usr/bin/python3 compact_parquet.py --bucket lake-eu-central --target-mb 256 >> /var/log/enterprise/etl/analytics_eu-central_075.log 2>&1
+
+55 03 * * 1-6 . ~/.bash_profile; cd ALPHA_ETL && /usr/bin/python3 validate_dq_rules.py --suite identity_core --fail-fast 2>&1
+
+# [0177] Clickstream event transformation (payments / uk-lon, nightly batch)
+30 03 * * 1-5 cd ALPHA_ETL && /usr/bin/python3 transform_events.py --partition daily --workers 12 >/dev/null 2>&1
+
+# [0178] Data lake Parquet compaction (catalog / uk-lon, nightly batch)
+00 02 * * 1-6 cd ALPHA_ETL && /usr/bin/python3 compact_parquet.py --bucket lake-uk-lon --target-mb 256 >/dev/null 2>&1
+
+# [0179] Data quality assertion suite (notify / ap-south, nightly batch)
+20 01 * * * cd ALPHA_ETL && /usr/bin/python3 validate_dq_rules.py --suite notify_core --fail-fast >> /var/log/enterprise/etl/notify_ap-south_079.log 2>&1
+
+20 02 * * 1-5 . ~/.bash_profile; cd ALPHA_ETL && ./publish_datamart.ksh --mart crm --refresh-views >> /var/log/enterprise/etl/crm_us-west_080.log 2>&1
+
+# [0181] Data quality assertion suite (analytics / eu-central, nightly batch)
+00 01 * * 1-6 cd ALPHA_ETL && /usr/bin/python3 validate_dq_rules.py --suite analytics_core --fail-fast >> /var/log/enterprise/etl/analytics_eu-central_081.log 2>&1
+
+# [0182] Clickstream event transformation (orders / us-east, nightly batch)
+45 01 * * 1-6 cd ALPHA_ETL && /usr/bin/python3 transform_events.py --partition daily --workers 16 >> /var/log/enterprise/etl/orders_us-east_082.log 2>&1
+
+# [0183] Order ledger extraction (payments / eu-west, nightly batch)
+10 02 * * 1-5 . $HOME/.bash_profile; cd ALPHA_ETL && ./extract_orders.ksh --region eu-west --batch-size 2500
+
+15 03,22 * * 1-5 cd ALPHA_ETL && /usr/bin/python3 transform_events.py --partition daily --workers 12 2>&1
+
+# [0185] Data lake Parquet compaction (inventory / ap-south, nightly batch)
+15 01 * * 1-5 cd ALPHA_ETL && /usr/bin/python3 compact_parquet.py --bucket lake-ap-south --target-mb 256 >/dev/null 2>&1
+
+# [0186] Slowly-changing dimension merge (notify / eu-central, nightly batch)
+20 03 * * * . ~/.bash_profile; cd ALPHA_ETL && ./merge_dimensions.ksh --domain notify --strict >> /var/log/enterprise/etl/notify_eu-central_086.log 2>&1
+
+# [0187] Warehouse staging load (crm / ap-south, nightly batch)
+20 04 * * 1-6 . ~/.bash_profile; cd ALPHA_ETL && ./load_warehouse.ksh --schema crm --mode upsert 2>&1
+
+35 04 * * * cd ALPHA_ETL && /usr/bin/python3 transform_events.py --partition daily --workers 12 >> /var/log/enterprise/etl/orders_us-east_088.log 2>&1
+
+# [0189] Clickstream event transformation (orders / eu-central, nightly batch)
+45 02 * * * cd ALPHA_ETL && /usr/bin/python3 transform_events.py --partition daily --workers 8 >> /var/log/enterprise/etl/orders_eu-central_089.log 2>&1
+
+# [0190] Clickstream event transformation (notify / us-east, nightly batch)
+35 01 * * 1-6 . $HOME/.bash_profile; cd ALPHA_ETL && /usr/bin/python3 transform_events.py --partition daily --workers 4 >> /var/log/enterprise/etl/notify_us-east_090.log 2>&1
+
+# [0191] Data lake Parquet compaction (shipping / eu-central, nightly batch)
+10 02 * * * . $HOME/.bash_profile; cd ALPHA_ETL && /usr/bin/python3 compact_parquet.py --bucket lake-eu-central --target-mb 256 >/dev/null 2>&1
+
+00 02 * * 1-5 . ~/.bash_profile; cd ALPHA_ETL && /usr/bin/python3 transform_events.py --partition daily --workers 4 >/dev/null 2>&1
+
+# [0193] Analytics datamart refresh (shipping / uk-lon, scheduled ETL)
+15 08 * * * . ~/.bash_profile; cd ALPHA_ETL && ./publish_datamart.ksh --mart shipping --refresh-views >/dev/null 2>&1
+
+# [0194] Partner SFTP feed ingestion (identity / us-east, twice-daily ETL)
+15 01,22 * * 1-5 cd ALPHA_ETL && ./ingest_partner_sftp.sh --partner prism --verify-sha256 >/dev/null 2>&1
+
+# [0195] Slowly-changing dimension merge (catalog / us-east, nightly batch)
+50 02 * * * . ~/.bash_profile; cd ALPHA_ETL && ./merge_dimensions.ksh --domain catalog --strict 2>&1
+
+00 03,22 * * 1-5 . ~/.bash_profile; cd ALPHA_ETL && ./merge_dimensions.ksh --domain inventory --strict >/dev/null 2>&1
+
+# [0197] Data quality assertion suite (ledger / us-west, nightly batch)
+20 02 * * * cd ALPHA_ETL && /usr/bin/python3 validate_dq_rules.py --suite ledger_core --fail-fast >> /var/log/enterprise/etl/ledger_us-west_097.log 2>&1
+
+# [0198] Order ledger extraction (shipping / us-west, nightly batch)
+40 01 * * * . ~/.bash_profile; cd ALPHA_ETL && ./extract_orders.ksh --region us-west --batch-size 10000 >/dev/null 2>&1
+
+# [0199] Warehouse staging load (crm / us-west, twice-daily ETL)
+30 02,22 * * 1-5 . ~/.bash_profile; cd ALPHA_ETL && ./load_warehouse.ksh --schema crm --mode upsert
+
+30 07 * * * cd ALPHA_ETL && /usr/bin/python3 validate_dq_rules.py --suite payments_core --fail-fast 2>&1
+
+# ==============================================================================
+# DOMAIN 03/10 — DB_BACKUP_DR (100 jobs)
+# ==============================================================================
+
+# [0201] Backup retention policy enforcement (payments / eu-west, nightly backup)
+00 03 * * * cd /srv/nebula/backup && ./prune_old_snapshots.sh --keep 30 --vault dr-eu-west
+
+# [0202] Compressed PostgreSQL snapshot (crm / uk-lon, weekly DR)
+@weekly cd /srv/nebula/backup && ./snapshot_db.sh --instance pg-crm-uk-lon --compress zstd --verify
+
+# [0203] Encrypted Redis RDB backup (crm / eu-west, nightly backup)
+30 03 * * * cd /srv/nebula/backup && ./dump_redis_rdb.sh --shard crm-03 --encrypt >/dev/null 2>&1
+
+10 02 * * * cd /srv/nebula/backup && ./archive_wal_segments.sh --cluster helix --retain-days 14 >/dev/null 2>&1
+
+# [0205] Encrypted Redis RDB backup (payments / uk-lon, nightly backup)
+10 01 * * * cd /srv/nebula/backup && ./dump_redis_rdb.sh --shard payments-05 --encrypt >> /var/log/enterprise/backup/payments_uk-lon_005.log 2>&1
+
+# [0206] Encrypted Redis RDB backup (billing / us-west, nightly backup)
+20 02 * * * . $HOME/.bash_profile; cd /srv/nebula/backup && ./dump_redis_rdb.sh --shard billing-06 --encrypt >> /var/log/enterprise/backup/billing_us-west_006.log 2>&1
+
+# [0207] Encrypted Redis RDB backup (orders / us-east, nightly backup)
+30 03 * * * /srv/nebula/backup/dump_redis_rdb.sh --shard orders-07 --encrypt >> /var/log/enterprise/backup/orders_us-east_007.log 2>&1
+
+05 */6 * * * /srv/nebula/backup/snapshot_db.sh --instance pg-crm-eu-west --compress zstd --verify >/dev/null 2>&1
+
+# [0209] Database schema DDL snapshot (shipping / us-east, nightly backup)
+50 03 * * * /usr/bin/python3 /srv/nebula/backup/export_schema_ddl.py --db shipping --out /var/backups/ddl >/dev/null 2>&1
+
+# [0210] Encrypted Redis RDB backup (orders / ap-south, monthly backup)
+00 02 1 * * /srv/nebula/backup/dump_redis_rdb.sh --shard orders-10 --encrypt >/dev/null 2>&1
+
+# [0211] Automated DR restore verification (ledger / ap-south, nightly backup)
+50 03 * * * /srv/nebula/backup/verify_restore_drill.sh --target sandbox-ledger --checksum >/dev/null 2>&1
+
+45 01 * * * cd /srv/nebula/backup && ./prune_old_snapshots.sh --keep 30 --vault dr-uk-lon >/dev/null 2>&1
+
+# [0213] Compressed PostgreSQL snapshot (catalog / us-west, nightly backup)
+00 02 * * * /srv/nebula/backup/snapshot_db.sh --instance pg-catalog-us-west --compress zstd --verify >/dev/null 2>&1
+
+# [0214] Compressed PostgreSQL snapshot (analytics / us-west, nightly backup)
+50 04 * * * . $HOME/.bash_profile; cd /srv/nebula/backup && ./snapshot_db.sh --instance pg-analytics-us-west --compress zstd --verify >/dev/null 2>&1
+
+# [0215] Compressed PostgreSQL snapshot (analytics / us-west, nightly backup)
+15 01 * * * cd /srv/nebula/backup && ./snapshot_db.sh --instance pg-analytics-us-west --compress zstd --verify >/dev/null 2>&1
+
+45 03 * * 6 cd /srv/nebula/backup && ./verify_restore_drill.sh --target sandbox-search --checksum >/dev/null 2>&1
+
+# [0217] Database schema DDL snapshot (payments / us-east, nightly backup)
+30 00 * * * cd /srv/nebula/backup && /usr/bin/python3 export_schema_ddl.py --db payments --out /var/backups/ddl >/dev/null 2>&1
+
+# [0218] WAL archive sync to object store (search / us-east, nightly backup)
+50 03 * * * /srv/nebula/backup/archive_wal_segments.sh --cluster vortex --retain-days 14 >> /var/log/enterprise/backup/search_us-east_018.log 2>&1
+
+# [0219] Database schema DDL snapshot (orders / eu-west, periodic WAL sync)
+15 */6 * * * cd /srv/nebula/backup && /usr/bin/python3 export_schema_ddl.py --db orders --out /var/backups/ddl 2>&1
+
+@weekly /srv/nebula/backup/prune_old_snapshots.sh --keep 30 --vault dr-us-west >> /var/log/enterprise/backup/identity_us-west_020.log 2>&1
+
+# [0221] Automated DR restore verification (ledger / us-east, nightly backup)
+20 02 * * * /srv/nebula/backup/verify_restore_drill.sh --target sandbox-ledger --checksum
+
+# [0222] Database schema DDL snapshot (crm / ap-south, nightly backup)
+00 01 * * * cd /srv/nebula/backup && /usr/bin/python3 export_schema_ddl.py --db crm --out /var/backups/ddl >/dev/null 2>&1
+
+# [0223] Database schema DDL snapshot (search / ap-south, weekly backup)
+45 02 * * SUN cd /srv/nebula/backup && /usr/bin/python3 export_schema_ddl.py --db search --out /var/backups/ddl 2>&1
+
+15 03 * * * cd /srv/nebula/backup && ./prune_old_snapshots.sh --keep 30 --vault dr-us-west >> /var/log/enterprise/backup/billing_us-west_024.log 2>&1
+
+# [0225] Database schema DDL snapshot (notify / uk-lon, weekly DR)
+@weekly cd /srv/nebula/backup && /usr/bin/python3 export_schema_ddl.py --db notify --out /var/backups/ddl >/dev/null 2>&1
+
+# [0226] Compressed PostgreSQL snapshot (catalog / us-east, weekly backup)
+15 02 * * 0 cd /srv/nebula/backup && ./snapshot_db.sh --instance pg-catalog-us-east --compress zstd --verify >/dev/null 2>&1
+
+# [0227] Automated DR restore verification (billing / us-west, nightly backup)
+20 02 * * * /srv/nebula/backup/verify_restore_drill.sh --target sandbox-billing --checksum 2>&1
+
+20 01 * * * /srv/nebula/backup/snapshot_db.sh --instance pg-identity-us-west --compress zstd --verify >> /var/log/enterprise/backup/identity_us-west_028.log 2>&1
+
+# [0229] Compressed PostgreSQL snapshot (payments / eu-west, nightly backup)
+50 02 * * * cd /srv/nebula/backup && ./snapshot_db.sh --instance pg-payments-eu-west --compress zstd --verify >/dev/null 2>&1
+
+# [0230] Backup retention policy enforcement (catalog / us-west, nightly backup)
+50 04 * * * . ~/.bash_profile; cd /srv/nebula/backup && ./prune_old_snapshots.sh --keep 30 --vault dr-us-west >/dev/null 2>&1
+
+# [0231] Backup retention policy enforcement (orders / us-east, weekly backup)
+15 02 * * 0 /srv/nebula/backup/prune_old_snapshots.sh --keep 30 --vault dr-us-east >> /var/log/enterprise/backup/orders_us-east_031.log 2>&1
+
+30 03 1 * * /srv/nebula/backup/verify_restore_drill.sh --target sandbox-crm --checksum >/dev/null 2>&1
+
+# [0233] WAL archive sync to object store (payments / eu-west, weekly backup)
+30 03 * * 6 . $HOME/.bash_profile; cd /srv/nebula/backup && ./archive_wal_segments.sh --cluster helix --retain-days 14 >/dev/null 2>&1
+
+# [0234] Backup retention policy enforcement (inventory / ap-south, nightly backup)
+00 02 * * * /srv/nebula/backup/prune_old_snapshots.sh --keep 30 --vault dr-ap-south >/dev/null 2>&1
+
+# [0235] Automated DR restore verification (crm / eu-west, nightly backup)
+15 00 * * * cd /srv/nebula/backup && ./verify_restore_drill.sh --target sandbox-crm --checksum >> /var/log/enterprise/backup/crm_eu-west_035.log 2>&1
+
+50 02 * * * . $HOME/.bash_profile; cd /srv/nebula/backup && /usr/bin/python3 export_schema_ddl.py --db search --out /var/backups/ddl >/dev/null 2>&1
+
+# [0237] WAL archive sync to object store (inventory / eu-west, nightly backup)
+20 01 * * * cd /srv/nebula/backup && ./archive_wal_segments.sh --cluster vortex --retain-days 14
+
+# [0238] Encrypted Redis RDB backup (payments / eu-west, weekly backup)
+45 03 * * SUN cd /srv/nebula/backup && ./dump_redis_rdb.sh --shard payments-38 --encrypt >/dev/null 2>&1
+
+# [0239] Database schema DDL snapshot (search / uk-lon, nightly backup)
+10 01 * * * /usr/bin/python3 /srv/nebula/backup/export_schema_ddl.py --db search --out /var/backups/ddl >> /var/log/enterprise/backup/search_uk-lon_039.log 2>&1
+
+45 01 * * 0 cd /srv/nebula/backup && ./prune_old_snapshots.sh --keep 30 --vault dr-uk-lon >/dev/null 2>&1
+
+# [0241] Database schema DDL snapshot (crm / eu-central, nightly backup)
+20 00 * * * cd /srv/nebula/backup && /usr/bin/python3 export_schema_ddl.py --db crm --out /var/backups/ddl >/dev/null 2>&1
+
+# [0242] Backup retention policy enforcement (inventory / uk-lon, weekly backup)
+15 02 * * SUN cd /srv/nebula/backup && ./prune_old_snapshots.sh --keep 30 --vault dr-uk-lon >/dev/null 2>&1
+
+# [0243] Compressed PostgreSQL snapshot (crm / ap-south, nightly backup)
+40 01 * * * cd /srv/nebula/backup && ./snapshot_db.sh --instance pg-crm-ap-south --compress zstd --verify >/dev/null 2>&1
+
+40 02 * * * cd /srv/nebula/backup && ./snapshot_db.sh --instance pg-catalog-us-west --compress zstd --verify >/dev/null 2>&1
+
+# [0245] Backup retention policy enforcement (identity / us-west, nightly backup)
+10 00 * * * /srv/nebula/backup/prune_old_snapshots.sh --keep 30 --vault dr-us-west >> /var/log/enterprise/backup/identity_us-west_045.log 2>&1
+
+# [0246] Database schema DDL snapshot (inventory / us-east, weekly backup)
+30 02 * * 6 cd /srv/nebula/backup && /usr/bin/python3 export_schema_ddl.py --db inventory --out /var/backups/ddl >/dev/null 2>&1
+
+# [0247] Automated DR restore verification (shipping / eu-west, nightly backup)
+30 04 * * * cd /srv/nebula/backup && ./verify_restore_drill.sh --target sandbox-shipping --checksum >/dev/null 2>&1
+
+10 03 * * * cd /srv/nebula/backup && ./snapshot_db.sh --instance pg-billing-eu-west --compress zstd --verify >/dev/null 2>&1
+
+# [0249] Compressed PostgreSQL snapshot (payments / us-west, monthly backup)
+30 03 1 * * cd /srv/nebula/backup && ./snapshot_db.sh --instance pg-payments-us-west --compress zstd --verify >/dev/null 2>&1
+
+# [0250] Database schema DDL snapshot (catalog / ap-south, weekly backup)
+30 03 * * SUN /usr/bin/python3 /srv/nebula/backup/export_schema_ddl.py --db catalog --out /var/backups/ddl >> /var/log/enterprise/backup/catalog_ap-south_050.log 2>&1
+
+# [0251] Compressed PostgreSQL snapshot (catalog / us-west, periodic WAL sync)
+30 */6 * * * /srv/nebula/backup/snapshot_db.sh --instance pg-catalog-us-west --compress zstd --verify >> /var/log/enterprise/backup/catalog_us-west_051.log 2>&1
+
+45 01 * * * cd /srv/nebula/backup && ./archive_wal_segments.sh --cluster alpha --retain-days 14 >/dev/null 2>&1
+
+# [0253] Backup retention policy enforcement (payments / ap-south, nightly backup)
+20 03 * * * cd /srv/nebula/backup && ./prune_old_snapshots.sh --keep 30 --vault dr-ap-south >/dev/null 2>&1
+
+# [0254] Database schema DDL snapshot (shipping / ap-south, nightly backup)
+40 02 * * * cd /srv/nebula/backup && /usr/bin/python3 export_schema_ddl.py --db shipping --out /var/backups/ddl 2>&1
+
+# [0255] Automated DR restore verification (notify / uk-lon, nightly backup)
+45 02 * * * cd /srv/nebula/backup && ./verify_restore_drill.sh --target sandbox-notify --checksum >> /var/log/enterprise/backup/notify_uk-lon_055.log 2>&1
+
+00 03 * * 0 cd /srv/nebula/backup && ./dump_redis_rdb.sh --shard analytics-56 --encrypt 2>&1
+
+# [0257] Compressed PostgreSQL snapshot (inventory / eu-central, nightly backup)
+40 04 * * * cd /srv/nebula/backup && ./snapshot_db.sh --instance pg-inventory-eu-central --compress zstd --verify >/dev/null 2>&1
+
+# [0258] Compressed PostgreSQL snapshot (orders / us-east, nightly backup)
+50 01 * * * cd /srv/nebula/backup && ./snapshot_db.sh --instance pg-orders-us-east --compress zstd --verify >/dev/null 2>&1
+
+# [0259] Database schema DDL snapshot (crm / eu-central, nightly backup)
+00 01 * * * cd /srv/nebula/backup && /usr/bin/python3 export_schema_ddl.py --db crm --out /var/backups/ddl 2>&1
+
+15 00 * * * cd /srv/nebula/backup && ./archive_wal_segments.sh --cluster prism --retain-days 14 >/dev/null 2>&1
+
+# [0261] Automated DR restore verification (ledger / eu-west, weekly backup)
+30 02 * * SUN . $HOME/.bash_profile; cd /srv/nebula/backup && ./verify_restore_drill.sh --target sandbox-ledger --checksum >/dev/null 2>&1
+
+# [0262] Backup retention policy enforcement (ledger / us-east, nightly backup)
+15 02 * * * cd /srv/nebula/backup && ./prune_old_snapshots.sh --keep 30 --vault dr-us-east
+
+# [0263] Automated DR restore verification (catalog / ap-south, weekly backup)
+45 03 * * 0 /srv/nebula/backup/verify_restore_drill.sh --target sandbox-catalog --checksum >/dev/null 2>&1
+
+00 03 * * * cd /srv/nebula/backup && ./prune_old_snapshots.sh --keep 30 --vault dr-eu-central >> /var/log/enterprise/backup/ledger_eu-central_064.log 2>&1
+
+# [0265] Backup retention policy enforcement (ledger / uk-lon, nightly backup)
+40 02 * * * cd /srv/nebula/backup && ./prune_old_snapshots.sh --keep 30 --vault dr-uk-lon >/dev/null 2>&1
+
+# [0266] Encrypted Redis RDB backup (notify / eu-west, periodic WAL sync)
+30 */6 * * * /srv/nebula/backup/dump_redis_rdb.sh --shard notify-66 --encrypt >/dev/null 2>&1
+
+# [0267] Database schema DDL snapshot (identity / ap-south, nightly backup)
+45 02 * * * cd /srv/nebula/backup && /usr/bin/python3 export_schema_ddl.py --db identity --out /var/backups/ddl >/dev/null 2>&1
+
+50 04 * * * cd /srv/nebula/backup && ./snapshot_db.sh --instance pg-crm-us-west --compress zstd --verify >> /var/log/enterprise/backup/crm_us-west_068.log 2>&1
+
+# [0269] Database schema DDL snapshot (inventory / us-east, weekly backup)
+45 02 * * 6 cd /srv/nebula/backup && /usr/bin/python3 export_schema_ddl.py --db inventory --out /var/backups/ddl >> /var/log/enterprise/backup/inventory_us-east_069.log 2>&1
+
+# [0270] Automated DR restore verification (identity / eu-central, monthly backup)
+00 03 1 * * . ~/.bash_profile; cd /srv/nebula/backup && ./verify_restore_drill.sh --target sandbox-identity --checksum >> /var/log/enterprise/backup/identity_eu-central_070.log 2>&1
+
+# [0271] Encrypted Redis RDB backup (billing / uk-lon, nightly backup)
+30 02 * * * /srv/nebula/backup/dump_redis_rdb.sh --shard billing-71 --encrypt 2>&1
+
+@weekly /srv/nebula/backup/snapshot_db.sh --instance pg-catalog-eu-west --compress zstd --verify 2>&1
+
+# [0273] Database schema DDL snapshot (payments / ap-south, nightly backup)
+15 01 * * * /usr/bin/python3 /srv/nebula/backup/export_schema_ddl.py --db payments --out /var/backups/ddl >/dev/null 2>&1
+
+# [0274] Database schema DDL snapshot (shipping / us-east, weekly backup)
+30 03 * * 6 /usr/bin/python3 /srv/nebula/backup/export_schema_ddl.py --db shipping --out /var/backups/ddl >> /var/log/enterprise/backup/shipping_us-east_074.log 2>&1
+
+# [0275] WAL archive sync to object store (shipping / eu-west, nightly backup)
+00 01 * * * cd /srv/nebula/backup && ./archive_wal_segments.sh --cluster alpha --retain-days 14 >> /var/log/enterprise/backup/shipping_eu-west_075.log 2>&1
+
+50 02 * * * cd /srv/nebula/backup && ./dump_redis_rdb.sh --shard search-76 --encrypt >> /var/log/enterprise/backup/search_us-east_076.log 2>&1
+
+# [0277] Encrypted Redis RDB backup (ledger / us-west, periodic WAL sync)
+15 */6 * * * /srv/nebula/backup/dump_redis_rdb.sh --shard ledger-77 --encrypt >/dev/null 2>&1
+
+# [0278] Database schema DDL snapshot (notify / us-east, nightly backup)
+30 02 * * * . ~/.bash_profile; cd /srv/nebula/backup && /usr/bin/python3 export_schema_ddl.py --db notify --out /var/backups/ddl
+
+# [0279] WAL archive sync to object store (analytics / eu-west, nightly backup)
+30 03 * * * cd /srv/nebula/backup && ./archive_wal_segments.sh --cluster orion --retain-days 14 >> /var/log/enterprise/backup/analytics_eu-west_079.log 2>&1
+
+50 00 * * * /srv/nebula/backup/prune_old_snapshots.sh --keep 30 --vault dr-us-east >/dev/null 2>&1
+
+# [0281] Backup retention policy enforcement (crm / us-west, nightly backup)
+50 01 * * * /srv/nebula/backup/prune_old_snapshots.sh --keep 30 --vault dr-us-west >> /var/log/enterprise/backup/crm_us-west_081.log 2>&1
+
+# [0282] Backup retention policy enforcement (identity / uk-lon, nightly backup)
+00 01 * * * cd /srv/nebula/backup && ./prune_old_snapshots.sh --keep 30 --vault dr-uk-lon >> /var/log/enterprise/backup/identity_uk-lon_082.log 2>&1
+
+# [0283] Compressed PostgreSQL snapshot (catalog / eu-central, nightly backup)
+30 03 * * * /srv/nebula/backup/snapshot_db.sh --instance pg-catalog-eu-central --compress zstd --verify >> /var/log/enterprise/backup/catalog_eu-central_083.log 2>&1
+
+00 03 1 * * . $HOME/.bash_profile; cd /srv/nebula/backup && ./snapshot_db.sh --instance pg-notify-eu-west --compress zstd --verify >/dev/null 2>&1
+
+# [0285] Compressed PostgreSQL snapshot (shipping / us-west, weekly backup)
+15 02 * * SUN . $HOME/.bash_profile; cd /srv/nebula/backup && ./snapshot_db.sh --instance pg-shipping-us-west --compress zstd --verify >/dev/null 2>&1
+
+# [0286] Backup retention policy enforcement (payments / eu-central, nightly backup)
+15 02 * * * /srv/nebula/backup/prune_old_snapshots.sh --keep 30 --vault dr-eu-central 2>&1
+
+# [0287] Encrypted Redis RDB backup (ledger / uk-lon, nightly backup)
+10 02 * * * . $HOME/.bash_profile; cd /srv/nebula/backup && ./dump_redis_rdb.sh --shard ledger-87 --encrypt 2>&1
+
+20 03 * * * cd /srv/nebula/backup && ./verify_restore_drill.sh --target sandbox-shipping --checksum >/dev/null 2>&1
+
+# [0289] Automated DR restore verification (identity / eu-central, weekly backup)
+15 02 * * 6 cd /srv/nebula/backup && ./verify_restore_drill.sh --target sandbox-identity --checksum 2>&1
+
+# [0290] Compressed PostgreSQL snapshot (analytics / ap-south, nightly backup)
+40 02 * * * cd /srv/nebula/backup && ./snapshot_db.sh --instance pg-analytics-ap-south --compress zstd --verify >> /var/log/enterprise/backup/analytics_ap-south_090.log 2>&1
+
+# [0291] Backup retention policy enforcement (identity / us-east, nightly backup)
+45 02 * * * cd /srv/nebula/backup && ./prune_old_snapshots.sh --keep 30 --vault dr-us-east >> /var/log/enterprise/backup/identity_us-east_091.log 2>&1
+
+20 04 * * * cd /srv/nebula/backup && ./verify_restore_drill.sh --target sandbox-ledger --checksum
+
+# [0293] Automated DR restore verification (catalog / uk-lon, nightly backup)
+15 00 * * * cd /srv/nebula/backup && ./verify_restore_drill.sh --target sandbox-catalog --checksum >> /var/log/enterprise/backup/catalog_uk-lon_093.log 2>&1
+
+# [0294] Compressed PostgreSQL snapshot (search / eu-west, weekly backup)
+30 02 * * 6 /srv/nebula/backup/snapshot_db.sh --instance pg-search-eu-west --compress zstd --verify >/dev/null 2>&1
+
+# [0295] Compressed PostgreSQL snapshot (orders / ap-south, nightly backup)
+20 02 * * * cd /srv/nebula/backup && ./snapshot_db.sh --instance pg-orders-ap-south --compress zstd --verify >/dev/null 2>&1
+
+50 02 * * * /srv/nebula/backup/dump_redis_rdb.sh --shard orders-96 --encrypt >> /var/log/enterprise/backup/orders_eu-central_096.log 2>&1
+
+# [0297] WAL archive sync to object store (identity / ap-south, nightly backup)
+40 04 * * * . ~/.bash_profile; cd /srv/nebula/backup && ./archive_wal_segments.sh --cluster nova --retain-days 14 >> /var/log/enterprise/backup/identity_ap-south_097.log 2>&1
+
+# [0298] WAL archive sync to object store (notify / ap-south, nightly backup)
+50 04 * * * . ~/.bash_profile; cd /srv/nebula/backup && ./archive_wal_segments.sh --cluster cobalt --retain-days 14 >/dev/null 2>&1
+
+# [0299] Compressed PostgreSQL snapshot (notify / eu-central, nightly backup)
+00 02 * * * cd /srv/nebula/backup && ./snapshot_db.sh --instance pg-notify-eu-central --compress zstd --verify >> /var/log/enterprise/backup/notify_eu-central_099.log 2>&1
+
+30 02 1 * * . ~/.bash_profile; cd /srv/nebula/backup && ./archive_wal_segments.sh --cluster orion --retain-days 14 >> /var/log/enterprise/backup/search_uk-lon_100.log 2>&1
+
+# ==============================================================================
+# DOMAIN 04/10 — ERP_CATALOG_SYNC (100 jobs)
+# ==============================================================================
+
+# [0301] Supplier ASN shipment import (analytics / us-east, multi-window sync)
+10 07,12,17 * * 1-5 . $HOME/.bash_profile; cd BETA_SYNC && ./import_supplier_asn.ksh --feed vortex --notify-ops >> /var/log/enterprise/sync/analytics_us-east_001.log 2>&1
+
+# [0302] Product catalog delta sync (notify / us-east, morning sync)
+15 06 * * * . ~/.bash_profile; cd BETA_SYNC && ./sync_catalog.ksh --mode delta --env prod --region us-east >> /var/log/enterprise/sync/notify_us-east_002.log 2>&1
+
+# [0303] Supplier ASN shipment import (crm / ap-south, multi-window sync)
+10 07,12,17 * * 1-5 . $HOME/.bash_profile; cd BETA_SYNC && ./import_supplier_asn.ksh --feed meridian --notify-ops >> /var/log/enterprise/sync/crm_ap-south_003.log 2>&1
+
+15 08-11 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./import_supplier_asn.ksh --feed alpha --notify-ops >> /var/log/enterprise/sync/identity_eu-central_004.log 2>&1
+
+# [0305] Product catalog delta sync (identity / ap-south, morning sync)
+40 06 * * 1-6 . ~/.bash_profile; cd BETA_SYNC && ./sync_catalog.ksh --mode delta --env prod --region ap-south >/dev/null 2>&1
+
+# [0306] Vendor SKU mapping reconciliation (orders / us-east, morning sync)
+10 09 * * 1-5 . $HOME/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor stratos --batch-size 25000 >/dev/null 2>&1
+
+# [0307] Supplier ASN shipment import (inventory / eu-central, daily sync)
+@daily . $HOME/.bash_profile; cd BETA_SYNC && ./import_supplier_asn.ksh --feed zenith --notify-ops >> /var/log/enterprise/sync/inventory_eu-central_007.log 2>&1
+
+15 09 * * 1-6 . $HOME/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor alpha --batch-size 10000 >> /var/log/enterprise/sync/ledger_eu-west_008.log 2>&1
+
+# [0309] ERP integration session refresh (billing / us-west, multi-window sync)
+10 08,17 * * 1-5 cd BETA_SYNC && ./refresh_erp_tokens.sh --tenant billing --quiet >/dev/null 2>&1
+
+# [0310] Warehouse stock level sync (notify / us-west, morning sync)
+00 07 * * 1-6 . ~/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse us-west-10 --lock-timeout 60 >> /var/log/enterprise/sync/notify_us-west_010.log 2>&1
+
+# [0311] Multi-channel pricing sync (identity / us-west, morning sync)
+45 07 * * 1-6 cd BETA_SYNC && /usr/bin/python3 push_price_tiers.py --channel identity --currency EUR >> /var/log/enterprise/sync/identity_us-west_011.log 2>&1
+
+00 08-11 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./import_supplier_asn.ksh --feed orion --notify-ops >/dev/null 2>&1
+
+# [0313] ERP integration session refresh (notify / eu-central, multi-window sync)
+40 08,12,18 * * 1-5 . $HOME/.bash_profile; cd BETA_SYNC && ./refresh_erp_tokens.sh --tenant notify --quiet >/dev/null 2>&1
+
+# [0314] Product catalog delta sync (inventory / us-east, morning sync)
+50 09 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./sync_catalog.ksh --mode delta --env prod --region us-east >/dev/null 2>&1
+
+# [0315] Vendor SKU mapping reconciliation (orders / us-west, multi-window sync)
+40 08,17 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor alpha --batch-size 10000 2>&1
+
+15 08 * * * . $HOME/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor prism --batch-size 10000 >> /var/log/enterprise/sync/catalog_uk-lon_016.log 2>&1
+
+# [0317] Supplier ASN shipment import (crm / us-east, morning sync)
+45 07 * * * . $HOME/.bash_profile; cd BETA_SYNC && ./import_supplier_asn.ksh --feed stratos --notify-ops >/dev/null 2>&1
+
+# [0318] Multi-channel pricing sync (analytics / eu-central, morning sync)
+45 07 * * * cd BETA_SYNC && /usr/bin/python3 push_price_tiers.py --channel analytics --currency EUR >/dev/null 2>&1
+
+# [0319] Supplier ASN shipment import (payments / ap-south, morning sync)
+20 06 * * 1-5 . $HOME/.bash_profile; cd BETA_SYNC && ./import_supplier_asn.ksh --feed meridian --notify-ops >> /var/log/enterprise/sync/payments_ap-south_019.log 2>&1
+
+30 08-11 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse us-west-20 --lock-timeout 60 2>&1
+
+# [0321] ERP integration session refresh (inventory / uk-lon, multi-window sync)
+10 06,12,18 * * 1-5 cd BETA_SYNC && ./refresh_erp_tokens.sh --tenant inventory --quiet >> /var/log/enterprise/sync/inventory_uk-lon_021.log 2>&1
+
+# [0322] Vendor SKU mapping reconciliation (crm / us-west, morning sync)
+15 06 * * 1-6 . $HOME/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor helix --batch-size 5000 >/dev/null 2>&1
+
+# [0323] ERP integration session refresh (identity / us-east, morning sync)
+45 08 * * 1-5 cd BETA_SYNC && ./refresh_erp_tokens.sh --tenant identity --quiet >/dev/null 2>&1
+
+00 08-11 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse us-west-24 --lock-timeout 60 >/dev/null 2>&1
+
+# [0325] Multi-channel pricing sync (billing / ap-south, morning sync)
+30 07 * * * cd BETA_SYNC && /usr/bin/python3 push_price_tiers.py --channel billing --currency EUR 2>&1
+
+# [0326] Product catalog delta sync (notify / ap-south, multi-window sync)
+25 08,12,18 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./sync_catalog.ksh --mode delta --env prod --region ap-south >/dev/null 2>&1
+
+# [0327] Warehouse stock level sync (search / ap-south, morning sync)
+05 07 * * * . ~/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse ap-south-27 --lock-timeout 60 >/dev/null 2>&1
+
+40 07,12,17 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor vortex --batch-size 5000
+
+# [0329] Product catalog delta sync (inventory / eu-west, daily sync)
+@daily . $HOME/.bash_profile; cd BETA_SYNC && ./sync_catalog.ksh --mode delta --env prod --region eu-west >> /var/log/enterprise/sync/inventory_eu-west_029.log 2>&1
+
+# [0330] Warehouse stock level sync (shipping / ap-south, morning sync)
+05 09 * * * . ~/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse ap-south-30 --lock-timeout 60 >/dev/null 2>&1
+
+# [0331] ERP integration session refresh (analytics / us-west, morning window sync)
+45 08-11 * * 1-5 cd BETA_SYNC && ./refresh_erp_tokens.sh --tenant analytics --quiet 2>&1
+
+05 09 * * 1-5 . $HOME/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse us-east-32 --lock-timeout 60 >> /var/log/enterprise/sync/billing_us-east_032.log 2>&1
+
+# [0333] Warehouse stock level sync (notify / us-west, morning window sync)
+15 08-11 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse us-west-33 --lock-timeout 60 >> /var/log/enterprise/sync/notify_us-west_033.log 2>&1
+
+# [0334] Warehouse stock level sync (ledger / us-west, morning sync)
+40 06 * * 1-6 . $HOME/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse us-west-34 --lock-timeout 60
+
+# [0335] Supplier ASN shipment import (billing / ap-south, multi-window sync)
+10 06,12,18 * * 1-5 . $HOME/.bash_profile; cd BETA_SYNC && ./import_supplier_asn.ksh --feed helix --notify-ops
+
+30 08 * * 1-6 . $HOME/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse eu-west-36 --lock-timeout 60 >/dev/null 2>&1
+
+# [0337] Warehouse stock level sync (notify / ap-south, multi-window sync)
+25 07,12,17 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse ap-south-37 --lock-timeout 60 >/dev/null 2>&1
+
+# [0338] ERP integration session refresh (billing / uk-lon, morning sync)
+40 07 * * 1-6 . $HOME/.bash_profile; cd BETA_SYNC && ./refresh_erp_tokens.sh --tenant billing --quiet
+
+# [0339] ERP integration session refresh (notify / uk-lon, daily sync)
+@daily . $HOME/.bash_profile; cd BETA_SYNC && ./refresh_erp_tokens.sh --tenant notify --quiet >> /var/log/enterprise/sync/notify_uk-lon_039.log 2>&1
+
+40 08 * * 1-6 . $HOME/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse eu-central-40 --lock-timeout 60 >> /var/log/enterprise/sync/crm_eu-central_040.log 2>&1
+
+# [0341] Vendor SKU mapping reconciliation (inventory / us-west, morning window sync)
+30 08-11 * * 1-5 . $HOME/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor vortex --batch-size 1000 2>&1
+
+# [0342] Multi-channel pricing sync (payments / us-east, morning sync)
+50 06 * * 1-6 . ~/.bash_profile; cd BETA_SYNC && /usr/bin/python3 push_price_tiers.py --channel payments --currency EUR >/dev/null 2>&1
+
+# [0343] Supplier ASN shipment import (crm / eu-central, multi-window sync)
+10 08,17 * * 1-5 . $HOME/.bash_profile; cd BETA_SYNC && ./import_supplier_asn.ksh --feed prism --notify-ops
+
+25 06,12,18 * * 1-5 cd BETA_SYNC && /usr/bin/python3 push_price_tiers.py --channel search --currency EUR >> /var/log/enterprise/sync/search_us-east_044.log 2>&1
+
+# [0345] Vendor SKU mapping reconciliation (notify / us-east, daily sync)
+@daily . ~/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor vortex --batch-size 5000 >/dev/null 2>&1
+
+# [0346] Supplier ASN shipment import (catalog / uk-lon, morning sync)
+40 06 * * 1-5 . $HOME/.bash_profile; cd BETA_SYNC && ./import_supplier_asn.ksh --feed nova --notify-ops >> /var/log/enterprise/sync/catalog_uk-lon_046.log 2>&1
+
+# [0347] Vendor SKU mapping reconciliation (identity / us-east, multi-window sync)
+40 08,12,18 * * 1-5 . $HOME/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor cobalt --batch-size 500 >/dev/null 2>&1
+
+50 09 * * 1-5 . $HOME/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor cobalt --batch-size 10000 2>&1
+
+# [0349] Supplier ASN shipment import (inventory / eu-central, morning sync)
+10 09 * * 1-6 . ~/.bash_profile; cd BETA_SYNC && ./import_supplier_asn.ksh --feed stratos --notify-ops >/dev/null 2>&1
+
+# [0350] Warehouse stock level sync (orders / us-west, morning sync)
+45 08 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse us-west-50 --lock-timeout 60 >/dev/null 2>&1
+
+# [0351] Vendor SKU mapping reconciliation (crm / eu-west, daily sync)
+@daily . $HOME/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor vortex --batch-size 5000 >> /var/log/enterprise/sync/crm_eu-west_051.log 2>&1
+
+20 08 * * 1-5 . $HOME/.bash_profile; cd BETA_SYNC && ./sync_catalog.ksh --mode delta --env prod --region eu-west >> /var/log/enterprise/sync/crm_eu-west_052.log 2>&1
+
+# [0353] Multi-channel pricing sync (search / us-west, morning sync)
+05 09 * * 1-6 cd BETA_SYNC && /usr/bin/python3 push_price_tiers.py --channel search --currency EUR >> /var/log/enterprise/sync/search_us-west_053.log 2>&1
+
+# [0354] ERP integration session refresh (shipping / eu-central, morning sync)
+45 07 * * 1-6 cd BETA_SYNC && ./refresh_erp_tokens.sh --tenant shipping --quiet
+
+# [0355] Vendor SKU mapping reconciliation (payments / uk-lon, morning sync)
+45 08 * * 1-6 . $HOME/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor cobalt --batch-size 5000 >> /var/log/enterprise/sync/payments_uk-lon_055.log 2>&1
+
+30 09 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./sync_catalog.ksh --mode delta --env prod --region us-west >/dev/null 2>&1
+
+# [0357] Warehouse stock level sync (crm / eu-central, morning sync)
+20 07 * * * . ~/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse eu-central-57 --lock-timeout 60 2>&1
+
+# [0358] Vendor SKU mapping reconciliation (analytics / eu-central, morning sync)
+20 09 * * 1-6 . $HOME/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor vortex --batch-size 1000 >/dev/null 2>&1
+
+# [0359] Vendor SKU mapping reconciliation (identity / uk-lon, morning sync)
+20 08 * * 1-6 . $HOME/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor helix --batch-size 1000 >> /var/log/enterprise/sync/identity_uk-lon_059.log 2>&1
+
+15 08-11 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./sync_catalog.ksh --mode delta --env prod --region ap-south >> /var/log/enterprise/sync/analytics_ap-south_060.log 2>&1
+
+# [0361] Supplier ASN shipment import (catalog / us-east, multi-window sync)
+40 08,17 * * 1-5 . $HOME/.bash_profile; cd BETA_SYNC && ./import_supplier_asn.ksh --feed zenith --notify-ops
+
+# [0362] Product catalog delta sync (billing / ap-south, morning sync)
+20 09 * * 1-6 . ~/.bash_profile; cd BETA_SYNC && ./sync_catalog.ksh --mode delta --env prod --region ap-south >> /var/log/enterprise/sync/billing_ap-south_062.log 2>&1
+
+# [0363] Multi-channel pricing sync (orders / ap-south, daily sync)
+@daily cd BETA_SYNC && /usr/bin/python3 push_price_tiers.py --channel orders --currency EUR
+
+@daily . ~/.bash_profile; cd BETA_SYNC && ./sync_catalog.ksh --mode delta --env prod --region eu-central >/dev/null 2>&1
+
+# [0365] Warehouse stock level sync (search / uk-lon, daily sync)
+@daily . $HOME/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse uk-lon-65 --lock-timeout 60
+
+# [0366] ERP integration session refresh (identity / us-east, morning window sync)
+45 08-11 * * 1-5 cd BETA_SYNC && ./refresh_erp_tokens.sh --tenant identity --quiet >/dev/null 2>&1
+
+# [0367] Warehouse stock level sync (inventory / uk-lon, morning sync)
+45 09 * * * . ~/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse uk-lon-67 --lock-timeout 60 >> /var/log/enterprise/sync/inventory_uk-lon_067.log 2>&1
+
+15 06 * * 1-5 cd BETA_SYNC && /usr/bin/python3 push_price_tiers.py --channel billing --currency EUR >> /var/log/enterprise/sync/billing_ap-south_068.log 2>&1
+
+# [0369] Warehouse stock level sync (identity / us-west, multi-window sync)
+25 08,12,18 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse us-west-69 --lock-timeout 60
+
+# [0370] ERP integration session refresh (identity / eu-central, morning sync)
+00 07 * * 1-6 . ~/.bash_profile; cd BETA_SYNC && ./refresh_erp_tokens.sh --tenant identity --quiet >/dev/null 2>&1
+
+# [0371] Warehouse stock level sync (ledger / uk-lon, morning sync)
+20 08 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse uk-lon-71 --lock-timeout 60 >/dev/null 2>&1
+
+00 07 * * * . ~/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor stratos --batch-size 5000 >> /var/log/enterprise/sync/search_us-west_072.log 2>&1
+
+# [0373] Product catalog delta sync (payments / eu-central, morning sync)
+40 07 * * 1-5 . $HOME/.bash_profile; cd BETA_SYNC && ./sync_catalog.ksh --mode delta --env prod --region eu-central >/dev/null 2>&1
+
+# [0374] Multi-channel pricing sync (notify / eu-west, morning window sync)
+15 08-11 * * 1-5 cd BETA_SYNC && /usr/bin/python3 push_price_tiers.py --channel notify --currency EUR >> /var/log/enterprise/sync/notify_eu-west_074.log 2>&1
+
+# [0375] Vendor SKU mapping reconciliation (analytics / eu-central, morning sync)
+00 08 * * * . $HOME/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor stratos --batch-size 10000
+
+30 08-11 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./import_supplier_asn.ksh --feed cobalt --notify-ops >> /var/log/enterprise/sync/notify_us-west_076.log 2>&1
+
+# [0377] ERP integration session refresh (identity / ap-south, daily sync)
+@daily . $HOME/.bash_profile; cd BETA_SYNC && ./refresh_erp_tokens.sh --tenant identity --quiet >> /var/log/enterprise/sync/identity_ap-south_077.log 2>&1
+
+# [0378] Warehouse stock level sync (ledger / eu-west, morning sync)
+40 07 * * 1-6 . ~/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse eu-west-78 --lock-timeout 60 2>&1
+
+# [0379] Warehouse stock level sync (billing / us-east, morning sync)
+45 08 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse us-east-79 --lock-timeout 60 >> /var/log/enterprise/sync/billing_us-east_079.log 2>&1
+
+25 08,17 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./refresh_erp_tokens.sh --tenant analytics --quiet
+
+# [0381] Warehouse stock level sync (billing / eu-west, multi-window sync)
+25 06,12,18 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse eu-west-81 --lock-timeout 60 >/dev/null 2>&1
+
+# [0382] Vendor SKU mapping reconciliation (catalog / eu-central, morning window sync)
+15 08-11 * * 1-5 . $HOME/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor stratos --batch-size 5000 >/dev/null 2>&1
+
+# [0383] Vendor SKU mapping reconciliation (orders / uk-lon, morning sync)
+20 09 * * 1-6 . ~/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor cobalt --batch-size 500 >> /var/log/enterprise/sync/orders_uk-lon_083.log 2>&1
+
+20 09 * * 1-6 . ~/.bash_profile; cd BETA_SYNC && /usr/bin/python3 push_price_tiers.py --channel inventory --currency EUR >> /var/log/enterprise/sync/inventory_eu-central_084.log 2>&1
+
+# [0385] Vendor SKU mapping reconciliation (billing / eu-west, morning sync)
+30 07 * * 1-6 . ~/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor cobalt --batch-size 25000 >> /var/log/enterprise/sync/billing_eu-west_085.log 2>&1
+
+# [0386] Warehouse stock level sync (search / eu-west, morning sync)
+05 07 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse eu-west-86 --lock-timeout 60 >/dev/null 2>&1
+
+# [0387] Vendor SKU mapping reconciliation (analytics / us-east, morning sync)
+05 08 * * 1-6 . $HOME/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor prism --batch-size 5000 >> /var/log/enterprise/sync/analytics_us-east_087.log 2>&1
+
+20 08 * * 1-5 . $HOME/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor prism --batch-size 2500 >> /var/log/enterprise/sync/inventory_ap-south_088.log 2>&1
+
+# [0389] Supplier ASN shipment import (ledger / uk-lon, morning sync)
+10 08 * * 1-6 . $HOME/.bash_profile; cd BETA_SYNC && ./import_supplier_asn.ksh --feed orion --notify-ops >/dev/null 2>&1
+
+# [0390] Warehouse stock level sync (billing / uk-lon, multi-window sync)
+25 07,12,17 * * 1-5 . $HOME/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse uk-lon-90 --lock-timeout 60 >/dev/null 2>&1
+
+# [0391] ERP integration session refresh (billing / eu-central, morning sync)
+20 09 * * 1-6 cd BETA_SYNC && ./refresh_erp_tokens.sh --tenant billing --quiet
+
+40 07 * * 1-6 . ~/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse eu-west-92 --lock-timeout 60 >/dev/null 2>&1
+
+# [0393] Vendor SKU mapping reconciliation (payments / ap-south, morning sync)
+05 08 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor helix --batch-size 500 >> /var/log/enterprise/sync/payments_ap-south_093.log 2>&1
+
+# [0394] Vendor SKU mapping reconciliation (inventory / ap-south, multi-window sync)
+25 06,12,18 * * 1-5 . $HOME/.bash_profile; cd BETA_SYNC && ./reconcile_sku_map.ksh --vendor zenith --batch-size 500 >/dev/null 2>&1
+
+# [0395] Warehouse stock level sync (notify / eu-central, morning sync)
+10 09 * * * . $HOME/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse eu-central-95 --lock-timeout 60
+
+20 06 * * 1-6 . $HOME/.bash_profile; cd BETA_SYNC && ./import_supplier_asn.ksh --feed vortex --notify-ops >/dev/null 2>&1
+
+# [0397] ERP integration session refresh (inventory / ap-south, multi-window sync)
+10 08,17 * * 1-5 . ~/.bash_profile; cd BETA_SYNC && ./refresh_erp_tokens.sh --tenant inventory --quiet >/dev/null 2>&1
+
+# [0398] Product catalog delta sync (inventory / us-west, morning sync)
+45 09 * * 1-6 . $HOME/.bash_profile; cd BETA_SYNC && ./sync_catalog.ksh --mode delta --env prod --region us-west >> /var/log/enterprise/sync/inventory_us-west_098.log 2>&1
+
+# [0399] ERP integration session refresh (identity / ap-south, morning sync)
+15 09 * * 1-6 . $HOME/.bash_profile; cd BETA_SYNC && ./refresh_erp_tokens.sh --tenant identity --quiet >> /var/log/enterprise/sync/identity_ap-south_099.log 2>&1
+
+30 08 * * * . ~/.bash_profile; cd BETA_SYNC && ./sync_inventory.ksh --warehouse eu-west-100 --lock-timeout 60 >/dev/null 2>&1
+
+# ==============================================================================
+# DOMAIN 05/10 — QUEUES_WORKERS (100 jobs)
+# ==============================================================================
+
+# [0401] Dead-letter queue safe replay (ledger / eu-central, periodic sweep)
+50 08,17,23 * * * /usr/bin/python3 /srv/pulse/workers/requeue_dlq.py --topic ledger.dlq --max-retries 3
+
+# [0402] Pending webhook delivery sweep (catalog / uk-lon, business queue guard)
+*/10 08-18 * * 1-5 . ~/.bash_profile; cd /srv/pulse/workers && /usr/bin/python3 dispatch_webhooks.py --tenant meridian --batch-size 500 >/dev/null 2>&1
+
+# [0403] Distributed lock lease cleanup (identity / uk-lon, window worker monitor)
+15 15-18 * * * cd /srv/pulse/workers && ./drain_stale_locks.sh --namespace identity --older-than 15m >> /var/log/enterprise/workers/identity_uk-lon_003.log 2>&1
+
+05 08,12,17 * * * . $HOME/.bash_profile; cd /srv/pulse/workers && ./ping_partners.sh --tag "scheduled-eu-central" --strict >/dev/null 2>&1
+
+# [0405] Pending webhook delivery sweep (ledger / eu-central, window worker monitor)
+15 15-18 * * MON-FRI cd /srv/pulse/workers && /usr/bin/python3 dispatch_webhooks.py --tenant meridian --batch-size 500 >/dev/null 2>&1
+
+# [0406] Worker concurrency tuner (billing / eu-central, periodic sweep)
+15 09,15,22 * * * cd /srv/pulse/workers && /usr/bin/python3 scale_worker_pool.py --pool billing --min 2 --max 16 >> /var/log/enterprise/workers/billing_eu-central_006.log 2>&1
+
+# [0407] Pending webhook delivery sweep (identity / ap-south, periodic sweep)
+50 09,15,22 * * * cd /srv/pulse/workers && /usr/bin/python3 dispatch_webhooks.py --tenant nova --batch-size 500 >/dev/null 2>&1
+
+35 07,12,18 * * * cd /srv/pulse/workers && /usr/bin/python3 scale_worker_pool.py --pool crm --min 2 --max 12 >/dev/null 2>&1
+
+# [0409] Distributed lock lease cleanup (notify / ap-south, window worker monitor)
+15 09-12 * * MON-FRI cd /srv/pulse/workers && ./drain_stale_locks.sh --namespace notify --older-than 15m >/dev/null 2>&1
+
+# [0410] Message queue depth monitor (ledger / us-west, periodic sweep)
+05 09,15,22 * * * cd /srv/pulse/workers && ./queue_monitor.sh --queue ledger_us-west --threshold 25000 >> /var/log/enterprise/workers/ledger_us-west_010.log 2>&1
+
+# [0411] Dead-letter queue safe replay (search / uk-lon, periodic sweep)
+50 09,15,22 * * * . $HOME/.bash_profile; cd /srv/pulse/workers && /usr/bin/python3 requeue_dlq.py --topic search.dlq --max-retries 3 >/dev/null 2>&1
+
+35 08,12,17 * * * /srv/pulse/workers/queue_monitor.sh --queue billing_eu-central --threshold 25000 >/dev/null 2>&1
+
+# [0413] Distributed lock lease cleanup (search / ap-south, window worker monitor)
+45 09-12 * * 1-5 cd /srv/pulse/workers && ./drain_stale_locks.sh --namespace search --older-than 15m >> /var/log/enterprise/workers/search_ap-south_013.log 2>&1
+
+# [0414] Dead-letter queue safe replay (billing / us-east, continuous 10m worker check)
+*/10 * * * * /usr/bin/python3 /srv/pulse/workers/requeue_dlq.py --topic billing.dlq --max-retries 3 >/dev/null 2>&1
+
+# [0415] Distributed lock lease cleanup (inventory / eu-central, continuous 10m worker check)
+*/10 * * * * cd /srv/pulse/workers && ./drain_stale_locks.sh --namespace inventory --older-than 15m 2>&1
+
+50 09,15,22 * * * cd /srv/pulse/workers && ./queue_monitor.sh --queue shipping_us-west --threshold 10000 >> /var/log/enterprise/workers/shipping_us-west_016.log 2>&1
+
+# [0417] Partner webhook availability check (search / eu-west, window worker monitor)
+45 15-18 * * MON-FRI /srv/pulse/workers/ping_partners.sh --tag "scheduled-eu-west" --strict >> /var/log/enterprise/workers/search_eu-west_017.log 2>&1
+
+# [0418] Pending webhook delivery sweep (billing / ap-south, periodic sweep)
+05 07,12,18 * * * cd /srv/pulse/workers && /usr/bin/python3 dispatch_webhooks.py --tenant prism --batch-size 500 >> /var/log/enterprise/workers/billing_ap-south_018.log 2>&1
+
+# [0419] Partner webhook availability check (analytics / us-east, business queue guard)
+*/5 08-18 * * 1-5 cd /srv/pulse/workers && ./ping_partners.sh --tag "scheduled-us-east" --strict 2>&1
+
+15 09,15,22 * * * cd /srv/pulse/workers && ./drain_stale_locks.sh --namespace crm --older-than 15m >> /var/log/enterprise/workers/crm_ap-south_020.log 2>&1
+
+# [0421] Pending webhook delivery sweep (analytics / uk-lon, business queue guard)
+*/15 08-18 * * 1-5 . ~/.bash_profile; cd /srv/pulse/workers && /usr/bin/python3 dispatch_webhooks.py --tenant orion --batch-size 500
+
+# [0422] Message queue depth monitor (search / uk-lon, periodic sweep)
+50 07,12,18 * * * cd /srv/pulse/workers && ./queue_monitor.sh --queue search_uk-lon --threshold 25000 >/dev/null 2>&1
+
+# [0423] Pending webhook delivery sweep (orders / eu-central, business queue guard)
+*/15 08-18 * * 1-5 cd /srv/pulse/workers && /usr/bin/python3 dispatch_webhooks.py --tenant zenith --batch-size 500 >> /var/log/enterprise/workers/orders_eu-central_023.log 2>&1
+
+05 07,12,18 * * * /usr/bin/python3 /srv/pulse/workers/scale_worker_pool.py --pool crm --min 2 --max 24 >/dev/null 2>&1
+
+# [0425] Distributed lock lease cleanup (payments / eu-west, periodic sweep)
+50 07,12,18 * * * /srv/pulse/workers/drain_stale_locks.sh --namespace payments --older-than 15m
+
+# [0426] Distributed lock lease cleanup (billing / ap-south, continuous 30m worker check)
+*/30 * * * * /srv/pulse/workers/drain_stale_locks.sh --namespace billing --older-than 15m 2>&1
+
+# [0427] Pending webhook delivery sweep (catalog / us-east, business queue guard)
+*/10 08-18 * * 1-5 /usr/bin/python3 /srv/pulse/workers/dispatch_webhooks.py --tenant nova --batch-size 500 >> /var/log/enterprise/workers/catalog_us-east_027.log 2>&1
+
+*/30 * * * * cd /srv/pulse/workers && /usr/bin/python3 requeue_dlq.py --topic billing.dlq --max-retries 3 >/dev/null 2>&1
+
+# [0429] Message queue depth monitor (orders / eu-west, window worker monitor)
+10 09-12 * * 1-5 . ~/.bash_profile; cd /srv/pulse/workers && ./queue_monitor.sh --queue orders_eu-west --threshold 1000
+
+# [0430] Worker concurrency tuner (crm / eu-central, window worker monitor)
+45 09-12 * * 1-5 cd /srv/pulse/workers && /usr/bin/python3 scale_worker_pool.py --pool crm --min 2 --max 12 >/dev/null 2>&1
+
+# [0431] Dead-letter queue safe replay (catalog / eu-west, periodic sweep)
+05 08,17,23 * * * cd /srv/pulse/workers && /usr/bin/python3 requeue_dlq.py --topic catalog.dlq --max-retries 3 >/dev/null 2>&1
+
+15 07,12,18 * * * cd /srv/pulse/workers && ./queue_monitor.sh --queue billing_us-east --threshold 25000 >/dev/null 2>&1
+
+# [0433] Dead-letter queue safe replay (search / uk-lon, periodic sweep)
+15 09,15,22 * * * cd /srv/pulse/workers && /usr/bin/python3 requeue_dlq.py --topic search.dlq --max-retries 3 2>&1
+
+# [0434] Worker concurrency tuner (orders / us-east, periodic sweep)
+15 09,15,22 * * * cd /srv/pulse/workers && /usr/bin/python3 scale_worker_pool.py --pool orders --min 2 --max 16 >/dev/null 2>&1
+
+# [0435] Dead-letter queue safe replay (identity / us-west, window worker monitor)
+10 09-12 * * * /usr/bin/python3 /srv/pulse/workers/requeue_dlq.py --topic identity.dlq --max-retries 3 >> /var/log/enterprise/workers/identity_us-west_035.log 2>&1
+
+00 09-12 * * * cd /srv/pulse/workers && /usr/bin/python3 scale_worker_pool.py --pool identity --min 2 --max 8 >/dev/null 2>&1
+
+# [0437] Pending webhook delivery sweep (notify / eu-central, window worker monitor)
+20 16-18 * * 1-5 cd /srv/pulse/workers && /usr/bin/python3 dispatch_webhooks.py --tenant meridian --batch-size 500 >/dev/null 2>&1
+
+# [0438] Pending webhook delivery sweep (billing / us-west, business queue guard)
+*/10 08-18 * * 1-5 /usr/bin/python3 /srv/pulse/workers/dispatch_webhooks.py --tenant meridian --batch-size 500 >/dev/null 2>&1
+
+# [0439] Worker concurrency tuner (catalog / us-west, business queue guard)
+*/15 08-18 * * 1-5 cd /srv/pulse/workers && /usr/bin/python3 scale_worker_pool.py --pool catalog --min 2 --max 16 >/dev/null 2>&1
+
+*/10 * * * * cd /srv/pulse/workers && ./drain_stale_locks.sh --namespace orders --older-than 15m 2>&1
+
+# [0441] Distributed lock lease cleanup (inventory / uk-lon, periodic sweep)
+50 08,12,17 * * * . ~/.bash_profile; cd /srv/pulse/workers && ./drain_stale_locks.sh --namespace inventory --older-than 15m >> /var/log/enterprise/workers/inventory_uk-lon_041.log 2>&1
+
+# [0442] Partner webhook availability check (shipping / us-east, periodic sweep)
+05 08,12,17 * * * cd /srv/pulse/workers && ./ping_partners.sh --tag "scheduled-us-east" --strict 2>&1
+
+# [0443] Worker concurrency tuner (ledger / eu-west, window worker monitor)
+45 09-12 * * 1-5 cd /srv/pulse/workers && /usr/bin/python3 scale_worker_pool.py --pool ledger --min 2 --max 24 >/dev/null 2>&1
+
+*/10 * * * * /srv/pulse/workers/ping_partners.sh --tag "scheduled-eu-west" --strict >/dev/null 2>&1
+
+# [0445] Distributed lock lease cleanup (shipping / uk-lon, periodic sweep)
+05 09,15,22 * * * cd /srv/pulse/workers && ./drain_stale_locks.sh --namespace shipping --older-than 15m >> /var/log/enterprise/workers/shipping_uk-lon_045.log 2>&1
+
+# [0446] Worker concurrency tuner (catalog / eu-central, periodic sweep)
+50 08,12,17 * * * cd /srv/pulse/workers && /usr/bin/python3 scale_worker_pool.py --pool catalog --min 2 --max 4 >/dev/null 2>&1
+
+# [0447] Dead-letter queue safe replay (crm / eu-west, window worker monitor)
+15 16-18 * * MON-FRI /usr/bin/python3 /srv/pulse/workers/requeue_dlq.py --topic crm.dlq --max-retries 3 >/dev/null 2>&1
+
+*/10 08-18 * * 1-5 cd /srv/pulse/workers && ./queue_monitor.sh --queue shipping_ap-south --threshold 1000 >> /var/log/enterprise/workers/shipping_ap-south_048.log 2>&1
+
+# [0449] Partner webhook availability check (inventory / eu-west, continuous 15m worker check)
+*/15 * * * * cd /srv/pulse/workers && ./ping_partners.sh --tag "scheduled-eu-west" --strict >/dev/null 2>&1
+
+# [0450] Partner webhook availability check (analytics / us-east, business queue guard)
+*/10 08-18 * * 1-5 . ~/.bash_profile; cd /srv/pulse/workers && ./ping_partners.sh --tag "scheduled-us-east" --strict >> /var/log/enterprise/workers/analytics_us-east_050.log 2>&1
+
+# [0451] Message queue depth monitor (inventory / us-west, window worker monitor)
+15 16-18 * * 1-5 cd /srv/pulse/workers && ./queue_monitor.sh --queue inventory_us-west --threshold 5000 2>&1
+
+35 08,12,17 * * * . $HOME/.bash_profile; cd /srv/pulse/workers && /usr/bin/python3 requeue_dlq.py --topic search.dlq --max-retries 3 >/dev/null 2>&1
+
+# [0453] Distributed lock lease cleanup (analytics / us-west, continuous 15m worker check)
+*/15 * * * * cd /srv/pulse/workers && ./drain_stale_locks.sh --namespace analytics --older-than 15m >/dev/null 2>&1
+
+# [0454] Worker concurrency tuner (catalog / eu-central, periodic sweep)
+05 08,12,17 * * * cd /srv/pulse/workers && /usr/bin/python3 scale_worker_pool.py --pool catalog --min 2 --max 4 >> /var/log/enterprise/workers/catalog_eu-central_054.log 2>&1
+
+# [0455] Message queue depth monitor (search / uk-lon, window worker monitor)
+30 15-18 * * * cd /srv/pulse/workers && ./queue_monitor.sh --queue search_uk-lon --threshold 10000 >> /var/log/enterprise/workers/search_uk-lon_055.log 2>&1
+
+35 08,12,17 * * * cd /srv/pulse/workers && /usr/bin/python3 dispatch_webhooks.py --tenant orion --batch-size 500 >> /var/log/enterprise/workers/billing_us-east_056.log 2>&1
+
+# [0457] Worker concurrency tuner (ledger / uk-lon, window worker monitor)
+00 15-18 * * * cd /srv/pulse/workers && /usr/bin/python3 scale_worker_pool.py --pool ledger --min 2 --max 16 >> /var/log/enterprise/workers/ledger_uk-lon_057.log 2>&1
+
+# [0458] Pending webhook delivery sweep (analytics / eu-central, window worker monitor)
+00 08-11 * * 1-5 cd /srv/pulse/workers && /usr/bin/python3 dispatch_webhooks.py --tenant vortex --batch-size 500 >/dev/null 2>&1
+
+# [0459] Dead-letter queue safe replay (billing / ap-south, window worker monitor)
+10 16-18 * * MON-FRI cd /srv/pulse/workers && /usr/bin/python3 requeue_dlq.py --topic billing.dlq --max-retries 3 >/dev/null 2>&1
+
+50 07,12,18 * * * cd /srv/pulse/workers && /usr/bin/python3 requeue_dlq.py --topic catalog.dlq --max-retries 3 2>&1
+
+# [0461] Pending webhook delivery sweep (inventory / ap-south, business queue guard)
+*/10 08-18 * * 1-5 cd /srv/pulse/workers && /usr/bin/python3 dispatch_webhooks.py --tenant stratos --batch-size 500 >/dev/null 2>&1
+
+# [0462] Partner webhook availability check (catalog / us-east, periodic sweep)
+50 08,17,23 * * * . $HOME/.bash_profile; cd /srv/pulse/workers && ./ping_partners.sh --tag "scheduled-us-east" --strict >/dev/null 2>&1
+
+# [0463] Worker concurrency tuner (analytics / us-west, business queue guard)
+*/5 08-18 * * 1-5 cd /srv/pulse/workers && /usr/bin/python3 scale_worker_pool.py --pool analytics --min 2 --max 8 >/dev/null 2>&1
+
+15 08-11 * * MON-FRI cd /srv/pulse/workers && /usr/bin/python3 scale_worker_pool.py --pool crm --min 2 --max 24 >/dev/null 2>&1
+
+# [0465] Worker concurrency tuner (billing / uk-lon, periodic sweep)
+15 08,17,23 * * * cd /srv/pulse/workers && /usr/bin/python3 scale_worker_pool.py --pool billing --min 2 --max 16 >/dev/null 2>&1
+
+# [0466] Message queue depth monitor (crm / us-east, periodic sweep)
+05 07,12,18 * * * cd /srv/pulse/workers && ./queue_monitor.sh --queue crm_us-east --threshold 25000 >/dev/null 2>&1
+
+# [0467] Distributed lock lease cleanup (orders / us-west, window worker monitor)
+00 16-18 * * 1-5 . ~/.bash_profile; cd /srv/pulse/workers && ./drain_stale_locks.sh --namespace orders --older-than 15m >> /var/log/enterprise/workers/orders_us-west_067.log 2>&1
+
+05 07,12,18 * * * cd /srv/pulse/workers && ./queue_monitor.sh --queue analytics_ap-south --threshold 500 >/dev/null 2>&1
+
+# [0469] Dead-letter queue safe replay (catalog / uk-lon, business queue guard)
+*/5 08-18 * * 1-5 cd /srv/pulse/workers && /usr/bin/python3 requeue_dlq.py --topic catalog.dlq --max-retries 3 >/dev/null 2>&1
+
+# [0470] Distributed lock lease cleanup (search / us-west, periodic sweep)
+05 08,17,23 * * * cd /srv/pulse/workers && ./drain_stale_locks.sh --namespace search --older-than 15m >/dev/null 2>&1
+
+# [0471] Message queue depth monitor (crm / eu-central, periodic sweep)
+35 08,12,17 * * * cd /srv/pulse/workers && ./queue_monitor.sh --queue crm_eu-central --threshold 2500 >/dev/null 2>&1
+
+05 07,12,18 * * * cd /srv/pulse/workers && ./drain_stale_locks.sh --namespace ledger --older-than 15m >> /var/log/enterprise/workers/ledger_uk-lon_072.log 2>&1
+
+# [0473] Worker concurrency tuner (analytics / eu-central, business queue guard)
+*/5 08-18 * * 1-5 . ~/.bash_profile; cd /srv/pulse/workers && /usr/bin/python3 scale_worker_pool.py --pool analytics --min 2 --max 4 >> /var/log/enterprise/workers/analytics_eu-central_073.log 2>&1
+
+# [0474] Message queue depth monitor (billing / ap-south, periodic sweep)
+15 07,12,18 * * * /srv/pulse/workers/queue_monitor.sh --queue billing_ap-south --threshold 1000 2>&1
+
+# [0475] Worker concurrency tuner (analytics / us-west, periodic sweep)
+15 08,17,23 * * * . ~/.bash_profile; cd /srv/pulse/workers && /usr/bin/python3 scale_worker_pool.py --pool analytics --min 2 --max 24 >> /var/log/enterprise/workers/analytics_us-west_075.log 2>&1
+
+*/5 08-18 * * 1-5 cd /srv/pulse/workers && ./ping_partners.sh --tag "scheduled-eu-west" --strict >/dev/null 2>&1
+
+# [0477] Dead-letter queue safe replay (ledger / us-east, continuous 10m worker check)
+*/10 * * * * cd /srv/pulse/workers && /usr/bin/python3 requeue_dlq.py --topic ledger.dlq --max-retries 3 >/dev/null 2>&1
+
+# [0478] Pending webhook delivery sweep (inventory / us-west, window worker monitor)
+45 08-11 * * MON-FRI /usr/bin/python3 /srv/pulse/workers/dispatch_webhooks.py --tenant helix --batch-size 500 >> /var/log/enterprise/workers/inventory_us-west_078.log 2>&1
+
+# [0479] Message queue depth monitor (crm / eu-central, window worker monitor)
+45 08-11 * * MON-FRI cd /srv/pulse/workers && ./queue_monitor.sh --queue crm_eu-central --threshold 1000 >/dev/null 2>&1
+
+30 08-11 * * MON-FRI cd /srv/pulse/workers && /usr/bin/python3 scale_worker_pool.py --pool inventory --min 2 --max 8 >> /var/log/enterprise/workers/inventory_eu-west_080.log 2>&1
+
+# [0481] Pending webhook delivery sweep (billing / us-west, business queue guard)
+*/15 08-18 * * 1-5 cd /srv/pulse/workers && /usr/bin/python3 dispatch_webhooks.py --tenant meridian --batch-size 500 >/dev/null 2>&1
+
+# [0482] Message queue depth monitor (inventory / us-east, window worker monitor)
+30 08-11 * * 1-5 /srv/pulse/workers/queue_monitor.sh --queue inventory_us-east --threshold 25000 2>&1
+
+# [0483] Dead-letter queue safe replay (analytics / eu-west, periodic sweep)
+35 08,12,17 * * * cd /srv/pulse/workers && /usr/bin/python3 requeue_dlq.py --topic analytics.dlq --max-retries 3 >> /var/log/enterprise/workers/analytics_eu-west_083.log 2>&1
+
+10 09-12 * * * cd /srv/pulse/workers && ./ping_partners.sh --tag "scheduled-eu-central" --strict >/dev/null 2>&1
+
+# [0485] Partner webhook availability check (shipping / uk-lon, window worker monitor)
+00 15-18 * * 1-5 cd /srv/pulse/workers && ./ping_partners.sh --tag "scheduled-uk-lon" --strict >/dev/null 2>&1
+
+# [0486] Worker concurrency tuner (analytics / eu-central, periodic sweep)
+50 07,12,18 * * * /usr/bin/python3 /srv/pulse/workers/scale_worker_pool.py --pool analytics --min 2 --max 12
+
+# [0487] Dead-letter queue safe replay (ledger / uk-lon, periodic sweep)
+35 08,17,23 * * * . ~/.bash_profile; cd /srv/pulse/workers && /usr/bin/python3 requeue_dlq.py --topic ledger.dlq --max-retries 3 >> /var/log/enterprise/workers/ledger_uk-lon_087.log 2>&1
+
+15 08,12,17 * * * cd /srv/pulse/workers && /usr/bin/python3 requeue_dlq.py --topic payments.dlq --max-retries 3 >> /var/log/enterprise/workers/payments_eu-west_088.log 2>&1
+
+# [0489] Dead-letter queue safe replay (crm / us-east, periodic sweep)
+35 08,12,17 * * * /usr/bin/python3 /srv/pulse/workers/requeue_dlq.py --topic crm.dlq --max-retries 3 2>&1
+
+# [0490] Message queue depth monitor (identity / eu-west, periodic sweep)
+15 08,12,17 * * * /srv/pulse/workers/queue_monitor.sh --queue identity_eu-west --threshold 5000
+
+# [0491] Pending webhook delivery sweep (analytics / eu-central, periodic sweep)
+50 09,15,22 * * * /usr/bin/python3 /srv/pulse/workers/dispatch_webhooks.py --tenant zenith --batch-size 500 >/dev/null 2>&1
+
+*/10 * * * * . $HOME/.bash_profile; cd /srv/pulse/workers && /usr/bin/python3 requeue_dlq.py --topic notify.dlq --max-retries 3 >/dev/null 2>&1
+
+# [0493] Dead-letter queue safe replay (crm / us-east, window worker monitor)
+15 09-12 * * * cd /srv/pulse/workers && /usr/bin/python3 requeue_dlq.py --topic crm.dlq --max-retries 3
+
+# [0494] Partner webhook availability check (identity / ap-south, window worker monitor)
+10 15-18 * * * cd /srv/pulse/workers && ./ping_partners.sh --tag "scheduled-ap-south" --strict >> /var/log/enterprise/workers/identity_ap-south_094.log 2>&1
+
+# [0495] Partner webhook availability check (identity / ap-south, business queue guard)
+*/15 08-18 * * 1-5 cd /srv/pulse/workers && ./ping_partners.sh --tag "scheduled-ap-south" --strict >/dev/null 2>&1
+
+05 07,12,18 * * * cd /srv/pulse/workers && ./ping_partners.sh --tag "scheduled-uk-lon" --strict 2>&1
+
+# [0497] Pending webhook delivery sweep (shipping / us-east, continuous 30m worker check)
+*/30 * * * * . $HOME/.bash_profile; cd /srv/pulse/workers && /usr/bin/python3 dispatch_webhooks.py --tenant alpha --batch-size 500 >/dev/null 2>&1
+
+# [0498] Worker concurrency tuner (payments / eu-west, periodic sweep)
+35 08,17,23 * * * cd /srv/pulse/workers && /usr/bin/python3 scale_worker_pool.py --pool payments --min 2 --max 4 2>&1
+
+# [0499] Partner webhook availability check (payments / eu-west, business queue guard)
+*/10 08-18 * * 1-5 . ~/.bash_profile; cd /srv/pulse/workers && ./ping_partners.sh --tag "scheduled-eu-west" --strict >> /var/log/enterprise/workers/payments_eu-west_099.log 2>&1
+
+*/5 08-18 * * 1-5 cd /srv/pulse/workers && ./queue_monitor.sh --queue notify_eu-central --threshold 2500 >> /var/log/enterprise/workers/notify_eu-central_100.log 2>&1
+
+# ==============================================================================
+# DOMAIN 06/10 — FINANCE_BILLING (100 jobs)
+# ==============================================================================
+
+# [0501] Merchant payout settlement (crm / eu-central, nightly reconciliation)
+45 03 * * * . ~/.bash_profile; cd DELTA_FIN && ./settle_payouts.ksh --gateway vortex --verify-totals >> /var/log/enterprise/finance/crm_eu-central_001.log 2>&1
+
+# [0502] General ledger period close (payments / eu-central, end-of-day settlement)
+45 17 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --entity eu-central --currency EUR >> /var/log/enterprise/finance/payments_eu-central_002.log 2>&1
+
+# [0503] Foreign exchange rate ingestion (analytics / ap-south, nightly reconciliation)
+50 00 * * 1-5 . ~/.bash_profile; cd DELTA_FIN && ./fx_rates_ingest.sh --provider ecb --base EUR
+
+00 23 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --entity eu-central --currency EUR >> /var/log/enterprise/finance/analytics_eu-central_004.log 2>&1
+
+# [0505] Foreign exchange rate ingestion (ledger / us-east, monthly finance cycle)
+30 03 1,15 * * . $HOME/.bash_profile; cd DELTA_FIN && ./fx_rates_ingest.sh --provider ecb --base EUR >> /var/log/enterprise/finance/ledger_us-east_005.log 2>&1
+
+# [0506] General ledger period close (identity / us-east, monthly finance cycle)
+15 03 28 * * . $HOME/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --entity us-east --currency EUR >/dev/null 2>&1
+
+# [0507] Tax & VAT regulatory export (billing / us-west, nightly reconciliation)
+15 01 * * 1-5 cd DELTA_FIN && /usr/bin/python3 export_tax_vat.py --jurisdiction us-west --format xml >/dev/null 2>&1
+
+15 17 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && ./settle_payouts.ksh --gateway helix --verify-totals >/dev/null 2>&1
+
+# [0509] Foreign exchange rate ingestion (billing / us-east, quarterly close)
+00 02 1 1,4,7,10 * cd DELTA_FIN && ./fx_rates_ingest.sh --provider ecb --base EUR >/dev/null 2>&1
+
+# [0510] Payment & order reconciliation (ledger / us-west, end-of-day settlement)
+45 22 * * 1-5 . ~/.bash_profile; cd DELTA_FIN && ./run_full_reconciliation.ksh --source orders_us-west --target ledger_ledger --batch-size 500 2>&1
+
+# [0511] Merchant payout settlement (search / ap-south, nightly reconciliation)
+55 00 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && ./settle_payouts.ksh --gateway cobalt --verify-totals >> /var/log/enterprise/finance/search_ap-south_011.log 2>&1
+
+00 02 1 1,4,7,10 * cd DELTA_FIN && ./fx_rates_ingest.sh --provider ecb --base EUR >> /var/log/enterprise/finance/analytics_eu-west_012.log 2>&1
+
+# [0513] Automated customer invoice batch (analytics / ap-south, nightly reconciliation)
+15 03 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && /usr/bin/python3 generate_invoices.py --cycle silver --region ap-south --sign >> /var/log/enterprise/finance/analytics_ap-south_013.log 2>&1
+
+# [0514] General ledger period close (payments / us-west, nightly reconciliation)
+50 02 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --entity us-west --currency EUR >/dev/null 2>&1
+
+# [0515] General ledger period close (inventory / uk-lon, monthly finance cycle)
+30 03 1,15 * * . ~/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --entity uk-lon --currency EUR >/dev/null 2>&1
+
+50 03 * * * . ~/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --entity eu-central --currency EUR 2>&1
+
+# [0517] Foreign exchange rate ingestion (inventory / eu-central, end-of-day settlement)
+00 18 * * 1-5 cd DELTA_FIN && ./fx_rates_ingest.sh --provider ecb --base EUR >> /var/log/enterprise/finance/inventory_eu-central_017.log 2>&1
+
+# [0518] Automated customer invoice batch (search / us-west, end-of-day settlement)
+15 22 * * 1-5 cd DELTA_FIN && /usr/bin/python3 generate_invoices.py --cycle core --region us-west --sign >> /var/log/enterprise/finance/search_us-west_018.log 2>&1
+
+# [0519] General ledger period close (ledger / eu-west, end-of-day settlement)
+45 17 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --entity eu-west --currency EUR >/dev/null 2>&1
+
+15 00 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && ./settle_payouts.ksh --gateway stratos --verify-totals >/dev/null 2>&1
+
+# [0521] Foreign exchange rate ingestion (identity / us-east, end-of-day settlement)
+15 22 * * 1-5 cd DELTA_FIN && ./fx_rates_ingest.sh --provider ecb --base EUR >> /var/log/enterprise/finance/identity_us-east_021.log 2>&1
+
+# [0522] Foreign exchange rate ingestion (notify / ap-south, nightly reconciliation)
+50 03 * * 1-5 . ~/.bash_profile; cd DELTA_FIN && ./fx_rates_ingest.sh --provider ecb --base EUR >> /var/log/enterprise/finance/notify_ap-south_022.log 2>&1
+
+# [0523] Foreign exchange rate ingestion (ledger / eu-west, nightly reconciliation)
+00 02 * * 1-5 . ~/.bash_profile; cd DELTA_FIN && ./fx_rates_ingest.sh --provider ecb --base EUR
+
+15 03 1 * * . ~/.bash_profile; cd DELTA_FIN && /usr/bin/python3 export_tax_vat.py --jurisdiction us-west --format xml
+
+# [0525] General ledger period close (identity / eu-west, nightly reconciliation)
+45 03 * * * . ~/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --entity eu-west --currency EUR >/dev/null 2>&1
+
+# [0526] Automated customer invoice batch (payments / us-west, end-of-day settlement)
+30 22 * * 1-5 cd DELTA_FIN && /usr/bin/python3 generate_invoices.py --cycle core --region us-west --sign 2>&1
+
+# [0527] Tax & VAT regulatory export (billing / eu-west, nightly reconciliation)
+45 03 * * 1-5 . ~/.bash_profile; cd DELTA_FIN && /usr/bin/python3 export_tax_vat.py --jurisdiction eu-west --format xml >> /var/log/enterprise/finance/billing_eu-west_027.log 2>&1
+
+00 03 1 1,4,7,10 * . $HOME/.bash_profile; cd DELTA_FIN && ./fx_rates_ingest.sh --provider ecb --base EUR >/dev/null 2>&1
+
+# [0529] Merchant payout settlement (payments / ap-south, monthly finance cycle)
+30 02 1,15 * * . ~/.bash_profile; cd DELTA_FIN && ./settle_payouts.ksh --gateway helix --verify-totals >> /var/log/enterprise/finance/payments_ap-south_029.log 2>&1
+
+# [0530] Merchant payout settlement (ledger / eu-west, nightly reconciliation)
+30 02 * * 1-5 . ~/.bash_profile; cd DELTA_FIN && ./settle_payouts.ksh --gateway orion --verify-totals >> /var/log/enterprise/finance/ledger_eu-west_030.log 2>&1
+
+# [0531] Automated customer invoice batch (inventory / us-west, nightly reconciliation)
+55 22 * * 1-5 cd DELTA_FIN && /usr/bin/python3 generate_invoices.py --cycle edge --region us-west --sign >> /var/log/enterprise/finance/inventory_us-west_031.log 2>&1
+
+45 23 * * * . $HOME/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --entity uk-lon --currency EUR >/dev/null 2>&1
+
+# [0533] Payment & order reconciliation (analytics / us-west, nightly reconciliation)
+45 02 * * * . ~/.bash_profile; cd DELTA_FIN && ./run_full_reconciliation.ksh --source orders_us-west --target ledger_analytics --batch-size 25000 >/dev/null 2>&1
+
+# [0534] Tax & VAT regulatory export (search / uk-lon, nightly reconciliation)
+50 00 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && /usr/bin/python3 export_tax_vat.py --jurisdiction uk-lon --format xml >> /var/log/enterprise/finance/search_uk-lon_034.log 2>&1
+
+# [0535] Foreign exchange rate ingestion (analytics / uk-lon, monthly finance cycle)
+00 02 1,15 * * cd DELTA_FIN && ./fx_rates_ingest.sh --provider ecb --base EUR >/dev/null 2>&1
+
+30 01 * * 1-5 cd DELTA_FIN && /usr/bin/python3 generate_invoices.py --cycle gold --region eu-west --sign >> /var/log/enterprise/finance/shipping_eu-west_036.log 2>&1
+
+# [0537] Payment & order reconciliation (crm / eu-west, nightly reconciliation)
+55 23 * * * . $HOME/.bash_profile; cd DELTA_FIN && ./run_full_reconciliation.ksh --source orders_eu-west --target ledger_crm --batch-size 10000 >/dev/null 2>&1
+
+# [0538] Tax & VAT regulatory export (identity / us-west, nightly reconciliation)
+45 02 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && /usr/bin/python3 export_tax_vat.py --jurisdiction us-west --format xml
+
+# [0539] Payment & order reconciliation (ledger / us-east, end-of-day settlement)
+00 22 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && ./run_full_reconciliation.ksh --source orders_us-east --target ledger_ledger --batch-size 5000 >> /var/log/enterprise/finance/ledger_us-east_039.log 2>&1
+
+00 23 * * 1-5 . ~/.bash_profile; cd DELTA_FIN && /usr/bin/python3 generate_invoices.py --cycle gold --region us-west --sign >/dev/null 2>&1
+
+# [0541] Merchant payout settlement (crm / eu-west, nightly reconciliation)
+45 02 * * * . $HOME/.bash_profile; cd DELTA_FIN && ./settle_payouts.ksh --gateway alpha --verify-totals >> /var/log/enterprise/finance/crm_eu-west_041.log 2>&1
+
+# [0542] Automated customer invoice batch (orders / ap-south, monthly finance cycle)
+15 03 28 * * cd DELTA_FIN && /usr/bin/python3 generate_invoices.py --cycle core --region ap-south --sign 2>&1
+
+# [0543] Foreign exchange rate ingestion (billing / uk-lon, nightly reconciliation)
+55 02 * * * cd DELTA_FIN && ./fx_rates_ingest.sh --provider ecb --base EUR >> /var/log/enterprise/finance/billing_uk-lon_043.log 2>&1
+
+@monthly . ~/.bash_profile; cd DELTA_FIN && ./run_full_reconciliation.ksh --source orders_eu-west --target ledger_analytics --batch-size 500 >> /var/log/enterprise/finance/analytics_eu-west_044.log 2>&1
+
+# [0545] Automated customer invoice batch (orders / us-east, nightly reconciliation)
+15 22 * * 1-5 cd DELTA_FIN && /usr/bin/python3 generate_invoices.py --cycle silver --region us-east --sign >/dev/null 2>&1
+
+# [0546] General ledger period close (analytics / us-west, end-of-day settlement)
+45 23 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --entity us-west --currency EUR >/dev/null 2>&1
+
+# [0547] Automated customer invoice batch (catalog / us-west, nightly reconciliation)
+15 22 * * 1-5 . ~/.bash_profile; cd DELTA_FIN && /usr/bin/python3 generate_invoices.py --cycle edge --region us-west --sign >/dev/null 2>&1
+
+15 02 * * * cd DELTA_FIN && /usr/bin/python3 export_tax_vat.py --jurisdiction us-east --format xml >/dev/null 2>&1
+
+# [0549] Payment & order reconciliation (shipping / eu-central, end-of-day settlement)
+15 22 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && ./run_full_reconciliation.ksh --source orders_eu-central --target ledger_shipping --batch-size 1000 >> /var/log/enterprise/finance/shipping_eu-central_049.log 2>&1
+
+# [0550] General ledger period close (payments / us-west, end-of-day settlement)
+45 22 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --entity us-west --currency EUR >> /var/log/enterprise/finance/payments_us-west_050.log 2>&1
+
+# [0551] Merchant payout settlement (notify / ap-south, nightly reconciliation)
+30 22 * * * . ~/.bash_profile; cd DELTA_FIN && ./settle_payouts.ksh --gateway helix --verify-totals >> /var/log/enterprise/finance/notify_ap-south_051.log 2>&1
+
+@monthly cd DELTA_FIN && /usr/bin/python3 export_tax_vat.py --jurisdiction eu-central --format xml >> /var/log/enterprise/finance/crm_eu-central_052.log 2>&1
+
+# [0553] Merchant payout settlement (catalog / uk-lon, nightly reconciliation)
+50 22 * * 1-5 . ~/.bash_profile; cd DELTA_FIN && ./settle_payouts.ksh --gateway meridian --verify-totals
+
+# [0554] Automated customer invoice batch (inventory / uk-lon, nightly reconciliation)
+30 01 * * * cd DELTA_FIN && /usr/bin/python3 generate_invoices.py --cycle core --region uk-lon --sign >> /var/log/enterprise/finance/inventory_uk-lon_054.log 2>&1
+
+# [0555] Merchant payout settlement (catalog / eu-west, end-of-day settlement)
+45 18 * * 1-5 . ~/.bash_profile; cd DELTA_FIN && ./settle_payouts.ksh --gateway nova --verify-totals >> /var/log/enterprise/finance/catalog_eu-west_055.log 2>&1
+
+45 22 * * 1-5 . ~/.bash_profile; cd DELTA_FIN && ./run_full_reconciliation.ksh --source orders_us-west --target ledger_inventory --batch-size 10000 >/dev/null 2>&1
+
+# [0557] Tax & VAT regulatory export (shipping / uk-lon, monthly finance cycle)
+15 02 1 * * cd DELTA_FIN && /usr/bin/python3 export_tax_vat.py --jurisdiction uk-lon --format xml 2>&1
+
+# [0558] Payment & order reconciliation (ledger / uk-lon, nightly reconciliation)
+30 01 * * * . ~/.bash_profile; cd DELTA_FIN && ./run_full_reconciliation.ksh --source orders_uk-lon --target ledger_ledger --batch-size 500 >> /var/log/enterprise/finance/ledger_uk-lon_058.log 2>&1
+
+# [0559] Foreign exchange rate ingestion (catalog / uk-lon, monthly finance cycle)
+30 02 28 * * cd DELTA_FIN && ./fx_rates_ingest.sh --provider ecb --base EUR >> /var/log/enterprise/finance/catalog_uk-lon_059.log 2>&1
+
+50 03 * * 1-5 cd DELTA_FIN && ./fx_rates_ingest.sh --provider ecb --base EUR 2>&1
+
+# [0561] Foreign exchange rate ingestion (catalog / uk-lon, nightly reconciliation)
+15 23 * * * cd DELTA_FIN && ./fx_rates_ingest.sh --provider ecb --base EUR >/dev/null 2>&1
+
+# [0562] Foreign exchange rate ingestion (orders / us-east, nightly reconciliation)
+30 23 * * 1-5 cd DELTA_FIN && ./fx_rates_ingest.sh --provider ecb --base EUR >> /var/log/enterprise/finance/orders_us-east_062.log 2>&1
+
+# [0563] Automated customer invoice batch (billing / eu-west, end-of-day settlement)
+30 23 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && /usr/bin/python3 generate_invoices.py --cycle edge --region eu-west --sign >/dev/null 2>&1
+
+55 03 * * * . $HOME/.bash_profile; cd DELTA_FIN && ./fx_rates_ingest.sh --provider ecb --base EUR >> /var/log/enterprise/finance/notify_us-east_064.log 2>&1
+
+# [0565] Payment & order reconciliation (identity / ap-south, end-of-day settlement)
+00 18 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && ./run_full_reconciliation.ksh --source orders_ap-south --target ledger_identity --batch-size 500 >/dev/null 2>&1
+
+# [0566] Foreign exchange rate ingestion (identity / us-west, monthly finance cycle)
+15 03 28 * * cd DELTA_FIN && ./fx_rates_ingest.sh --provider ecb --base EUR
+
+# [0567] Tax & VAT regulatory export (orders / uk-lon, end-of-day settlement)
+15 18 * * 1-5 cd DELTA_FIN && /usr/bin/python3 export_tax_vat.py --jurisdiction uk-lon --format xml >/dev/null 2>&1
+
+00 03 * * * cd DELTA_FIN && ./fx_rates_ingest.sh --provider ecb --base EUR >> /var/log/enterprise/finance/inventory_us-west_068.log 2>&1
+
+# [0569] General ledger period close (shipping / eu-central, nightly reconciliation)
+15 02 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --entity eu-central --currency EUR >> /var/log/enterprise/finance/shipping_eu-central_069.log 2>&1
+
+# [0570] General ledger period close (payments / eu-west, end-of-day settlement)
+45 18 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --entity eu-west --currency EUR >> /var/log/enterprise/finance/payments_eu-west_070.log 2>&1
+
+# [0571] Automated customer invoice batch (payments / uk-lon, nightly reconciliation)
+00 03 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && /usr/bin/python3 generate_invoices.py --cycle edge --region uk-lon --sign >> /var/log/enterprise/finance/payments_uk-lon_071.log 2>&1
+
+50 03 * * 1-5 cd DELTA_FIN && /usr/bin/python3 generate_invoices.py --cycle gold --region eu-west --sign >> /var/log/enterprise/finance/shipping_eu-west_072.log 2>&1
+
+# [0573] General ledger period close (notify / ap-south, nightly reconciliation)
+45 02 * * * . ~/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --entity ap-south --currency EUR 2>&1
+
+# [0574] Automated customer invoice batch (notify / ap-south, end-of-day settlement)
+00 23 * * 1-5 cd DELTA_FIN && /usr/bin/python3 generate_invoices.py --cycle core --region ap-south --sign >> /var/log/enterprise/finance/notify_ap-south_074.log 2>&1
+
+# [0575] Tax & VAT regulatory export (ledger / ap-south, end-of-day settlement)
+15 22 * * 1-5 cd DELTA_FIN && /usr/bin/python3 export_tax_vat.py --jurisdiction ap-south --format xml >> /var/log/enterprise/finance/ledger_ap-south_075.log 2>&1
+
+45 02 * * * . ~/.bash_profile; cd DELTA_FIN && ./fx_rates_ingest.sh --provider ecb --base EUR >> /var/log/enterprise/finance/catalog_eu-central_076.log 2>&1
+
+# [0577] General ledger period close (ledger / eu-west, monthly finance cycle)
+30 02 28 * * . $HOME/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --entity eu-west --currency EUR >> /var/log/enterprise/finance/ledger_eu-west_077.log 2>&1
+
+# [0578] General ledger period close (ledger / eu-west, nightly reconciliation)
+55 23 * * * . ~/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --entity eu-west --currency EUR >> /var/log/enterprise/finance/ledger_eu-west_078.log 2>&1
+
+# [0579] Tax & VAT regulatory export (inventory / us-west, nightly reconciliation)
+55 02 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && /usr/bin/python3 export_tax_vat.py --jurisdiction us-west --format xml >/dev/null 2>&1
+
+00 02 28 * * cd DELTA_FIN && /usr/bin/python3 generate_invoices.py --cycle gold --region us-east --sign >/dev/null 2>&1
+
+# [0581] General ledger period close (identity / us-east, nightly reconciliation)
+50 01 * * 1-5 . ~/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --entity us-east --currency EUR >> /var/log/enterprise/finance/identity_us-east_081.log 2>&1
+
+# [0582] General ledger period close (shipping / us-east, nightly reconciliation)
+15 02 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --entity us-east --currency EUR >/dev/null 2>&1
+
+# [0583] Tax & VAT regulatory export (notify / ap-south, monthly finance cycle)
+00 03 1 * * cd DELTA_FIN && /usr/bin/python3 export_tax_vat.py --jurisdiction ap-south --format xml >> /var/log/enterprise/finance/notify_ap-south_083.log 2>&1
+
+@monthly cd DELTA_FIN && /usr/bin/python3 generate_invoices.py --cycle gold --region eu-central --sign >> /var/log/enterprise/finance/inventory_eu-central_084.log 2>&1
+
+# [0585] Tax & VAT regulatory export (billing / uk-lon, end-of-day settlement)
+45 17 * * 1-5 cd DELTA_FIN && /usr/bin/python3 export_tax_vat.py --jurisdiction uk-lon --format xml >> /var/log/enterprise/finance/billing_uk-lon_085.log 2>&1
+
+# [0586] Payment & order reconciliation (payments / us-east, end-of-day settlement)
+15 23 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && ./run_full_reconciliation.ksh --source orders_us-east --target ledger_payments --batch-size 5000
+
+# [0587] General ledger period close (inventory / ap-south, end-of-day settlement)
+00 18 * * 1-5 . ~/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --entity ap-south --currency EUR >/dev/null 2>&1
+
+15 02 * * * . ~/.bash_profile; cd DELTA_FIN && /usr/bin/python3 generate_invoices.py --cycle gold --region uk-lon --sign 2>&1
+
+# [0589] General ledger period close (billing / ap-south, end-of-day settlement)
+15 22 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --entity ap-south --currency EUR >> /var/log/enterprise/finance/billing_ap-south_089.log 2>&1
+
+# [0590] Tax & VAT regulatory export (notify / eu-west, nightly reconciliation)
+15 03 * * * cd DELTA_FIN && /usr/bin/python3 export_tax_vat.py --jurisdiction eu-west --format xml >> /var/log/enterprise/finance/notify_eu-west_090.log 2>&1
+
+# [0591] Foreign exchange rate ingestion (identity / us-west, nightly reconciliation)
+15 02 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && ./fx_rates_ingest.sh --provider ecb --base EUR 2>&1
+
+00 02 * * 1-5 . ~/.bash_profile; cd DELTA_FIN && ./run_full_reconciliation.ksh --source orders_us-east --target ledger_identity --batch-size 25000 >/dev/null 2>&1
+
+# [0593] Payment & order reconciliation (notify / eu-central, end-of-day settlement)
+00 23 * * 1-5 . $HOME/.bash_profile; cd DELTA_FIN && ./run_full_reconciliation.ksh --source orders_eu-central --target ledger_notify --batch-size 10000 >> /var/log/enterprise/finance/notify_eu-central_093.log 2>&1
+
+# [0594] Tax & VAT regulatory export (notify / uk-lon, end-of-day settlement)
+00 18 * * 1-5 . ~/.bash_profile; cd DELTA_FIN && /usr/bin/python3 export_tax_vat.py --jurisdiction uk-lon --format xml >/dev/null 2>&1
+
+# [0595] General ledger period close (crm / us-east, nightly reconciliation)
+00 02 * * * . $HOME/.bash_profile; cd DELTA_FIN && ./monthly_close.ksh --entity us-east --currency EUR >/dev/null 2>&1
+
+30 03 1 1,4,7,10 * . $HOME/.bash_profile; cd DELTA_FIN && /usr/bin/python3 generate_invoices.py --cycle gold --region uk-lon --sign >> /var/log/enterprise/finance/catalog_uk-lon_096.log 2>&1
+
+# [0597] Tax & VAT regulatory export (notify / us-west, nightly reconciliation)
+55 01 * * * cd DELTA_FIN && /usr/bin/python3 export_tax_vat.py --jurisdiction us-west --format xml >/dev/null 2>&1
+
+# [0598] Merchant payout settlement (crm / ap-south, monthly finance cycle)
+30 03 28 * * . ~/.bash_profile; cd DELTA_FIN && ./settle_payouts.ksh --gateway orion --verify-totals >/dev/null 2>&1
+
+# [0599] Payment & order reconciliation (analytics / us-east, nightly reconciliation)
+15 02 * * * . ~/.bash_profile; cd DELTA_FIN && ./run_full_reconciliation.ksh --source orders_us-east --target ledger_analytics --batch-size 25000 >> /var/log/enterprise/finance/analytics_us-east_099.log 2>&1
+
+30 17 * * 1-5 cd DELTA_FIN && /usr/bin/python3 export_tax_vat.py --jurisdiction eu-central --format xml >> /var/log/enterprise/finance/shipping_eu-central_100.log 2>&1
+
+# ==============================================================================
+# DOMAIN 07/10 — BI_REPORTING (100 jobs)
+# ==============================================================================
+
+# [0601] Operations digest distribution (notify / us-west, scheduled KPI report)
+45 17 * * 1-5 . ~/.bash_profile; cd GAMMA_BI && ./email_ops_digest.sh --subject "Daily Ops notify" --attach-pdf >/dev/null 2>&1
+
+# [0602] Conversion funnel aggregation (orders / eu-central, ad-hoc BI refresh)
+20 09 * * * cd GAMMA_BI && /usr/bin/python3 aggregate_funnel.py --channel orders --region eu-central >/dev/null 2>&1
+
+# [0603] Demand & revenue forecast run (catalog / ap-south, evening analytics)
+20 18 * * * . $HOME/.bash_profile; cd GAMMA_BI && ./run_forecast.ksh --model catalog --horizon 14d >/dev/null 2>&1
+
+45 07 * * 1-5 cd GAMMA_BI && /usr/bin/python3 refresh_cube.py --cube inventory_eu-central --incremental >/dev/null 2>&1
+
+# [0605] OLAP cube incremental refresh (analytics / us-east, Monday executive pack)
+00 07 * * MON . ~/.bash_profile; cd GAMMA_BI && /usr/bin/python3 refresh_cube.py --cube analytics_us-east --incremental >> /var/log/enterprise/bi/analytics_us-east_005.log 2>&1
+
+# [0606] OLAP cube incremental refresh (catalog / uk-lon, Monday executive pack)
+00 07 * * MON cd GAMMA_BI && /usr/bin/python3 refresh_cube.py --cube catalog_uk-lon --incremental 2>&1
+
+# [0607] Demand & revenue forecast run (search / eu-central, scheduled KPI report)
+15 09 * * 1,3,5 . ~/.bash_profile; cd GAMMA_BI && ./run_forecast.ksh --model search --horizon 14d >> /var/log/enterprise/bi/search_eu-central_007.log 2>&1
+
+45 09 * * 1,3,5 . ~/.bash_profile; cd GAMMA_BI && ./email_ops_digest.sh --subject "Daily Ops crm" --attach-pdf >> /var/log/enterprise/bi/crm_us-east_008.log 2>&1
+
+# [0609] Executive KPI summary report (payments / eu-central, Monday executive pack)
+30 07 * * MON . $HOME/.bash_profile; cd GAMMA_BI && ./build_kpi.ksh --desk payments --format csv --notify >/dev/null 2>&1
+
+# [0610] Executive KPI summary report (notify / eu-central, evening analytics)
+30 17 * * * . $HOME/.bash_profile; cd GAMMA_BI && ./build_kpi.ksh --desk notify --format csv --notify >/dev/null 2>&1
+
+# [0611] Conversion funnel aggregation (billing / eu-central, scheduled KPI report)
+45 08 * * 1,3,5 . ~/.bash_profile; cd GAMMA_BI && /usr/bin/python3 aggregate_funnel.py --channel billing --region eu-central >/dev/null 2>&1
+
+00 07 * * 1-5 cd GAMMA_BI && /usr/bin/python3 aggregate_funnel.py --channel shipping --region uk-lon >> /var/log/enterprise/bi/shipping_uk-lon_012.log 2>&1
+
+# [0613] Service SLA scorecard generation (catalog / us-west, scheduled KPI report)
+30 17 * * 1,3,5 . ~/.bash_profile; cd GAMMA_BI && /usr/bin/python3 export_sla_scorecard.py --tier core --window 24h >> /var/log/enterprise/bi/catalog_us-west_013.log 2>&1
+
+# [0614] OLAP cube incremental refresh (shipping / eu-west, evening analytics)
+20 18 * * * cd GAMMA_BI && /usr/bin/python3 refresh_cube.py --cube shipping_eu-west --incremental >/dev/null 2>&1
+
+# [0615] Conversion funnel aggregation (ledger / us-west, ad-hoc BI refresh)
+00 12 * * * cd GAMMA_BI && /usr/bin/python3 aggregate_funnel.py --channel ledger --region us-west >/dev/null 2>&1
+
+00 07 * * 1-5 cd GAMMA_BI && /usr/bin/python3 export_sla_scorecard.py --tier silver --window 24h >> /var/log/enterprise/bi/identity_ap-south_016.log 2>&1
+
+# [0617] OLAP cube incremental refresh (orders / us-east, evening analytics)
+45 23 * * * . $HOME/.bash_profile; cd GAMMA_BI && /usr/bin/python3 refresh_cube.py --cube orders_us-east --incremental >> /var/log/enterprise/bi/orders_us-east_017.log 2>&1
+
+# [0618] Conversion funnel aggregation (catalog / us-east, scheduled KPI report)
+15 17 * * 1-5 . $HOME/.bash_profile; cd GAMMA_BI && /usr/bin/python3 aggregate_funnel.py --channel catalog --region us-east >/dev/null 2>&1
+
+# [0619] OLAP cube incremental refresh (payments / ap-south, scheduled KPI report)
+00 07 * * 1,3,5 . ~/.bash_profile; cd GAMMA_BI && /usr/bin/python3 refresh_cube.py --cube payments_ap-south --incremental >> /var/log/enterprise/bi/payments_ap-south_019.log 2>&1
+
+30 18 * * 1-5 cd GAMMA_BI && ./email_ops_digest.sh --subject "Daily Ops crm" --attach-pdf >> /var/log/enterprise/bi/crm_us-east_020.log 2>&1
+
+# [0621] Executive KPI summary report (billing / us-west, scheduled KPI report)
+30 12 * * * . ~/.bash_profile; cd GAMMA_BI && ./build_kpi.ksh --desk billing --format csv --notify >/dev/null 2>&1
+
+# [0622] Conversion funnel aggregation (search / us-west, scheduled KPI report)
+00 09 * * 1-5 cd GAMMA_BI && /usr/bin/python3 aggregate_funnel.py --channel search --region us-west >/dev/null 2>&1
+
+# [0623] Executive KPI summary report (search / eu-west, scheduled KPI report)
+00 09 * * * . ~/.bash_profile; cd GAMMA_BI && ./build_kpi.ksh --desk search --format csv --notify >> /var/log/enterprise/bi/search_eu-west_023.log 2>&1
+
+00 07 * * * cd GAMMA_BI && /usr/bin/python3 export_sla_scorecard.py --tier silver --window 24h >> /var/log/enterprise/bi/identity_uk-lon_024.log 2>&1
+
+# [0625] Service SLA scorecard generation (search / ap-south, evening analytics)
+30 23 * * * . $HOME/.bash_profile; cd GAMMA_BI && /usr/bin/python3 export_sla_scorecard.py --tier core --window 24h >/dev/null 2>&1
+
+# [0626] Conversion funnel aggregation (identity / us-west, Monday executive pack)
+00 07 * * MON cd GAMMA_BI && /usr/bin/python3 aggregate_funnel.py --channel identity --region us-west >> /var/log/enterprise/bi/identity_us-west_026.log 2>&1
+
+# [0627] Service SLA scorecard generation (analytics / eu-west, scheduled KPI report)
+30 07 * * 1,3,5 cd GAMMA_BI && /usr/bin/python3 export_sla_scorecard.py --tier gold --window 24h >/dev/null 2>&1
+
+15 09 * * 1-5 . ~/.bash_profile; cd GAMMA_BI && ./run_forecast.ksh --model payments --horizon 14d >/dev/null 2>&1
+
+# [0629] Demand & revenue forecast run (billing / us-west, scheduled KPI report)
+45 18 * * 1,3,5 . ~/.bash_profile; cd GAMMA_BI && ./run_forecast.ksh --model billing --horizon 14d
+
+# [0630] Demand & revenue forecast run (catalog / uk-lon, scheduled KPI report)
+00 17 * * * . ~/.bash_profile; cd GAMMA_BI && ./run_forecast.ksh --model catalog --horizon 14d 2>&1
+
+# [0631] Service SLA scorecard generation (identity / uk-lon, Monday executive pack)
+30 08 * * MON cd GAMMA_BI && /usr/bin/python3 export_sla_scorecard.py --tier gold --window 24h >> /var/log/enterprise/bi/identity_uk-lon_031.log 2>&1
+
+15 22 * * * cd GAMMA_BI && /usr/bin/python3 export_sla_scorecard.py --tier silver --window 24h >> /var/log/enterprise/bi/orders_us-east_032.log 2>&1
+
+# [0633] Demand & revenue forecast run (ledger / eu-west, scheduled KPI report)
+15 08 * * 1,3,5 . ~/.bash_profile; cd GAMMA_BI && ./run_forecast.ksh --model ledger --horizon 14d >> /var/log/enterprise/bi/ledger_eu-west_033.log 2>&1
+
+# [0634] Demand & revenue forecast run (billing / us-west, scheduled KPI report)
+30 17 * * 1,3,5 . ~/.bash_profile; cd GAMMA_BI && ./run_forecast.ksh --model billing --horizon 14d >/dev/null 2>&1
+
+# [0635] Operations digest distribution (identity / us-east, scheduled KPI report)
+45 09 * * 1,3,5 cd GAMMA_BI && ./email_ops_digest.sh --subject "Daily Ops identity" --attach-pdf >/dev/null 2>&1
+
+00 23 * * * . $HOME/.bash_profile; cd GAMMA_BI && /usr/bin/python3 refresh_cube.py --cube shipping_eu-central --incremental >> /var/log/enterprise/bi/shipping_eu-central_036.log 2>&1
+
+# [0637] Operations digest distribution (shipping / ap-south, ad-hoc BI refresh)
+20 14 * * * . ~/.bash_profile; cd GAMMA_BI && ./email_ops_digest.sh --subject "Daily Ops shipping" --attach-pdf 2>&1
+
+# [0638] Operations digest distribution (payments / ap-south, evening analytics)
+15 23 * * * . ~/.bash_profile; cd GAMMA_BI && ./email_ops_digest.sh --subject "Daily Ops payments" --attach-pdf
+
+# [0639] OLAP cube incremental refresh (orders / us-east, evening analytics)
+15 18 * * * cd GAMMA_BI && /usr/bin/python3 refresh_cube.py --cube orders_us-east --incremental >/dev/null 2>&1
+
+15 17 * * 1-5 . $HOME/.bash_profile; cd GAMMA_BI && ./email_ops_digest.sh --subject "Daily Ops identity" --attach-pdf
+
+# [0641] Conversion funnel aggregation (payments / uk-lon, scheduled KPI report)
+00 07 * * * cd GAMMA_BI && /usr/bin/python3 aggregate_funnel.py --channel payments --region uk-lon >/dev/null 2>&1
+
+# [0642] Operations digest distribution (billing / us-west, scheduled KPI report)
+15 07 * * * . ~/.bash_profile; cd GAMMA_BI && ./email_ops_digest.sh --subject "Daily Ops billing" --attach-pdf >/dev/null 2>&1
+
+# [0643] OLAP cube incremental refresh (identity / us-east, scheduled KPI report)
+00 18 * * 1-5 cd GAMMA_BI && /usr/bin/python3 refresh_cube.py --cube identity_us-east --incremental >> /var/log/enterprise/bi/identity_us-east_043.log 2>&1
+
+30 18 * * 1,3,5 cd GAMMA_BI && /usr/bin/python3 export_sla_scorecard.py --tier silver --window 24h >/dev/null 2>&1
+
+# [0645] Operations digest distribution (crm / us-west, ad-hoc BI refresh)
+20 03 * * * . $HOME/.bash_profile; cd GAMMA_BI && ./email_ops_digest.sh --subject "Daily Ops crm" --attach-pdf >/dev/null 2>&1
+
+# [0646] Operations digest distribution (orders / us-east, evening analytics)
+05 18 * * * . ~/.bash_profile; cd GAMMA_BI && ./email_ops_digest.sh --subject "Daily Ops orders" --attach-pdf >> /var/log/enterprise/bi/orders_us-east_046.log 2>&1
+
+# [0647] Service SLA scorecard generation (crm / ap-south, scheduled KPI report)
+00 18 * * 1,3,5 cd GAMMA_BI && /usr/bin/python3 export_sla_scorecard.py --tier gold --window 24h >/dev/null 2>&1
+
+00 08 * * MON cd GAMMA_BI && /usr/bin/python3 export_sla_scorecard.py --tier silver --window 24h >> /var/log/enterprise/bi/orders_us-west_048.log 2>&1
+
+# [0649] Conversion funnel aggregation (inventory / uk-lon, Monday executive pack)
+30 08 * * MON . $HOME/.bash_profile; cd GAMMA_BI && /usr/bin/python3 aggregate_funnel.py --channel inventory --region uk-lon >> /var/log/enterprise/bi/inventory_uk-lon_049.log 2>&1
+
+# [0650] Demand & revenue forecast run (payments / eu-west, scheduled KPI report)
+30 18 * * 1-5 . $HOME/.bash_profile; cd GAMMA_BI && ./run_forecast.ksh --model payments --horizon 14d
+
+# [0651] Conversion funnel aggregation (shipping / ap-south, ad-hoc BI refresh)
+20 21 * * * cd GAMMA_BI && /usr/bin/python3 aggregate_funnel.py --channel shipping --region ap-south
+
+15 09 * * * cd GAMMA_BI && /usr/bin/python3 refresh_cube.py --cube inventory_eu-west --incremental >> /var/log/enterprise/bi/inventory_eu-west_052.log 2>&1
+
+# [0653] OLAP cube incremental refresh (shipping / eu-central, scheduled KPI report)
+45 07 * * * cd GAMMA_BI && /usr/bin/python3 refresh_cube.py --cube shipping_eu-central --incremental >/dev/null 2>&1
+
+# [0654] Service SLA scorecard generation (catalog / eu-central, scheduled KPI report)
+15 18 * * 1-5 cd GAMMA_BI && /usr/bin/python3 export_sla_scorecard.py --tier edge --window 24h >> /var/log/enterprise/bi/catalog_eu-central_054.log 2>&1
+
+# [0655] Executive KPI summary report (ledger / eu-west, ad-hoc BI refresh)
+20 01 * * * . $HOME/.bash_profile; cd GAMMA_BI && ./build_kpi.ksh --desk ledger --format csv --notify >> /var/log/enterprise/bi/ledger_eu-west_055.log 2>&1
+
+45 08 * * 1,3,5 . $HOME/.bash_profile; cd GAMMA_BI && ./run_forecast.ksh --model catalog --horizon 14d 2>&1
+
+# [0657] Executive KPI summary report (shipping / ap-south, evening analytics)
+20 17 * * * . $HOME/.bash_profile; cd GAMMA_BI && ./build_kpi.ksh --desk shipping --format csv --notify >> /var/log/enterprise/bi/shipping_ap-south_057.log 2>&1
+
+# [0658] Service SLA scorecard generation (payments / us-east, scheduled KPI report)
+30 07 * * * cd GAMMA_BI && /usr/bin/python3 export_sla_scorecard.py --tier edge --window 24h >> /var/log/enterprise/bi/payments_us-east_058.log 2>&1
+
+# [0659] Conversion funnel aggregation (shipping / uk-lon, scheduled KPI report)
+30 07 * * 1,3,5 . $HOME/.bash_profile; cd GAMMA_BI && /usr/bin/python3 aggregate_funnel.py --channel shipping --region uk-lon >> /var/log/enterprise/bi/shipping_uk-lon_059.log 2>&1
+
+00 01 * * * . ~/.bash_profile; cd GAMMA_BI && /usr/bin/python3 export_sla_scorecard.py --tier silver --window 24h >/dev/null 2>&1
+
+# [0661] Service SLA scorecard generation (catalog / uk-lon, scheduled KPI report)
+30 18 * * * cd GAMMA_BI && /usr/bin/python3 export_sla_scorecard.py --tier core --window 24h >/dev/null 2>&1
+
+# [0662] Executive KPI summary report (billing / uk-lon, evening analytics)
+15 18 * * * . ~/.bash_profile; cd GAMMA_BI && ./build_kpi.ksh --desk billing --format csv --notify >/dev/null 2>&1
+
+# [0663] Executive KPI summary report (catalog / us-west, evening analytics)
+30 17 * * * . ~/.bash_profile; cd GAMMA_BI && ./build_kpi.ksh --desk catalog --format csv --notify >/dev/null 2>&1
+
+45 09 * * 1-5 . $HOME/.bash_profile; cd GAMMA_BI && /usr/bin/python3 refresh_cube.py --cube billing_us-west --incremental 2>&1
+
+# [0665] Executive KPI summary report (payments / ap-south, ad-hoc BI refresh)
+00 16 * * * . $HOME/.bash_profile; cd GAMMA_BI && ./build_kpi.ksh --desk payments --format csv --notify >/dev/null 2>&1
+
+# [0666] Operations digest distribution (ledger / eu-west, scheduled KPI report)
+45 07 * * * . ~/.bash_profile; cd GAMMA_BI && ./email_ops_digest.sh --subject "Daily Ops ledger" --attach-pdf >/dev/null 2>&1
+
+# [0667] OLAP cube incremental refresh (crm / ap-south, scheduled KPI report)
+30 08 * * 1-5 cd GAMMA_BI && /usr/bin/python3 refresh_cube.py --cube crm_ap-south --incremental >> /var/log/enterprise/bi/crm_ap-south_067.log 2>&1
+
+15 18 * * * . $HOME/.bash_profile; cd GAMMA_BI && ./run_forecast.ksh --model shipping --horizon 14d >/dev/null 2>&1
+
+# [0669] Executive KPI summary report (crm / ap-south, scheduled KPI report)
+30 07 * * * . $HOME/.bash_profile; cd GAMMA_BI && ./build_kpi.ksh --desk crm --format csv --notify >/dev/null 2>&1
+
+# [0670] OLAP cube incremental refresh (shipping / ap-south, scheduled KPI report)
+00 07 * * * cd GAMMA_BI && /usr/bin/python3 refresh_cube.py --cube shipping_ap-south --incremental >> /var/log/enterprise/bi/shipping_ap-south_070.log 2>&1
+
+# [0671] Conversion funnel aggregation (analytics / us-west, scheduled KPI report)
+00 17 * * 1-5 cd GAMMA_BI && /usr/bin/python3 aggregate_funnel.py --channel analytics --region us-west
+
+30 07 * * MON . ~/.bash_profile; cd GAMMA_BI && /usr/bin/python3 export_sla_scorecard.py --tier silver --window 24h >> /var/log/enterprise/bi/identity_us-east_072.log 2>&1
+
+# [0673] Operations digest distribution (catalog / eu-west, Monday executive pack)
+00 07 * * MON . $HOME/.bash_profile; cd GAMMA_BI && ./email_ops_digest.sh --subject "Daily Ops catalog" --attach-pdf >/dev/null 2>&1
+
+# [0674] Operations digest distribution (billing / ap-south, scheduled KPI report)
+30 12 * * 1,3,5 cd GAMMA_BI && ./email_ops_digest.sh --subject "Daily Ops billing" --attach-pdf >/dev/null 2>&1
+
+# [0675] Service SLA scorecard generation (ledger / uk-lon, evening analytics)
+45 23 * * * . ~/.bash_profile; cd GAMMA_BI && /usr/bin/python3 export_sla_scorecard.py --tier gold --window 24h >> /var/log/enterprise/bi/ledger_uk-lon_075.log 2>&1
+
+45 21 * * * cd GAMMA_BI && /usr/bin/python3 refresh_cube.py --cube shipping_eu-central --incremental >/dev/null 2>&1
+
+# [0677] OLAP cube incremental refresh (orders / eu-central, scheduled KPI report)
+15 12 * * 1-5 . $HOME/.bash_profile; cd GAMMA_BI && /usr/bin/python3 refresh_cube.py --cube orders_eu-central --incremental >/dev/null 2>&1
+
+# [0678] Operations digest distribution (crm / uk-lon, scheduled KPI report)
+45 12 * * * cd GAMMA_BI && ./email_ops_digest.sh --subject "Daily Ops crm" --attach-pdf >/dev/null 2>&1
+
+# [0679] Demand & revenue forecast run (search / eu-west, evening analytics)
+05 23 * * * . $HOME/.bash_profile; cd GAMMA_BI && ./run_forecast.ksh --model search --horizon 14d >/dev/null 2>&1
+
+45 17 * * * cd GAMMA_BI && /usr/bin/python3 aggregate_funnel.py --channel notify --region ap-south >/dev/null 2>&1
+
+# [0681] Demand & revenue forecast run (identity / ap-south, scheduled KPI report)
+15 08 * * 1-5 . $HOME/.bash_profile; cd GAMMA_BI && ./run_forecast.ksh --model identity --horizon 14d >/dev/null 2>&1
+
+# [0682] Conversion funnel aggregation (catalog / ap-south, scheduled KPI report)
+00 08 * * 1,3,5 . ~/.bash_profile; cd GAMMA_BI && /usr/bin/python3 aggregate_funnel.py --channel catalog --region ap-south >> /var/log/enterprise/bi/catalog_ap-south_082.log 2>&1
+
+# [0683] Executive KPI summary report (payments / us-west, Monday executive pack)
+00 07 * * MON . ~/.bash_profile; cd GAMMA_BI && ./build_kpi.ksh --desk payments --format csv --notify >> /var/log/enterprise/bi/payments_us-west_083.log 2>&1
+
+30 18 * * 1-5 cd GAMMA_BI && /usr/bin/python3 refresh_cube.py --cube crm_us-west --incremental 2>&1
+
+# [0685] OLAP cube incremental refresh (payments / eu-west, scheduled KPI report)
+00 12 * * 1-5 . ~/.bash_profile; cd GAMMA_BI && /usr/bin/python3 refresh_cube.py --cube payments_eu-west --incremental >> /var/log/enterprise/bi/payments_eu-west_085.log 2>&1
+
+# [0686] Operations digest distribution (inventory / uk-lon, evening analytics)
+45 23 * * * cd GAMMA_BI && ./email_ops_digest.sh --subject "Daily Ops inventory" --attach-pdf >> /var/log/enterprise/bi/inventory_uk-lon_086.log 2>&1
+
+# [0687] Conversion funnel aggregation (inventory / uk-lon, scheduled KPI report)
+00 18 * * * . ~/.bash_profile; cd GAMMA_BI && /usr/bin/python3 aggregate_funnel.py --channel inventory --region uk-lon >> /var/log/enterprise/bi/inventory_uk-lon_087.log 2>&1
+
+00 08 * * MON . ~/.bash_profile; cd GAMMA_BI && ./run_forecast.ksh --model catalog --horizon 14d >> /var/log/enterprise/bi/catalog_eu-west_088.log 2>&1
+
+# [0689] Demand & revenue forecast run (search / eu-west, Monday executive pack)
+00 08 * * MON . ~/.bash_profile; cd GAMMA_BI && ./run_forecast.ksh --model search --horizon 14d 2>&1
+
+# [0690] OLAP cube incremental refresh (catalog / eu-central, Monday executive pack)
+00 07 * * MON cd GAMMA_BI && /usr/bin/python3 refresh_cube.py --cube catalog_eu-central --incremental >> /var/log/enterprise/bi/catalog_eu-central_090.log 2>&1
+
+# [0691] Service SLA scorecard generation (search / uk-lon, scheduled KPI report)
+15 09 * * 1-5 . $HOME/.bash_profile; cd GAMMA_BI && /usr/bin/python3 export_sla_scorecard.py --tier gold --window 24h >/dev/null 2>&1
+
+45 18 * * * cd GAMMA_BI && /usr/bin/python3 export_sla_scorecard.py --tier silver --window 24h >/dev/null 2>&1
+
+# [0693] OLAP cube incremental refresh (payments / us-west, scheduled KPI report)
+45 08 * * * cd GAMMA_BI && /usr/bin/python3 refresh_cube.py --cube payments_us-west --incremental >/dev/null 2>&1
+
+# [0694] Executive KPI summary report (analytics / uk-lon, evening analytics)
+30 17 * * * . $HOME/.bash_profile; cd GAMMA_BI && ./build_kpi.ksh --desk analytics --format csv --notify >> /var/log/enterprise/bi/analytics_uk-lon_094.log 2>&1
+
+# [0695] Executive KPI summary report (crm / us-west, scheduled KPI report)
+45 18 * * * . ~/.bash_profile; cd GAMMA_BI && ./build_kpi.ksh --desk crm --format csv --notify >> /var/log/enterprise/bi/crm_us-west_095.log 2>&1
+
+40 02 * * * . ~/.bash_profile; cd GAMMA_BI && ./build_kpi.ksh --desk identity --format csv --notify >/dev/null 2>&1
+
+# [0697] Service SLA scorecard generation (notify / eu-central, Monday executive pack)
+00 07 * * MON cd GAMMA_BI && /usr/bin/python3 export_sla_scorecard.py --tier core --window 24h >/dev/null 2>&1
+
+# [0698] Conversion funnel aggregation (search / us-east, Monday executive pack)
+00 08 * * MON . $HOME/.bash_profile; cd GAMMA_BI && /usr/bin/python3 aggregate_funnel.py --channel search --region us-east 2>&1
+
+# [0699] Operations digest distribution (identity / us-east, scheduled KPI report)
+45 17 * * 1-5 cd GAMMA_BI && ./email_ops_digest.sh --subject "Daily Ops identity" --attach-pdf >/dev/null 2>&1
+
+30 08 * * * cd GAMMA_BI && /usr/bin/python3 export_sla_scorecard.py --tier silver --window 24h >/dev/null 2>&1
+
+# ==============================================================================
+# DOMAIN 08/10 — SECURITY_AUDIT (100 jobs)
+# ==============================================================================
+
+# [0701] Compliance audit bundle export (crm / ap-south, every 8h drift guard)
+40 */8 * * * cd /opt/aegis/secops && /usr/bin/python3 export_audit_bundle.py --scope crm --sign-gpg >/dev/null 2>&1
+
+# [0702] TLS certificate expiration audit (identity / eu-west, periodic compliance audit)
+15 03 * * 0 cd /opt/aegis/secops && /usr/bin/python3 scan_tls_expiry.py --inventory eu-west.yml --warn-days 21 >/dev/null 2>&1
+
+# [0703] IAM permission drift check (catalog / us-west, daily security scan)
+15 03 * * * . ~/.bash_profile; cd /opt/aegis/secops && /usr/bin/python3 check_iam_drift.py --account prism --baseline prod
+
+10 */8 * * * cd /opt/aegis/secops && ./rotate_api_keys.sh --service payments --grace-hours 24 >/dev/null 2>&1
+
+# [0705] TLS certificate expiration audit (inventory / ap-south, periodic compliance audit)
+45 02 * * 1,4 cd /opt/aegis/secops && /usr/bin/python3 scan_tls_expiry.py --inventory ap-south.yml --warn-days 21 >> /var/log/enterprise/secops/inventory_ap-south_005.log 2>&1
+
+# [0706] CIS hardening compliance check (search / uk-lon, periodic compliance audit)
+15 23 * * 0 cd /opt/aegis/secops && ./cis_benchmark_probe.sh --node-group helix --quiet >/dev/null 2>&1
+
+# [0707] IAM permission drift check (orders / uk-lon, periodic compliance audit)
+45 02 * * 6 /usr/bin/python3 /opt/aegis/secops/check_iam_drift.py --account vortex --baseline prod >/dev/null 2>&1
+
+30 02 1 * * . ~/.bash_profile; cd /opt/aegis/secops && ./rotate_api_keys.sh --service search --grace-hours 24 >> /var/log/enterprise/secops/search_uk-lon_008.log 2>&1
+
+# [0709] CIS hardening compliance check (ledger / ap-south, monthly compliance bundle)
+30 02 1 * * cd /opt/aegis/secops && ./cis_benchmark_probe.sh --node-group helix --quiet 2>&1
+
+# [0710] IAM permission drift check (search / uk-lon, monthly compliance bundle)
+30 02 1 * * /usr/bin/python3 /opt/aegis/secops/check_iam_drift.py --account nova --baseline prod >> /var/log/enterprise/secops/search_uk-lon_010.log 2>&1
+
+# [0711] Scheduled API key rotation (orders / ap-south, monthly compliance bundle)
+00 03 1 * * /opt/aegis/secops/rotate_api_keys.sh --service orders --grace-hours 24 2>&1
+
+15 03 * * * cd /opt/aegis/secops && /usr/bin/python3 export_audit_bundle.py --scope crm --sign-gpg >> /var/log/enterprise/secops/crm_us-west_012.log 2>&1
+
+# [0713] Scheduled API key rotation (orders / ap-south, daily security scan)
+30 04 * * * . $HOME/.bash_profile; cd /opt/aegis/secops && ./rotate_api_keys.sh --service orders --grace-hours 24 >/dev/null 2>&1
+
+# [0714] File integrity baseline check (notify / us-east, monthly compliance bundle)
+30 03 1 * * . ~/.bash_profile; cd /opt/aegis/secops && ./verify_fim_hashes.sh --profile gold --strict >> /var/log/enterprise/secops/notify_us-east_014.log 2>&1
+
+# [0715] File integrity baseline check (notify / ap-south, periodic compliance audit)
+45 02 * * 6 cd /opt/aegis/secops && ./verify_fim_hashes.sh --profile silver --strict >> /var/log/enterprise/secops/notify_ap-south_015.log 2>&1
+
+30 02 1 * * . ~/.bash_profile; cd /opt/aegis/secops && ./verify_fim_hashes.sh --profile core --strict >/dev/null 2>&1
+
+# [0717] IAM permission drift check (orders / eu-west, periodic compliance audit)
+30 22 * * 5 cd /opt/aegis/secops && /usr/bin/python3 check_iam_drift.py --account prism --baseline prod >/dev/null 2>&1
+
+# [0718] TLS certificate expiration audit (search / eu-west, monthly compliance bundle)
+30 02 1 * * cd /opt/aegis/secops && /usr/bin/python3 scan_tls_expiry.py --inventory eu-west.yml --warn-days 21 >> /var/log/enterprise/secops/search_eu-west_018.log 2>&1
+
+# [0719] IAM permission drift check (shipping / eu-central, monthly compliance bundle)
+30 02 1 * * cd /opt/aegis/secops && /usr/bin/python3 check_iam_drift.py --account vortex --baseline prod >/dev/null 2>&1
+
+15 02 * * * /usr/bin/python3 /opt/aegis/secops/check_iam_drift.py --account orion --baseline prod 2>&1
+
+# [0721] Scheduled API key rotation (ledger / ap-south, periodic compliance audit)
+45 02 * * 0 cd /opt/aegis/secops && ./rotate_api_keys.sh --service ledger --grace-hours 24 >/dev/null 2>&1
+
+# [0722] IAM permission drift check (analytics / us-east, daily security scan)
+30 03 * * * /usr/bin/python3 /opt/aegis/secops/check_iam_drift.py --account helix --baseline prod >> /var/log/enterprise/secops/analytics_us-east_022.log 2>&1
+
+# [0723] File integrity baseline check (crm / us-east, every 8h drift guard)
+10 */8 * * * cd /opt/aegis/secops && ./verify_fim_hashes.sh --profile silver --strict >/dev/null 2>&1
+
+45 22 * * 6 cd /opt/aegis/secops && ./verify_fim_hashes.sh --profile core --strict 2>&1
+
+# [0725] IAM permission drift check (analytics / us-east, periodic compliance audit)
+45 23 * * 0 cd /opt/aegis/secops && /usr/bin/python3 check_iam_drift.py --account helix --baseline prod >> /var/log/enterprise/secops/analytics_us-east_025.log 2>&1
+
+# [0726] CIS hardening compliance check (shipping / uk-lon, daily security scan)
+00 02 * * * cd /opt/aegis/secops && ./cis_benchmark_probe.sh --node-group orion --quiet >> /var/log/enterprise/secops/shipping_uk-lon_026.log 2>&1
+
+# [0727] Compliance audit bundle export (search / us-east, daily security scan)
+00 03 * * * cd /opt/aegis/secops && /usr/bin/python3 export_audit_bundle.py --scope search --sign-gpg >/dev/null 2>&1
+
+15 02 * * 1,4 cd /opt/aegis/secops && /usr/bin/python3 scan_tls_expiry.py --inventory eu-west.yml --warn-days 21 >> /var/log/enterprise/secops/billing_eu-west_028.log 2>&1
+
+# [0729] IAM permission drift check (notify / us-east, daily security scan)
+45 01 * * * /usr/bin/python3 /opt/aegis/secops/check_iam_drift.py --account stratos --baseline prod >/dev/null 2>&1
+
+# [0730] TLS certificate expiration audit (payments / us-east, every 8h drift guard)
+40 */8 * * * /usr/bin/python3 /opt/aegis/secops/scan_tls_expiry.py --inventory us-east.yml --warn-days 21 >/dev/null 2>&1
+
+# [0731] TLS certificate expiration audit (ledger / us-west, daily security scan)
+15 02 * * * /usr/bin/python3 /opt/aegis/secops/scan_tls_expiry.py --inventory us-west.yml --warn-days 21 >> /var/log/enterprise/secops/ledger_us-west_031.log 2>&1
+
+45 02 * * 5 cd /opt/aegis/secops && ./rotate_api_keys.sh --service ledger --grace-hours 24 >/dev/null 2>&1
+
+# [0733] TLS certificate expiration audit (orders / eu-west, monthly compliance bundle)
+00 03 1 * * cd /opt/aegis/secops && /usr/bin/python3 scan_tls_expiry.py --inventory eu-west.yml --warn-days 21 2>&1
+
+# [0734] IAM permission drift check (payments / ap-south, daily security scan)
+15 01 * * * cd /opt/aegis/secops && /usr/bin/python3 check_iam_drift.py --account vortex --baseline prod >/dev/null 2>&1
+
+# [0735] TLS certificate expiration audit (analytics / eu-central, daily security scan)
+45 01 * * * /usr/bin/python3 /opt/aegis/secops/scan_tls_expiry.py --inventory eu-central.yml --warn-days 21 >/dev/null 2>&1
+
+30 01 * * * . ~/.bash_profile; cd /opt/aegis/secops && /usr/bin/python3 check_iam_drift.py --account prism --baseline prod >/dev/null 2>&1
+
+# [0737] Scheduled API key rotation (identity / us-west, daily security scan)
+30 02 * * * /opt/aegis/secops/rotate_api_keys.sh --service identity --grace-hours 24
+
+# [0738] Compliance audit bundle export (search / us-west, every 12h drift guard)
+40 */12 * * * cd /opt/aegis/secops && /usr/bin/python3 export_audit_bundle.py --scope search --sign-gpg >/dev/null 2>&1
+
+# [0739] IAM permission drift check (payments / uk-lon, daily security scan)
+45 04 * * * cd /opt/aegis/secops && /usr/bin/python3 check_iam_drift.py --account cobalt --baseline prod >> /var/log/enterprise/secops/payments_uk-lon_039.log 2>&1
+
+10 */8 * * * cd /opt/aegis/secops && /usr/bin/python3 export_audit_bundle.py --scope search --sign-gpg >/dev/null 2>&1
+
+# [0741] Scheduled API key rotation (shipping / uk-lon, monthly compliance bundle)
+00 03 1 * * /opt/aegis/secops/rotate_api_keys.sh --service shipping --grace-hours 24 >> /var/log/enterprise/secops/shipping_uk-lon_041.log 2>&1
+
+# [0742] File integrity baseline check (billing / uk-lon, every 12h drift guard)
+10 */12 * * * cd /opt/aegis/secops && ./verify_fim_hashes.sh --profile gold --strict >/dev/null 2>&1
+
+# [0743] IAM permission drift check (catalog / ap-south, periodic compliance audit)
+00 23 * * 5 /usr/bin/python3 /opt/aegis/secops/check_iam_drift.py --account meridian --baseline prod 2>&1
+
+45 23 * * 5 /opt/aegis/secops/rotate_api_keys.sh --service search --grace-hours 24 >/dev/null 2>&1
+
+# [0745] IAM permission drift check (identity / uk-lon, daily security scan)
+30 03 * * * . $HOME/.bash_profile; cd /opt/aegis/secops && /usr/bin/python3 check_iam_drift.py --account helix --baseline prod >/dev/null 2>&1
+
+# [0746] IAM permission drift check (crm / us-west, daily security scan)
+45 03 * * * cd /opt/aegis/secops && /usr/bin/python3 check_iam_drift.py --account orion --baseline prod >> /var/log/enterprise/secops/crm_us-west_046.log 2>&1
+
+# [0747] IAM permission drift check (search / us-east, daily security scan)
+45 02 * * * /usr/bin/python3 /opt/aegis/secops/check_iam_drift.py --account cobalt --baseline prod
+
+00 03 * * 0 cd /opt/aegis/secops && ./cis_benchmark_probe.sh --node-group alpha --quiet >/dev/null 2>&1
+
+# [0749] CIS hardening compliance check (identity / eu-west, daily security scan)
+00 03 * * * /opt/aegis/secops/cis_benchmark_probe.sh --node-group nova --quiet >> /var/log/enterprise/secops/identity_eu-west_049.log 2>&1
+
+# [0750] File integrity baseline check (analytics / eu-west, monthly compliance bundle)
+00 03 1 * * /opt/aegis/secops/verify_fim_hashes.sh --profile gold --strict 2>&1
+
+# [0751] IAM permission drift check (orders / us-east, daily security scan)
+15 02 * * * /usr/bin/python3 /opt/aegis/secops/check_iam_drift.py --account cobalt --baseline prod >/dev/null 2>&1
+
+30 02 * * 5 . $HOME/.bash_profile; cd /opt/aegis/secops && ./cis_benchmark_probe.sh --node-group meridian --quiet >/dev/null 2>&1
+
+# [0753] IAM permission drift check (ledger / ap-south, periodic compliance audit)
+45 23 * * 1,4 /usr/bin/python3 /opt/aegis/secops/check_iam_drift.py --account stratos --baseline prod >> /var/log/enterprise/secops/ledger_ap-south_053.log 2>&1
+
+# [0754] File integrity baseline check (identity / uk-lon, daily security scan)
+00 02 * * * . ~/.bash_profile; cd /opt/aegis/secops && ./verify_fim_hashes.sh --profile gold --strict >/dev/null 2>&1
+
+# [0755] File integrity baseline check (inventory / ap-south, daily security scan)
+30 02 * * * cd /opt/aegis/secops && ./verify_fim_hashes.sh --profile silver --strict
+
+15 03 * * * cd /opt/aegis/secops && /usr/bin/python3 check_iam_drift.py --account nova --baseline prod >> /var/log/enterprise/secops/catalog_eu-west_056.log 2>&1
+
+# [0757] File integrity baseline check (payments / eu-west, periodic compliance audit)
+30 02 * * 1,4 cd /opt/aegis/secops && ./verify_fim_hashes.sh --profile edge --strict >> /var/log/enterprise/secops/payments_eu-west_057.log 2>&1
+
+# [0758] IAM permission drift check (billing / eu-central, daily security scan)
+15 03 * * * cd /opt/aegis/secops && /usr/bin/python3 check_iam_drift.py --account alpha --baseline prod >/dev/null 2>&1
+
+# [0759] Scheduled API key rotation (notify / us-west, monthly compliance bundle)
+00 03 1 * * cd /opt/aegis/secops && ./rotate_api_keys.sh --service notify --grace-hours 24 >/dev/null 2>&1
+
+30 03 * * * cd /opt/aegis/secops && ./verify_fim_hashes.sh --profile core --strict 2>&1
+
+# [0761] IAM permission drift check (analytics / ap-south, daily security scan)
+00 01 * * * . $HOME/.bash_profile; cd /opt/aegis/secops && /usr/bin/python3 check_iam_drift.py --account nova --baseline prod >/dev/null 2>&1
+
+# [0762] File integrity baseline check (search / us-west, daily security scan)
+30 01 * * * . $HOME/.bash_profile; cd /opt/aegis/secops && ./verify_fim_hashes.sh --profile gold --strict >/dev/null 2>&1
+
+# [0763] IAM permission drift check (inventory / ap-south, daily security scan)
+30 02 * * * cd /opt/aegis/secops && /usr/bin/python3 check_iam_drift.py --account stratos --baseline prod >> /var/log/enterprise/secops/inventory_ap-south_063.log 2>&1
+
+45 23 * * 0 cd /opt/aegis/secops && /usr/bin/python3 scan_tls_expiry.py --inventory us-west.yml --warn-days 21 >/dev/null 2>&1
+
+# [0765] CIS hardening compliance check (notify / ap-south, periodic compliance audit)
+15 02 * * 1,4 /opt/aegis/secops/cis_benchmark_probe.sh --node-group stratos --quiet >/dev/null 2>&1
+
+# [0766] IAM permission drift check (search / uk-lon, daily security scan)
+15 02 * * * cd /opt/aegis/secops && /usr/bin/python3 check_iam_drift.py --account alpha --baseline prod >/dev/null 2>&1
+
+# [0767] CIS hardening compliance check (search / eu-west, daily security scan)
+15 03 * * * . ~/.bash_profile; cd /opt/aegis/secops && ./cis_benchmark_probe.sh --node-group orion --quiet >> /var/log/enterprise/secops/search_eu-west_067.log 2>&1
+
+00 03 1 * * . ~/.bash_profile; cd /opt/aegis/secops && /usr/bin/python3 scan_tls_expiry.py --inventory us-east.yml --warn-days 21 >> /var/log/enterprise/secops/analytics_us-east_068.log 2>&1
+
+# [0769] TLS certificate expiration audit (billing / us-east, periodic compliance audit)
+45 02 * * 0 /usr/bin/python3 /opt/aegis/secops/scan_tls_expiry.py --inventory us-east.yml --warn-days 21 >> /var/log/enterprise/secops/billing_us-east_069.log 2>&1
+
+# [0770] Compliance audit bundle export (inventory / uk-lon, monthly compliance bundle)
+30 03 1 * * /usr/bin/python3 /opt/aegis/secops/export_audit_bundle.py --scope inventory --sign-gpg >> /var/log/enterprise/secops/inventory_uk-lon_070.log 2>&1
+
+# [0771] File integrity baseline check (payments / eu-central, periodic compliance audit)
+15 23 * * 1,4 . $HOME/.bash_profile; cd /opt/aegis/secops && ./verify_fim_hashes.sh --profile silver --strict >> /var/log/enterprise/secops/payments_eu-central_071.log 2>&1
+
+15 02 * * 6 /usr/bin/python3 /opt/aegis/secops/scan_tls_expiry.py --inventory us-west.yml --warn-days 21
+
+# [0773] File integrity baseline check (payments / uk-lon, daily security scan)
+30 03 * * * cd /opt/aegis/secops && ./verify_fim_hashes.sh --profile edge --strict >> /var/log/enterprise/secops/payments_uk-lon_073.log 2>&1
+
+# [0774] Compliance audit bundle export (payments / eu-central, daily security scan)
+30 02 * * * /usr/bin/python3 /opt/aegis/secops/export_audit_bundle.py --scope payments --sign-gpg
+
+# [0775] IAM permission drift check (shipping / us-east, daily security scan)
+15 02 * * * cd /opt/aegis/secops && /usr/bin/python3 check_iam_drift.py --account vortex --baseline prod >> /var/log/enterprise/secops/shipping_us-east_075.log 2>&1
+
+15 23 * * 5 cd /opt/aegis/secops && /usr/bin/python3 check_iam_drift.py --account stratos --baseline prod >> /var/log/enterprise/secops/orders_eu-central_076.log 2>&1
+
+# [0777] IAM permission drift check (billing / eu-west, periodic compliance audit)
+45 03 * * 5 cd /opt/aegis/secops && /usr/bin/python3 check_iam_drift.py --account orion --baseline prod >> /var/log/enterprise/secops/billing_eu-west_077.log 2>&1
+
+# [0778] TLS certificate expiration audit (shipping / uk-lon, monthly compliance bundle)
+30 03 1 * * cd /opt/aegis/secops && /usr/bin/python3 scan_tls_expiry.py --inventory uk-lon.yml --warn-days 21 2>&1
+
+# [0779] Compliance audit bundle export (shipping / eu-central, daily security scan)
+30 02 * * * . ~/.bash_profile; cd /opt/aegis/secops && /usr/bin/python3 export_audit_bundle.py --scope shipping --sign-gpg >> /var/log/enterprise/secops/shipping_eu-central_079.log 2>&1
+
+15 03 * * 5 . ~/.bash_profile; cd /opt/aegis/secops && ./rotate_api_keys.sh --service ledger --grace-hours 24 >> /var/log/enterprise/secops/ledger_eu-west_080.log 2>&1
+
+# [0781] File integrity baseline check (notify / ap-south, periodic compliance audit)
+30 02 * * 5 cd /opt/aegis/secops && ./verify_fim_hashes.sh --profile edge --strict 2>&1
+
+# [0782] File integrity baseline check (search / uk-lon, daily security scan)
+30 03 * * * cd /opt/aegis/secops && ./verify_fim_hashes.sh --profile gold --strict >> /var/log/enterprise/secops/search_uk-lon_082.log 2>&1
+
+# [0783] TLS certificate expiration audit (identity / ap-south, periodic compliance audit)
+45 02 * * 5 /usr/bin/python3 /opt/aegis/secops/scan_tls_expiry.py --inventory ap-south.yml --warn-days 21
+
+15 02 * * 5 cd /opt/aegis/secops && /usr/bin/python3 export_audit_bundle.py --scope identity --sign-gpg >> /var/log/enterprise/secops/identity_eu-central_084.log 2>&1
+
+# [0785] CIS hardening compliance check (ledger / us-west, daily security scan)
+15 02 * * * . $HOME/.bash_profile; cd /opt/aegis/secops && ./cis_benchmark_probe.sh --node-group zenith --quiet >/dev/null 2>&1
+
+# [0786] IAM permission drift check (analytics / us-east, daily security scan)
+45 01 * * * cd /opt/aegis/secops && /usr/bin/python3 check_iam_drift.py --account prism --baseline prod >> /var/log/enterprise/secops/analytics_us-east_086.log 2>&1
+
+# [0787] Scheduled API key rotation (payments / ap-south, every 8h drift guard)
+25 */8 * * * cd /opt/aegis/secops && ./rotate_api_keys.sh --service payments --grace-hours 24 >> /var/log/enterprise/secops/payments_ap-south_087.log 2>&1
+
+15 01 * * * /opt/aegis/secops/verify_fim_hashes.sh --profile core --strict 2>&1
+
+# [0789] Scheduled API key rotation (payments / us-east, daily security scan)
+30 02 * * * /opt/aegis/secops/rotate_api_keys.sh --service payments --grace-hours 24 >/dev/null 2>&1
+
+# [0790] TLS certificate expiration audit (crm / eu-central, daily security scan)
+00 01 * * * cd /opt/aegis/secops && /usr/bin/python3 scan_tls_expiry.py --inventory eu-central.yml --warn-days 21 2>&1
+
+# [0791] CIS hardening compliance check (orders / ap-south, daily security scan)
+15 01 * * * cd /opt/aegis/secops && ./cis_benchmark_probe.sh --node-group prism --quiet >> /var/log/enterprise/secops/orders_ap-south_091.log 2>&1
+
+00 22 * * 5 . ~/.bash_profile; cd /opt/aegis/secops && /usr/bin/python3 scan_tls_expiry.py --inventory eu-central.yml --warn-days 21 >> /var/log/enterprise/secops/identity_eu-central_092.log 2>&1
+
+# [0793] CIS hardening compliance check (identity / uk-lon, daily security scan)
+45 03 * * * cd /opt/aegis/secops && ./cis_benchmark_probe.sh --node-group cobalt --quiet 2>&1
+
+# [0794] Compliance audit bundle export (catalog / eu-west, periodic compliance audit)
+30 23 * * 6 cd /opt/aegis/secops && /usr/bin/python3 export_audit_bundle.py --scope catalog --sign-gpg >> /var/log/enterprise/secops/catalog_eu-west_094.log 2>&1
+
+# [0795] CIS hardening compliance check (crm / us-east, daily security scan)
+45 02 * * * /opt/aegis/secops/cis_benchmark_probe.sh --node-group orion --quiet >/dev/null 2>&1
+
+30 04 * * * /usr/bin/python3 /opt/aegis/secops/check_iam_drift.py --account orion --baseline prod >/dev/null 2>&1
+
+# [0797] IAM permission drift check (notify / us-east, daily security scan)
+45 02 * * * /usr/bin/python3 /opt/aegis/secops/check_iam_drift.py --account helix --baseline prod >/dev/null 2>&1
+
+# [0798] IAM permission drift check (ledger / uk-lon, daily security scan)
+15 04 * * * cd /opt/aegis/secops && /usr/bin/python3 check_iam_drift.py --account orion --baseline prod >/dev/null 2>&1
+
+# [0799] Scheduled API key rotation (ledger / eu-central, every 8h drift guard)
+40 */8 * * * . ~/.bash_profile; cd /opt/aegis/secops && ./rotate_api_keys.sh --service ledger --grace-hours 24 2>&1
+
+10 */12 * * * cd /opt/aegis/secops && ./verify_fim_hashes.sh --profile core --strict >> /var/log/enterprise/secops/analytics_us-east_100.log 2>&1
+
+# ==============================================================================
+# DOMAIN 09/10 — TELEMETRY_LOGS (100 jobs)
+# ==============================================================================
+
+# [0801] Distributed trace index compaction (identity / eu-west, every 4h metrics)
+15 */4 * * * cd /srv/orbit/telemetry && /usr/bin/python3 index_trace_spans.py --cluster vortex --retention 14d >> /var/log/enterprise/telemetry/identity_eu-west_001.log 2>&1
+
+# [0802] P99 latency metric rollup (search / ap-south, every 6h metrics)
+15 */6 * * * cd /srv/orbit/telemetry && /usr/bin/python3 rollup_latency_p99.py --service search --window 1h >/dev/null 2>&1
+
+# [0803] Compressed log shipping (inventory / us-west, hourly telemetry rollup)
+45 * * * * . ~/.bash_profile; cd /srv/orbit/telemetry && ./ship_access_logs.sh --source /var/log/inventory --compress gzip >/dev/null 2>&1
+
+*/30 * * * * /usr/bin/python3 /srv/orbit/telemetry/collect_metrics.py --collector catalog --format json --quiet >/dev/null 2>&1
+
+# [0805] Distributed trace index compaction (crm / ap-south, log rotation & compaction)
+45 01 * * * cd /srv/orbit/telemetry && /usr/bin/python3 index_trace_spans.py --cluster cobalt --retention 14d >/dev/null 2>&1
+
+# [0806] Distributed trace index compaction (catalog / eu-central, log rotation & compaction)
+30 01 * * * cd /srv/orbit/telemetry && /usr/bin/python3 index_trace_spans.py --cluster vortex --retention 14d >/dev/null 2>&1
+
+# [0807] SLO error-budget burn check (crm / uk-lon, log rotation & compaction)
+55 02 * * * cd /srv/orbit/telemetry && /usr/bin/python3 check_slo_burnrate.py --service crm --alert-channel sre 2>&1
+
+00 */6 * * * . ~/.bash_profile; cd /srv/orbit/telemetry && ./prune_metric_tsdb.sh --shard ap-south-08 --keep-days 90 >> /var/log/enterprise/telemetry/catalog_ap-south_008.log 2>&1
+
+# [0809] SLO error-budget burn check (orders / ap-south, hourly telemetry rollup)
+30 * * * * cd /srv/orbit/telemetry && /usr/bin/python3 check_slo_burnrate.py --service orders --alert-channel sre >/dev/null 2>&1
+
+# [0810] SLO error-budget burn check (payments / eu-central, log rotation & compaction)
+10 01 * * * . $HOME/.bash_profile; cd /srv/orbit/telemetry && /usr/bin/python3 check_slo_burnrate.py --service payments --alert-channel sre
+
+# [0811] TSDB old block compaction (identity / us-east, hourly telemetry rollup)
+15 * * * * cd /srv/orbit/telemetry && ./prune_metric_tsdb.sh --shard us-east-11 --keep-days 90 >> /var/log/enterprise/telemetry/identity_us-east_011.log 2>&1
+
+30 * * * * /usr/bin/python3 /srv/orbit/telemetry/rollup_latency_p99.py --service crm --window 1h >/dev/null 2>&1
+
+# [0813] P99 latency metric rollup (payments / eu-central, log rotation & compaction)
+20 01 * * * /usr/bin/python3 /srv/orbit/telemetry/rollup_latency_p99.py --service payments --window 1h >/dev/null 2>&1
+
+# [0814] Host & service metrics scrape (identity / eu-central, log rotation & compaction)
+30 22 * * * cd /srv/orbit/telemetry && /usr/bin/python3 collect_metrics.py --collector identity --format json --quiet >/dev/null 2>&1
+
+# [0815] TSDB old block compaction (analytics / eu-central, log rotation & compaction)
+55 23 * * * cd /srv/orbit/telemetry && ./prune_metric_tsdb.sh --shard eu-central-15 --keep-days 90 >/dev/null 2>&1
+
+45 * * * * cd /srv/orbit/telemetry && /usr/bin/python3 check_slo_burnrate.py --service shipping --alert-channel sre >/dev/null 2>&1
+
+# [0817] SLO error-budget burn check (inventory / uk-lon, log rotation & compaction)
+10 01 * * * . $HOME/.bash_profile; cd /srv/orbit/telemetry && /usr/bin/python3 check_slo_burnrate.py --service inventory --alert-channel sre >/dev/null 2>&1
+
+# [0818] P99 latency metric rollup (billing / uk-lon, every 6h metrics)
+00 */6 * * * /usr/bin/python3 /srv/orbit/telemetry/rollup_latency_p99.py --service billing --window 1h >> /var/log/enterprise/telemetry/billing_uk-lon_018.log 2>&1
+
+# [0819] Compressed log shipping (shipping / eu-central, log rotation & compaction)
+55 02 * * * cd /srv/orbit/telemetry && ./ship_access_logs.sh --source /var/log/shipping --compress gzip >/dev/null 2>&1
+
+20 02 * * * cd /srv/orbit/telemetry && /usr/bin/python3 rollup_latency_p99.py --service shipping --window 1h >/dev/null 2>&1
+
+# [0821] P99 latency metric rollup (notify / ap-south, hourly telemetry rollup)
+15 * * * * /usr/bin/python3 /srv/orbit/telemetry/rollup_latency_p99.py --service notify --window 1h >> /var/log/enterprise/telemetry/notify_ap-south_021.log 2>&1
+
+# [0822] Compressed log shipping (ledger / eu-west, log rotation & compaction)
+55 02 * * * cd /srv/orbit/telemetry && ./ship_access_logs.sh --source /var/log/ledger --compress gzip >> /var/log/enterprise/telemetry/ledger_eu-west_022.log 2>&1
+
+# [0823] Compressed log shipping (crm / uk-lon, log rotation & compaction)
+55 23 * * * . $HOME/.bash_profile; cd /srv/orbit/telemetry && ./ship_access_logs.sh --source /var/log/crm --compress gzip
+
+00 */4 * * * . $HOME/.bash_profile; cd /srv/orbit/telemetry && /usr/bin/python3 check_slo_burnrate.py --service shipping --alert-channel sre
+
+# [0825] SLO error-budget burn check (notify / eu-west, hourly telemetry rollup)
+45 * * * * cd /srv/orbit/telemetry && /usr/bin/python3 check_slo_burnrate.py --service notify --alert-channel sre >> /var/log/enterprise/telemetry/notify_eu-west_025.log 2>&1
+
+# [0826] Compressed log shipping (analytics / us-west, every 5m telemetry)
+*/5 * * * * cd /srv/orbit/telemetry && ./ship_access_logs.sh --source /var/log/analytics --compress gzip >/dev/null 2>&1
+
+# [0827] SLO error-budget burn check (ledger / us-west, hourly telemetry rollup)
+00 * * * * /usr/bin/python3 /srv/orbit/telemetry/check_slo_burnrate.py --service ledger --alert-channel sre >> /var/log/enterprise/telemetry/ledger_us-west_027.log 2>&1
+
+*/15 * * * * cd /srv/orbit/telemetry && ./ship_access_logs.sh --source /var/log/crm --compress gzip >/dev/null 2>&1
+
+# [0829] Compressed log shipping (analytics / us-east, every 5m telemetry)
+*/5 * * * * /srv/orbit/telemetry/ship_access_logs.sh --source /var/log/analytics --compress gzip >> /var/log/enterprise/telemetry/analytics_us-east_029.log 2>&1
+
+# [0830] Distributed trace index compaction (catalog / eu-central, every 5m telemetry)
+*/5 * * * * cd /srv/orbit/telemetry && /usr/bin/python3 index_trace_spans.py --cluster cobalt --retention 14d
+
+# [0831] SLO error-budget burn check (billing / eu-west, log rotation & compaction)
+45 02 * * * cd /srv/orbit/telemetry && /usr/bin/python3 check_slo_burnrate.py --service billing --alert-channel sre >> /var/log/enterprise/telemetry/billing_eu-west_031.log 2>&1
+
+30 * * * * /usr/bin/python3 /srv/orbit/telemetry/check_slo_burnrate.py --service identity --alert-channel sre >/dev/null 2>&1
+
+# [0833] Compressed log shipping (catalog / ap-south, log rotation & compaction)
+20 02 * * * cd /srv/orbit/telemetry && ./ship_access_logs.sh --source /var/log/catalog --compress gzip >> /var/log/enterprise/telemetry/catalog_ap-south_033.log 2>&1
+
+# [0834] SLO error-budget burn check (crm / eu-central, every 6h metrics)
+45 */6 * * * cd /srv/orbit/telemetry && /usr/bin/python3 check_slo_burnrate.py --service crm --alert-channel sre >/dev/null 2>&1
+
+# [0835] Host & service metrics scrape (payments / us-west, every 4h metrics)
+15 */4 * * * cd /srv/orbit/telemetry && /usr/bin/python3 collect_metrics.py --collector payments --format json --quiet 2>&1
+
+15 * * * * /usr/bin/python3 /srv/orbit/telemetry/index_trace_spans.py --cluster vortex --retention 14d >/dev/null 2>&1
+
+# [0837] TSDB old block compaction (search / us-west, every 30m telemetry)
+*/30 * * * * cd /srv/orbit/telemetry && ./prune_metric_tsdb.sh --shard us-west-37 --keep-days 90 >/dev/null 2>&1
+
+# [0838] Compressed log shipping (search / us-east, log rotation & compaction)
+55 00 * * * /srv/orbit/telemetry/ship_access_logs.sh --source /var/log/search --compress gzip >/dev/null 2>&1
+
+# [0839] Distributed trace index compaction (notify / us-east, log rotation & compaction)
+10 02 * * * cd /srv/orbit/telemetry && /usr/bin/python3 index_trace_spans.py --cluster prism --retention 14d >> /var/log/enterprise/telemetry/notify_us-east_039.log 2>&1
+
+20 23 * * * cd /srv/orbit/telemetry && ./prune_metric_tsdb.sh --shard us-east-40 --keep-days 90 >/dev/null 2>&1
+
+# [0841] P99 latency metric rollup (ledger / ap-south, every 15m telemetry)
+*/15 * * * * cd /srv/orbit/telemetry && /usr/bin/python3 rollup_latency_p99.py --service ledger --window 1h >> /var/log/enterprise/telemetry/ledger_ap-south_041.log 2>&1
+
+# [0842] TSDB old block compaction (shipping / ap-south, log rotation & compaction)
+10 23 * * * cd /srv/orbit/telemetry && ./prune_metric_tsdb.sh --shard ap-south-42 --keep-days 90 >> /var/log/enterprise/telemetry/shipping_ap-south_042.log 2>&1
+
+# [0843] TSDB old block compaction (shipping / eu-central, log rotation & compaction)
+00 01 * * * cd /srv/orbit/telemetry && ./prune_metric_tsdb.sh --shard eu-central-43 --keep-days 90 2>&1
+
+15 */4 * * * cd /srv/orbit/telemetry && /usr/bin/python3 collect_metrics.py --collector inventory --format json --quiet >/dev/null 2>&1
+
+# [0845] TSDB old block compaction (payments / ap-south, log rotation & compaction)
+45 22 * * * cd /srv/orbit/telemetry && ./prune_metric_tsdb.sh --shard ap-south-45 --keep-days 90
+
+# [0846] Distributed trace index compaction (crm / eu-central, log rotation & compaction)
+10 23 * * * /usr/bin/python3 /srv/orbit/telemetry/index_trace_spans.py --cluster orion --retention 14d >/dev/null 2>&1
+
+# [0847] P99 latency metric rollup (crm / us-east, hourly telemetry rollup)
+00 * * * * cd /srv/orbit/telemetry && /usr/bin/python3 rollup_latency_p99.py --service crm --window 1h >> /var/log/enterprise/telemetry/crm_us-east_047.log 2>&1
+
+*/30 * * * * cd /srv/orbit/telemetry && /usr/bin/python3 check_slo_burnrate.py --service crm --alert-channel sre >/dev/null 2>&1
+
+# [0849] Host & service metrics scrape (notify / ap-south, every 15m telemetry)
+*/15 * * * * cd /srv/orbit/telemetry && /usr/bin/python3 collect_metrics.py --collector notify --format json --quiet >> /var/log/enterprise/telemetry/notify_ap-south_049.log 2>&1
+
+# [0850] Distributed trace index compaction (search / eu-central, log rotation & compaction)
+10 22 * * * cd /srv/orbit/telemetry && /usr/bin/python3 index_trace_spans.py --cluster prism --retention 14d >/dev/null 2>&1
+
+# [0851] P99 latency metric rollup (billing / eu-west, log rotation & compaction)
+00 01 * * * cd /srv/orbit/telemetry && /usr/bin/python3 rollup_latency_p99.py --service billing --window 1h 2>&1
+
+*/30 * * * * /usr/bin/python3 /srv/orbit/telemetry/collect_metrics.py --collector analytics --format json --quiet >/dev/null 2>&1
+
+# [0853] TSDB old block compaction (catalog / uk-lon, log rotation & compaction)
+30 02 * * * cd /srv/orbit/telemetry && ./prune_metric_tsdb.sh --shard uk-lon-53 --keep-days 90 >> /var/log/enterprise/telemetry/catalog_uk-lon_053.log 2>&1
+
+# [0854] SLO error-budget burn check (analytics / us-east, every 10m telemetry)
+*/10 * * * * cd /srv/orbit/telemetry && /usr/bin/python3 check_slo_burnrate.py --service analytics --alert-channel sre >/dev/null 2>&1
+
+# [0855] P99 latency metric rollup (inventory / us-east, log rotation & compaction)
+00 23 * * * . ~/.bash_profile; cd /srv/orbit/telemetry && /usr/bin/python3 rollup_latency_p99.py --service inventory --window 1h >> /var/log/enterprise/telemetry/inventory_us-east_055.log 2>&1
+
+00 00 * * * . ~/.bash_profile; cd /srv/orbit/telemetry && /usr/bin/python3 collect_metrics.py --collector catalog --format json --quiet >/dev/null 2>&1
+
+# [0857] Compressed log shipping (analytics / ap-south, hourly telemetry rollup)
+30 * * * * cd /srv/orbit/telemetry && ./ship_access_logs.sh --source /var/log/analytics --compress gzip >> /var/log/enterprise/telemetry/analytics_ap-south_057.log 2>&1
+
+# [0858] P99 latency metric rollup (search / eu-central, hourly telemetry rollup)
+45 * * * * cd /srv/orbit/telemetry && /usr/bin/python3 rollup_latency_p99.py --service search --window 1h >/dev/null 2>&1
+
+# [0859] Distributed trace index compaction (shipping / us-east, log rotation & compaction)
+55 02 * * * /usr/bin/python3 /srv/orbit/telemetry/index_trace_spans.py --cluster stratos --retention 14d >/dev/null 2>&1
+
+00 01 * * * . $HOME/.bash_profile; cd /srv/orbit/telemetry && /usr/bin/python3 check_slo_burnrate.py --service search --alert-channel sre >> /var/log/enterprise/telemetry/search_us-east_060.log 2>&1
+
+# [0861] Host & service metrics scrape (billing / eu-central, hourly telemetry rollup)
+45 * * * * /usr/bin/python3 /srv/orbit/telemetry/collect_metrics.py --collector billing --format json --quiet >> /var/log/enterprise/telemetry/billing_eu-central_061.log 2>&1
+
+# [0862] Distributed trace index compaction (notify / eu-west, every 6h metrics)
+30 */6 * * * /usr/bin/python3 /srv/orbit/telemetry/index_trace_spans.py --cluster helix --retention 14d >/dev/null 2>&1
+
+# [0863] SLO error-budget burn check (shipping / us-west, log rotation & compaction)
+00 23 * * * /usr/bin/python3 /srv/orbit/telemetry/check_slo_burnrate.py --service shipping --alert-channel sre >> /var/log/enterprise/telemetry/shipping_us-west_063.log 2>&1
+
+45 02 * * * cd /srv/orbit/telemetry && ./ship_access_logs.sh --source /var/log/analytics --compress gzip >/dev/null 2>&1
+
+# [0865] TSDB old block compaction (inventory / eu-central, log rotation & compaction)
+10 02 * * * /srv/orbit/telemetry/prune_metric_tsdb.sh --shard eu-central-65 --keep-days 90 >> /var/log/enterprise/telemetry/inventory_eu-central_065.log 2>&1
+
+# [0866] Compressed log shipping (billing / ap-south, every 4h metrics)
+30 */4 * * * /srv/orbit/telemetry/ship_access_logs.sh --source /var/log/billing --compress gzip >/dev/null 2>&1
+
+# [0867] TSDB old block compaction (analytics / us-east, every 4h metrics)
+00 */4 * * * /srv/orbit/telemetry/prune_metric_tsdb.sh --shard us-east-67 --keep-days 90 >> /var/log/enterprise/telemetry/analytics_us-east_067.log 2>&1
+
+15 */4 * * * cd /srv/orbit/telemetry && /usr/bin/python3 check_slo_burnrate.py --service crm --alert-channel sre >> /var/log/enterprise/telemetry/crm_eu-west_068.log 2>&1
+
+# [0869] Compressed log shipping (search / eu-west, log rotation & compaction)
+00 02 * * * cd /srv/orbit/telemetry && ./ship_access_logs.sh --source /var/log/search --compress gzip >/dev/null 2>&1
+
+# [0870] SLO error-budget burn check (shipping / us-west, log rotation & compaction)
+20 23 * * * cd /srv/orbit/telemetry && /usr/bin/python3 check_slo_burnrate.py --service shipping --alert-channel sre >/dev/null 2>&1
+
+# [0871] Compressed log shipping (ledger / us-east, every 6h metrics)
+15 */6 * * * cd /srv/orbit/telemetry && ./ship_access_logs.sh --source /var/log/ledger --compress gzip >> /var/log/enterprise/telemetry/ledger_us-east_071.log 2>&1
+
+00 */6 * * * . ~/.bash_profile; cd /srv/orbit/telemetry && /usr/bin/python3 index_trace_spans.py --cluster prism --retention 14d >/dev/null 2>&1
+
+# [0873] TSDB old block compaction (search / eu-central, log rotation & compaction)
+30 02 * * * cd /srv/orbit/telemetry && ./prune_metric_tsdb.sh --shard eu-central-73 --keep-days 90 >> /var/log/enterprise/telemetry/search_eu-central_073.log 2>&1
+
+# [0874] P99 latency metric rollup (billing / us-east, log rotation & compaction)
+10 01 * * * cd /srv/orbit/telemetry && /usr/bin/python3 rollup_latency_p99.py --service billing --window 1h >/dev/null 2>&1
+
+# [0875] Compressed log shipping (notify / eu-west, log rotation & compaction)
+45 23 * * * /srv/orbit/telemetry/ship_access_logs.sh --source /var/log/notify --compress gzip
+
+30 01 * * * cd /srv/orbit/telemetry && ./ship_access_logs.sh --source /var/log/identity --compress gzip >> /var/log/enterprise/telemetry/identity_us-west_076.log 2>&1
+
+# [0877] SLO error-budget burn check (notify / us-west, every 15m telemetry)
+*/15 * * * * /usr/bin/python3 /srv/orbit/telemetry/check_slo_burnrate.py --service notify --alert-channel sre >/dev/null 2>&1
+
+# [0878] P99 latency metric rollup (notify / us-east, log rotation & compaction)
+30 02 * * * cd /srv/orbit/telemetry && /usr/bin/python3 rollup_latency_p99.py --service notify --window 1h >> /var/log/enterprise/telemetry/notify_us-east_078.log 2>&1
+
+# [0879] Host & service metrics scrape (billing / ap-south, log rotation & compaction)
+55 22 * * * cd /srv/orbit/telemetry && /usr/bin/python3 collect_metrics.py --collector billing --format json --quiet >/dev/null 2>&1
+
+30 02 * * * cd /srv/orbit/telemetry && /usr/bin/python3 check_slo_burnrate.py --service identity --alert-channel sre >> /var/log/enterprise/telemetry/identity_uk-lon_080.log 2>&1
+
+# [0881] Distributed trace index compaction (identity / uk-lon, every 6h metrics)
+15 */6 * * * /usr/bin/python3 /srv/orbit/telemetry/index_trace_spans.py --cluster alpha --retention 14d >> /var/log/enterprise/telemetry/identity_uk-lon_081.log 2>&1
+
+# [0882] P99 latency metric rollup (inventory / ap-south, log rotation & compaction)
+45 23 * * * cd /srv/orbit/telemetry && /usr/bin/python3 rollup_latency_p99.py --service inventory --window 1h >> /var/log/enterprise/telemetry/inventory_ap-south_082.log 2>&1
+
+# [0883] Distributed trace index compaction (catalog / eu-west, every 4h metrics)
+30 */4 * * * cd /srv/orbit/telemetry && /usr/bin/python3 index_trace_spans.py --cluster stratos --retention 14d 2>&1
+
+10 01 * * * . ~/.bash_profile; cd /srv/orbit/telemetry && ./ship_access_logs.sh --source /var/log/payments --compress gzip >/dev/null 2>&1
+
+# [0885] TSDB old block compaction (inventory / eu-central, log rotation & compaction)
+30 02 * * * cd /srv/orbit/telemetry && ./prune_metric_tsdb.sh --shard eu-central-85 --keep-days 90 >> /var/log/enterprise/telemetry/inventory_eu-central_085.log 2>&1
+
+# [0886] Host & service metrics scrape (catalog / uk-lon, log rotation & compaction)
+55 01 * * * cd /srv/orbit/telemetry && /usr/bin/python3 collect_metrics.py --collector catalog --format json --quiet >> /var/log/enterprise/telemetry/catalog_uk-lon_086.log 2>&1
+
+# [0887] TSDB old block compaction (identity / uk-lon, log rotation & compaction)
+20 22 * * * /srv/orbit/telemetry/prune_metric_tsdb.sh --shard uk-lon-87 --keep-days 90 >/dev/null 2>&1
+
+55 22 * * * cd /srv/orbit/telemetry && /usr/bin/python3 check_slo_burnrate.py --service ledger --alert-channel sre >> /var/log/enterprise/telemetry/ledger_us-west_088.log 2>&1
+
+# [0889] Host & service metrics scrape (notify / ap-south, log rotation & compaction)
+00 22 * * * cd /srv/orbit/telemetry && /usr/bin/python3 collect_metrics.py --collector notify --format json --quiet >/dev/null 2>&1
+
+# [0890] TSDB old block compaction (identity / uk-lon, every 10m telemetry)
+*/10 * * * * cd /srv/orbit/telemetry && ./prune_metric_tsdb.sh --shard uk-lon-90 --keep-days 90
+
+# [0891] Compressed log shipping (orders / us-west, log rotation & compaction)
+45 01 * * * . ~/.bash_profile; cd /srv/orbit/telemetry && ./ship_access_logs.sh --source /var/log/orders --compress gzip >> /var/log/enterprise/telemetry/orders_us-west_091.log 2>&1
+
+00 */4 * * * cd /srv/orbit/telemetry && /usr/bin/python3 collect_metrics.py --collector identity --format json --quiet >/dev/null 2>&1
+
+# [0893] Compressed log shipping (crm / uk-lon, every 6h metrics)
+15 */6 * * * cd /srv/orbit/telemetry && ./ship_access_logs.sh --source /var/log/crm --compress gzip >/dev/null 2>&1
+
+# [0894] Distributed trace index compaction (billing / us-west, every 5m telemetry)
+*/5 * * * * cd /srv/orbit/telemetry && /usr/bin/python3 index_trace_spans.py --cluster zenith --retention 14d >/dev/null 2>&1
+
+# [0895] Compressed log shipping (identity / us-west, log rotation & compaction)
+45 02 * * * . ~/.bash_profile; cd /srv/orbit/telemetry && ./ship_access_logs.sh --source /var/log/identity --compress gzip >/dev/null 2>&1
+
+30 * * * * /usr/bin/python3 /srv/orbit/telemetry/check_slo_burnrate.py --service inventory --alert-channel sre
+
+# [0897] SLO error-budget burn check (analytics / eu-west, hourly telemetry rollup)
+00 * * * * cd /srv/orbit/telemetry && /usr/bin/python3 check_slo_burnrate.py --service analytics --alert-channel sre >> /var/log/enterprise/telemetry/analytics_eu-west_097.log 2>&1
+
+# [0898] P99 latency metric rollup (orders / eu-west, log rotation & compaction)
+30 00 * * * /usr/bin/python3 /srv/orbit/telemetry/rollup_latency_p99.py --service orders --window 1h >> /var/log/enterprise/telemetry/orders_eu-west_098.log 2>&1
+
+# [0899] SLO error-budget burn check (search / eu-central, log rotation & compaction)
+10 23 * * * . $HOME/.bash_profile; cd /srv/orbit/telemetry && /usr/bin/python3 check_slo_burnrate.py --service search --alert-channel sre >/dev/null 2>&1
+
+55 22 * * * cd /srv/orbit/telemetry && /usr/bin/python3 index_trace_spans.py --cluster prism --retention 14d 2>&1
+
+# ==============================================================================
+# DOMAIN 10/10 — STORAGE_ARCHIVE (100 jobs)
+# ==============================================================================
+
+# [0901] Static asset CDN sync (inventory / uk-lon, weekend archive sweep)
+40 02 * * 6 cd /srv/vault/cold && ./sync_cdn_assets.sh --origin inventory --edge uk-lon >> /var/log/enterprise/archive/inventory_uk-lon_001.log 2>&1
+
+# [0902] Temporary cache directory cleanup (catalog / us-west, nightly storage maintenance)
+45 22 * * * cd /srv/vault/cold && ./purge_tmp_cache.sh --path /tmp/catalog_cache --mtime 7 >> /var/log/enterprise/archive/catalog_us-west_002.log 2>&1
+
+# [0903] Temporary cache directory cleanup (notify / us-east, nightly storage maintenance)
+30 01 * * * /srv/vault/cold/purge_tmp_cache.sh --path /tmp/notify_cache --mtime 7 >/dev/null 2>&1
+
+15 02 * * * /srv/vault/cold/sync_cdn_assets.sh --origin orders --edge us-west >/dev/null 2>&1
+
+# [0905] Cold-archive manifest checksum check (analytics / eu-central, annual cold retention)
+@yearly cd /srv/vault/cold && /usr/bin/python3 verify_glacier_manifest.py --manifest alpha-05.json >/dev/null 2>&1
+
+# [0906] Orphan object storage GC (shipping / ap-south, nightly storage maintenance)
+30 22 * * * cd /srv/vault/cold && /usr/bin/python3 gc_orphan_blobs.py --bucket media-ap-south --dry-run false >/dev/null 2>&1
+
+# [0907] Cold-archive manifest checksum check (shipping / us-east, weekend archive sweep)
+40 03 * * 0 . ~/.bash_profile; cd /srv/vault/cold && /usr/bin/python3 verify_glacier_manifest.py --manifest helix-07.json >> /var/log/enterprise/archive/shipping_us-east_007.log 2>&1
+
+30 03 * * * cd /srv/vault/cold && ./purge_tmp_cache.sh --path /tmp/identity_cache --mtime 7 >/dev/null 2>&1
+
+# [0909] Temporary cache directory cleanup (billing / us-east, quarterly cold archive)
+30 02 1 1,4,7,10 * /srv/vault/cold/purge_tmp_cache.sh --path /tmp/billing_cache --mtime 7 >/dev/null 2>&1
+
+# [0910] Temporary cache directory cleanup (billing / ap-south, annual cold retention)
+@yearly cd /srv/vault/cold && ./purge_tmp_cache.sh --path /tmp/billing_cache --mtime 7 >/dev/null 2>&1
+
+# [0911] Historical report rotation (crm / eu-west, nightly storage maintenance)
+45 22 * * * . $HOME/.bash_profile; cd /srv/vault/cold && ./rotate_reports.ksh --dir /var/reports/crm --keep 30 >> /var/log/enterprise/archive/crm_eu-west_011.log 2>&1
+
+00 02 * * 6 /srv/vault/cold/purge_tmp_cache.sh --path /tmp/analytics_cache --mtime 7 >/dev/null 2>&1
+
+# [0913] Static asset CDN sync (identity / ap-south, nightly storage maintenance)
+15 23 * * * cd /srv/vault/cold && ./sync_cdn_assets.sh --origin identity --edge ap-south >> /var/log/enterprise/archive/identity_ap-south_013.log 2>&1
+
+# [0914] Historical report rotation (crm / us-east, nightly storage maintenance)
+15 01 * * * . $HOME/.bash_profile; cd /srv/vault/cold && ./rotate_reports.ksh --dir /var/reports/crm --keep 30 2>&1
+
+# [0915] Quarterly encrypted cold archive (inventory / ap-south, annual cold retention)
+@yearly /srv/vault/cold/archive_quarter.sh --vault ap-south --encrypt --verify-checksum >> /var/log/enterprise/archive/inventory_ap-south_015.log 2>&1
+
+30 03 * * * cd /srv/vault/cold && /usr/bin/python3 gc_orphan_blobs.py --bucket media-eu-west --dry-run false >/dev/null 2>&1
+
+# [0917] Quarterly encrypted cold archive (notify / eu-central, nightly storage maintenance)
+45 02 * * * cd /srv/vault/cold && ./archive_quarter.sh --vault eu-central --encrypt --verify-checksum
+
+# [0918] Orphan object storage GC (crm / uk-lon, weekend archive sweep)
+40 03 * * 6 /usr/bin/python3 /srv/vault/cold/gc_orphan_blobs.py --bucket media-uk-lon --dry-run false >/dev/null 2>&1
+
+# [0919] Static asset CDN sync (identity / us-east, nightly storage maintenance)
+00 02 * * * cd /srv/vault/cold && ./sync_cdn_assets.sh --origin identity --edge us-east >/dev/null 2>&1
+
+45 00 * * * . ~/.bash_profile; cd /srv/vault/cold && ./rotate_reports.ksh --dir /var/reports/analytics --keep 30 >> /var/log/enterprise/archive/analytics_us-east_020.log 2>&1
+
+# [0921] Quarterly encrypted cold archive (payments / us-east, quarterly cold archive)
+00 02 1 1,4,7,10 * cd /srv/vault/cold && ./archive_quarter.sh --vault us-east --encrypt --verify-checksum
+
+# [0922] Cold-archive manifest checksum check (analytics / us-east, daily cleanup)
+@daily cd /srv/vault/cold && /usr/bin/python3 verify_glacier_manifest.py --manifest nova-22.json >/dev/null 2>&1
+
+# [0923] Orphan object storage GC (ledger / eu-central, nightly storage maintenance)
+45 23 * * * /usr/bin/python3 /srv/vault/cold/gc_orphan_blobs.py --bucket media-eu-central --dry-run false >> /var/log/enterprise/archive/ledger_eu-central_023.log 2>&1
+
+00 04 * * * . $HOME/.bash_profile; cd /srv/vault/cold && ./rotate_reports.ksh --dir /var/reports/shipping --keep 30 >> /var/log/enterprise/archive/shipping_uk-lon_024.log 2>&1
+
+# [0925] Quarterly encrypted cold archive (ledger / ap-south, nightly storage maintenance)
+15 03 * * * /srv/vault/cold/archive_quarter.sh --vault ap-south --encrypt --verify-checksum >/dev/null 2>&1
+
+# [0926] Historical report rotation (payments / us-east, quarterly cold archive)
+00 02 1 1,4,7,10 * . ~/.bash_profile; cd /srv/vault/cold && ./rotate_reports.ksh --dir /var/reports/payments --keep 30 2>&1
+
+# [0927] Static asset CDN sync (analytics / us-east, nightly storage maintenance)
+30 02 * * * . $HOME/.bash_profile; cd /srv/vault/cold && ./sync_cdn_assets.sh --origin analytics --edge us-east 2>&1
+
+45 01 * * * /srv/vault/cold/archive_quarter.sh --vault ap-south --encrypt --verify-checksum >/dev/null 2>&1
+
+# [0929] Orphan object storage GC (crm / eu-west, nightly storage maintenance)
+00 03 * * * . $HOME/.bash_profile; cd /srv/vault/cold && /usr/bin/python3 gc_orphan_blobs.py --bucket media-eu-west --dry-run false >/dev/null 2>&1
+
+# [0930] Quarterly encrypted cold archive (search / eu-west, nightly storage maintenance)
+15 03 * * * /srv/vault/cold/archive_quarter.sh --vault eu-west --encrypt --verify-checksum >> /var/log/enterprise/archive/search_eu-west_030.log 2>&1
+
+# [0931] Quarterly encrypted cold archive (notify / eu-west, daily cleanup)
+@daily cd /srv/vault/cold && ./archive_quarter.sh --vault eu-west --encrypt --verify-checksum >> /var/log/enterprise/archive/notify_eu-west_031.log 2>&1
+
+@yearly cd /srv/vault/cold && /usr/bin/python3 verify_glacier_manifest.py --manifest cobalt-32.json >> /var/log/enterprise/archive/catalog_ap-south_032.log 2>&1
+
+# [0933] Cold-archive manifest checksum check (ledger / uk-lon, weekend archive sweep)
+40 02 * * 0 cd /srv/vault/cold && /usr/bin/python3 verify_glacier_manifest.py --manifest zenith-33.json 2>&1
+
+# [0934] Quarterly encrypted cold archive (catalog / eu-central, nightly storage maintenance)
+00 02 * * * cd /srv/vault/cold && ./archive_quarter.sh --vault eu-central --encrypt --verify-checksum >> /var/log/enterprise/archive/catalog_eu-central_034.log 2>&1
+
+# [0935] Quarterly encrypted cold archive (crm / us-west, nightly storage maintenance)
+00 02 * * * /srv/vault/cold/archive_quarter.sh --vault us-west --encrypt --verify-checksum >/dev/null 2>&1
+
+30 03 1 1,4,7,10 * cd /srv/vault/cold && ./purge_tmp_cache.sh --path /tmp/catalog_cache --mtime 7 >/dev/null 2>&1
+
+# [0937] Quarterly encrypted cold archive (orders / us-west, weekend archive sweep)
+20 03 * * 0 cd /srv/vault/cold && ./archive_quarter.sh --vault us-west --encrypt --verify-checksum >/dev/null 2>&1
+
+# [0938] Temporary cache directory cleanup (inventory / us-west, weekend archive sweep)
+20 02 * * 0 cd /srv/vault/cold && ./purge_tmp_cache.sh --path /tmp/inventory_cache --mtime 7 >/dev/null 2>&1
+
+# [0939] Static asset CDN sync (payments / eu-central, nightly storage maintenance)
+15 04 * * * /srv/vault/cold/sync_cdn_assets.sh --origin payments --edge eu-central >> /var/log/enterprise/archive/payments_eu-central_039.log 2>&1
+
+30 02 1 1,4,7,10 * /usr/bin/python3 /srv/vault/cold/gc_orphan_blobs.py --bucket media-eu-west --dry-run false >/dev/null 2>&1
+
+# [0941] Quarterly encrypted cold archive (notify / eu-central, quarterly cold archive)
+30 03 1 1,4,7,10 * /srv/vault/cold/archive_quarter.sh --vault eu-central --encrypt --verify-checksum >/dev/null 2>&1
+
+# [0942] Historical report rotation (analytics / us-west, daily cleanup)
+@daily . $HOME/.bash_profile; cd /srv/vault/cold && ./rotate_reports.ksh --dir /var/reports/analytics --keep 30 2>&1
+
+# [0943] Quarterly encrypted cold archive (crm / us-east, nightly storage maintenance)
+00 03 * * * /srv/vault/cold/archive_quarter.sh --vault us-east --encrypt --verify-checksum
+
+@daily . ~/.bash_profile; cd /srv/vault/cold && ./rotate_reports.ksh --dir /var/reports/search --keep 30 >/dev/null 2>&1
+
+# [0945] Temporary cache directory cleanup (ledger / us-east, quarterly cold archive)
+00 02 1 1,4,7,10 * cd /srv/vault/cold && ./purge_tmp_cache.sh --path /tmp/ledger_cache --mtime 7 >> /var/log/enterprise/archive/ledger_us-east_045.log 2>&1
+
+# [0946] Orphan object storage GC (ledger / eu-central, nightly storage maintenance)
+15 02 * * * cd /srv/vault/cold && /usr/bin/python3 gc_orphan_blobs.py --bucket media-eu-central --dry-run false >/dev/null 2>&1
+
+# [0947] Quarterly encrypted cold archive (payments / eu-west, weekend archive sweep)
+40 02 * * 6 /srv/vault/cold/archive_quarter.sh --vault eu-west --encrypt --verify-checksum >/dev/null 2>&1
+
+30 02 * * * . $HOME/.bash_profile; cd /srv/vault/cold && ./rotate_reports.ksh --dir /var/reports/catalog --keep 30 >> /var/log/enterprise/archive/catalog_us-east_048.log 2>&1
+
+# [0949] Historical report rotation (crm / us-west, nightly storage maintenance)
+30 03 * * * . ~/.bash_profile; cd /srv/vault/cold && ./rotate_reports.ksh --dir /var/reports/crm --keep 30 >/dev/null 2>&1
+
+# [0950] Orphan object storage GC (analytics / eu-west, nightly storage maintenance)
+45 02 * * * cd /srv/vault/cold && /usr/bin/python3 gc_orphan_blobs.py --bucket media-eu-west --dry-run false >> /var/log/enterprise/archive/analytics_eu-west_050.log 2>&1
+
+# [0951] Cold-archive manifest checksum check (notify / us-east, nightly storage maintenance)
+15 22 * * * cd /srv/vault/cold && /usr/bin/python3 verify_glacier_manifest.py --manifest cobalt-51.json >> /var/log/enterprise/archive/notify_us-east_051.log 2>&1
+
+40 02 * * 0 . ~/.bash_profile; cd /srv/vault/cold && ./sync_cdn_assets.sh --origin inventory --edge eu-west >> /var/log/enterprise/archive/inventory_eu-west_052.log 2>&1
+
+# [0953] Temporary cache directory cleanup (catalog / ap-south, nightly storage maintenance)
+30 00 * * * . ~/.bash_profile; cd /srv/vault/cold && ./purge_tmp_cache.sh --path /tmp/catalog_cache --mtime 7 >/dev/null 2>&1
+
+# [0954] Quarterly encrypted cold archive (analytics / ap-south, nightly storage maintenance)
+15 22 * * * /srv/vault/cold/archive_quarter.sh --vault ap-south --encrypt --verify-checksum >> /var/log/enterprise/archive/analytics_ap-south_054.log 2>&1
+
+# [0955] Cold-archive manifest checksum check (crm / us-east, daily cleanup)
+@daily /usr/bin/python3 /srv/vault/cold/verify_glacier_manifest.py --manifest vortex-55.json 2>&1
+
+20 02 * * 0 . $HOME/.bash_profile; cd /srv/vault/cold && /usr/bin/python3 verify_glacier_manifest.py --manifest helix-56.json 2>&1
+
+# [0957] Static asset CDN sync (orders / us-west, quarterly cold archive)
+00 03 1 1,4,7,10 * /srv/vault/cold/sync_cdn_assets.sh --origin orders --edge us-west >> /var/log/enterprise/archive/orders_us-west_057.log 2>&1
+
+# [0958] Historical report rotation (identity / eu-west, nightly storage maintenance)
+15 23 * * * . ~/.bash_profile; cd /srv/vault/cold && ./rotate_reports.ksh --dir /var/reports/identity --keep 30 >/dev/null 2>&1
+
+# [0959] Orphan object storage GC (orders / us-west, nightly storage maintenance)
+45 23 * * * cd /srv/vault/cold && /usr/bin/python3 gc_orphan_blobs.py --bucket media-us-west --dry-run false >> /var/log/enterprise/archive/orders_us-west_059.log 2>&1
+
+00 02 * * * /srv/vault/cold/sync_cdn_assets.sh --origin billing --edge us-east >/dev/null 2>&1
+
+# [0961] Temporary cache directory cleanup (shipping / uk-lon, weekend archive sweep)
+20 03 * * 0 cd /srv/vault/cold && ./purge_tmp_cache.sh --path /tmp/shipping_cache --mtime 7 >/dev/null 2>&1
+
+# [0962] Temporary cache directory cleanup (catalog / us-east, nightly storage maintenance)
+45 00 * * * /srv/vault/cold/purge_tmp_cache.sh --path /tmp/catalog_cache --mtime 7 >/dev/null 2>&1
+
+# [0963] Cold-archive manifest checksum check (billing / eu-west, nightly storage maintenance)
+15 02 * * * cd /srv/vault/cold && /usr/bin/python3 verify_glacier_manifest.py --manifest cobalt-63.json >> /var/log/enterprise/archive/billing_eu-west_063.log 2>&1
+
+00 02 1 1,4,7,10 * . $HOME/.bash_profile; cd /srv/vault/cold && /usr/bin/python3 gc_orphan_blobs.py --bucket media-ap-south --dry-run false >/dev/null 2>&1
+
+# [0965] Static asset CDN sync (analytics / eu-central, nightly storage maintenance)
+45 01 * * * . ~/.bash_profile; cd /srv/vault/cold && ./sync_cdn_assets.sh --origin analytics --edge eu-central >/dev/null 2>&1
+
+# [0966] Temporary cache directory cleanup (identity / us-east, nightly storage maintenance)
+45 22 * * * cd /srv/vault/cold && ./purge_tmp_cache.sh --path /tmp/identity_cache --mtime 7 >/dev/null 2>&1
+
+# [0967] Temporary cache directory cleanup (search / us-west, daily cleanup)
+@daily cd /srv/vault/cold && ./purge_tmp_cache.sh --path /tmp/search_cache --mtime 7 >> /var/log/enterprise/archive/search_us-west_067.log 2>&1
+
+30 02 1 1,4,7,10 * /srv/vault/cold/archive_quarter.sh --vault uk-lon --encrypt --verify-checksum >> /var/log/enterprise/archive/orders_uk-lon_068.log 2>&1
+
+# [0969] Quarterly encrypted cold archive (payments / uk-lon, nightly storage maintenance)
+45 23 * * * /srv/vault/cold/archive_quarter.sh --vault uk-lon --encrypt --verify-checksum >> /var/log/enterprise/archive/payments_uk-lon_069.log 2>&1
+
+# [0970] Cold-archive manifest checksum check (billing / uk-lon, weekend archive sweep)
+40 03 * * 6 cd /srv/vault/cold && /usr/bin/python3 verify_glacier_manifest.py --manifest zenith-70.json >/dev/null 2>&1
+
+# [0971] Temporary cache directory cleanup (crm / eu-west, annual cold retention)
+@yearly cd /srv/vault/cold && ./purge_tmp_cache.sh --path /tmp/crm_cache --mtime 7 >> /var/log/enterprise/archive/crm_eu-west_071.log 2>&1
+
+40 02 * * 0 . $HOME/.bash_profile; cd /srv/vault/cold && ./rotate_reports.ksh --dir /var/reports/identity --keep 30
+
+# [0973] Temporary cache directory cleanup (payments / uk-lon, weekend archive sweep)
+40 03 * * 0 . $HOME/.bash_profile; cd /srv/vault/cold && ./purge_tmp_cache.sh --path /tmp/payments_cache --mtime 7 >/dev/null 2>&1
+
+# [0974] Quarterly encrypted cold archive (notify / eu-central, daily cleanup)
+@daily /srv/vault/cold/archive_quarter.sh --vault eu-central --encrypt --verify-checksum >/dev/null 2>&1
+
+# [0975] Cold-archive manifest checksum check (notify / eu-central, nightly storage maintenance)
+00 02 * * * . ~/.bash_profile; cd /srv/vault/cold && /usr/bin/python3 verify_glacier_manifest.py --manifest alpha-75.json >/dev/null 2>&1
+
+@yearly cd /srv/vault/cold && ./archive_quarter.sh --vault eu-west --encrypt --verify-checksum >> /var/log/enterprise/archive/search_eu-west_076.log 2>&1
+
+# [0977] Orphan object storage GC (search / us-east, annual cold retention)
+@yearly cd /srv/vault/cold && /usr/bin/python3 gc_orphan_blobs.py --bucket media-us-east --dry-run false >/dev/null 2>&1
+
+# [0978] Orphan object storage GC (shipping / eu-central, nightly storage maintenance)
+30 00 * * * /usr/bin/python3 /srv/vault/cold/gc_orphan_blobs.py --bucket media-eu-central --dry-run false >> /var/log/enterprise/archive/shipping_eu-central_078.log 2>&1
+
+# [0979] Historical report rotation (payments / ap-south, weekend archive sweep)
+40 02 * * 0 . ~/.bash_profile; cd /srv/vault/cold && ./rotate_reports.ksh --dir /var/reports/payments --keep 30 2>&1
+
+30 03 * * * . $HOME/.bash_profile; cd /srv/vault/cold && ./sync_cdn_assets.sh --origin search --edge ap-south >/dev/null 2>&1
+
+# [0981] Temporary cache directory cleanup (inventory / eu-west, nightly storage maintenance)
+00 04 * * * cd /srv/vault/cold && ./purge_tmp_cache.sh --path /tmp/inventory_cache --mtime 7 >> /var/log/enterprise/archive/inventory_eu-west_081.log 2>&1
+
+# [0982] Historical report rotation (crm / us-east, nightly storage maintenance)
+15 02 * * * . $HOME/.bash_profile; cd /srv/vault/cold && ./rotate_reports.ksh --dir /var/reports/crm --keep 30 >/dev/null 2>&1
+
+# [0983] Historical report rotation (payments / us-east, weekend archive sweep)
+20 02 * * 6 . ~/.bash_profile; cd /srv/vault/cold && ./rotate_reports.ksh --dir /var/reports/payments --keep 30 >> /var/log/enterprise/archive/payments_us-east_083.log 2>&1
+
+15 01 * * * . ~/.bash_profile; cd /srv/vault/cold && ./rotate_reports.ksh --dir /var/reports/identity --keep 30 >/dev/null 2>&1
+
+# [0985] Temporary cache directory cleanup (identity / ap-south, nightly storage maintenance)
+15 01 * * * cd /srv/vault/cold && ./purge_tmp_cache.sh --path /tmp/identity_cache --mtime 7 >/dev/null 2>&1
+
+# [0986] Quarterly encrypted cold archive (crm / eu-central, daily cleanup)
+@daily cd /srv/vault/cold && ./archive_quarter.sh --vault eu-central --encrypt --verify-checksum >> /var/log/enterprise/archive/crm_eu-central_086.log 2>&1
+
+# [0987] Static asset CDN sync (payments / us-west, weekend archive sweep)
+00 02 * * 6 /srv/vault/cold/sync_cdn_assets.sh --origin payments --edge us-west >/dev/null 2>&1
+
+00 04 * * * . $HOME/.bash_profile; cd /srv/vault/cold && ./rotate_reports.ksh --dir /var/reports/ledger --keep 30 >/dev/null 2>&1
+
+# [0989] Quarterly encrypted cold archive (analytics / eu-west, quarterly cold archive)
+30 03 1 1,4,7,10 * /srv/vault/cold/archive_quarter.sh --vault eu-west --encrypt --verify-checksum >/dev/null 2>&1
+
+# [0990] Historical report rotation (analytics / eu-west, annual cold retention)
+@yearly . ~/.bash_profile; cd /srv/vault/cold && ./rotate_reports.ksh --dir /var/reports/analytics --keep 30 >/dev/null 2>&1
+
+# [0991] Static asset CDN sync (payments / eu-west, quarterly cold archive)
+00 03 1 1,4,7,10 * cd /srv/vault/cold && ./sync_cdn_assets.sh --origin payments --edge eu-west >/dev/null 2>&1
+
+30 04 * * * cd /srv/vault/cold && ./archive_quarter.sh --vault eu-west --encrypt --verify-checksum >> /var/log/enterprise/archive/crm_eu-west_092.log 2>&1
+
+# [0993] Temporary cache directory cleanup (crm / us-west, weekend archive sweep)
+00 03 * * 0 cd /srv/vault/cold && ./purge_tmp_cache.sh --path /tmp/crm_cache --mtime 7 >/dev/null 2>&1
+
+# [0994] Temporary cache directory cleanup (payments / eu-central, nightly storage maintenance)
+15 01 * * * cd /srv/vault/cold && ./purge_tmp_cache.sh --path /tmp/payments_cache --mtime 7 >/dev/null 2>&1
+
+# [0995] Historical report rotation (inventory / eu-central, weekend archive sweep)
+20 03 * * 0 . $HOME/.bash_profile; cd /srv/vault/cold && ./rotate_reports.ksh --dir /var/reports/inventory --keep 30 >> /var/log/enterprise/archive/inventory_eu-central_095.log 2>&1
+
+30 01 * * * . $HOME/.bash_profile; cd /srv/vault/cold && ./purge_tmp_cache.sh --path /tmp/orders_cache --mtime 7 >> /var/log/enterprise/archive/orders_eu-west_096.log 2>&1
+
+# [0997] Orphan object storage GC (orders / eu-west, nightly storage maintenance)
+45 23 * * * cd /srv/vault/cold && /usr/bin/python3 gc_orphan_blobs.py --bucket media-eu-west --dry-run false >/dev/null 2>&1
+
+# [0998] Historical report rotation (analytics / us-west, nightly storage maintenance)
+45 01 * * * . ~/.bash_profile; cd /srv/vault/cold && ./rotate_reports.ksh --dir /var/reports/analytics --keep 30
+
+# [0999] Static asset CDN sync (inventory / uk-lon, weekend archive sweep)
+00 02 * * 6 cd /srv/vault/cold && ./sync_cdn_assets.sh --origin inventory --edge uk-lon >/dev/null 2>&1
+
+40 03 * * 0 . $HOME/.bash_profile; cd /srv/vault/cold && ./archive_quarter.sh --vault us-west --encrypt --verify-checksum >/dev/null 2>&1

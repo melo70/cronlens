@@ -122,6 +122,9 @@ python3 cronlens.py
 # Read from a local file
 python3 cronlens.py sample_crontab.txt
 
+# Try the 1,000-job enterprise showcase (24h histogram, Next Up queue, instant / filter)
+python3 cronlens.py sample_crontab_1000.txt --preset btop
+
 # Read from stdin pipe (requires an interactive /dev/tty)
 crontab -l | python3 cronlens.py -
 
