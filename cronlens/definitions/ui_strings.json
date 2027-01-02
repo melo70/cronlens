@@ -8,6 +8,11 @@
       "br": "╯",
       "h": "─",
       "v": "│",
+      "tee_l": "├",
+      "tee_r": "┤",
+      "tee_t": "┬",
+      "tee_b": "┴",
+      "cross": "┼",
       "tab_l": "┐",
       "tab_r": "┌",
       "b_tab_l": "┘",
@@ -33,6 +38,11 @@
       "br": "+",
       "h": "-",
       "v": "|",
+      "tee_l": "+",
+      "tee_r": "+",
+      "tee_t": "+",
+      "tee_b": "+",
+      "cross": "+",
       "tab_l": "[",
       "tab_r": "]",
       "b_tab_l": "[",
@@ -63,5 +73,12 @@
     "inspector": "inspector",
     "system_audit": "env & audit",
     "jobs": "jobs"
+  },
+  "modal_strings": {
+    "help_col_function": "Function",
+    "help_col_description": "Description",
+    "empty_comment_hint": "(no comment — tip: add a # comment above this job in crontab)",
+    "job_nav_unicode": "←→",
+    "job_nav_ascii": "Lt/Rt"
   }
 }

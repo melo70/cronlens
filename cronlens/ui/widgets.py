@@ -548,8 +548,11 @@ class JobsTableWidget(Widget):
         list_height = max(1, inner.h - 2)
 
         headers, rows, col_gap, widths = ctx.table_layout_fn(ctx.visible, inner.w)
-        col_attrs = ctx.theme.cell_attrs(
-            full_cron=ctx.full_cron, show_user=ctx.system_crontab
+        col_attrs_even = ctx.theme.cell_attrs(
+            full_cron=ctx.full_cron, show_user=ctx.system_crontab, alternate=False
+        )
+        col_attrs_odd = ctx.theme.cell_attrs(
+            full_cron=ctx.full_cron, show_user=ctx.system_crontab, alternate=True
         )
 
         header_line = " " + CursesRenderer.format_row(
@@ -582,12 +585,13 @@ class JobsTableWidget(Widget):
                         stdscr, ry, inner.x, padded, inner.w, ctx.theme.selected
                     )
                 else:
+                    row_attrs = col_attrs_odd if (idx_item % 2 == 1) else col_attrs_even
                     CursesRenderer.draw_colored_row(
                         stdscr,
                         ry,
                         rows[idx_item],
                         widths,
-                        col_attrs,
+                        row_attrs,
                         inner.x + inner.w,
                         ascii_mode=ctx.ascii_mode,
                         gap=col_gap,
@@ -650,8 +654,11 @@ class ClassicTableWidget(Widget):
         list_height = max(1, footer_y - list_top)
 
         headers, rows, col_gap, widths = ctx.table_layout_fn(ctx.visible, max_x)
-        col_attrs = ctx.theme.cell_attrs(
-            full_cron=ctx.full_cron, show_user=ctx.system_crontab
+        col_attrs_even = ctx.theme.cell_attrs(
+            full_cron=ctx.full_cron, show_user=ctx.system_crontab, alternate=False
+        )
+        col_attrs_odd = ctx.theme.cell_attrs(
+            full_cron=ctx.full_cron, show_user=ctx.system_crontab, alternate=True
         )
 
         header_line = " " + CursesRenderer.format_row(
@@ -678,12 +685,13 @@ class ClassicTableWidget(Widget):
                     padded = line_str.ljust(max_x)
                     BtopChromeRenderer.safe_addnstr(stdscr, y, 0, padded, max_x, ctx.theme.selected)
                 else:
+                    row_attrs = col_attrs_odd if (idx_item % 2 == 1) else col_attrs_even
                     CursesRenderer.draw_colored_row(
                         stdscr,
                         y,
                         rows[idx_item],
                         widths,
-                        col_attrs,
+                        row_attrs,
                         max_x,
                         ascii_mode=ctx.ascii_mode,
                         gap=col_gap,

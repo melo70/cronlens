@@ -119,9 +119,13 @@ class CronLensApp:
         self.pending_change_text = ""
         self.pending_change_sha256 = ""
         self.pending_change_summary: list[tuple[str, str]] = []
+        self.detail_modal_cursor = 0
+        self.detail_modal_total_rows = 0
         self.detail_modal_offset = 0
         self.detail_modal_max_scroll = 0
         self.detail_modal_page = 1
+        self._detail_body_offset_y = 2
+        self._help_list_offset_y = 2
         self.env_modal_offset = 0
         self.env_modal_max_scroll = 0
         self.env_modal_page = 1
@@ -516,6 +520,7 @@ class CronLensApp:
                     view_mode=self.help_modal_view,
                 )
             )
+            self._help_list_offset_y = CursesRenderer.last_help_list_offset_y
         elif self.show_log_modal:
             self.log_modal_offset, self.log_modal_max_scroll, self.log_modal_page = (
                 CursesRenderer.draw_log_modal(
@@ -576,8 +581,11 @@ class CronLensApp:
                     ascii_mode=self.ascii_mode,
                     theme=theme,
                     scroll_offset=self.detail_modal_offset,
+                    cursor_idx=self.detail_modal_cursor,
                 )
             )
+            self.detail_modal_total_rows = CursesRenderer.last_detail_total_rows
+            self._detail_body_offset_y = CursesRenderer.last_detail_body_offset_y
 
         self._active_modal_rect = CursesRenderer.last_modal_rect
         return list_height
@@ -752,13 +760,14 @@ class CronLensApp:
                     0, min(self.env_modal_max_scroll, self.env_modal_offset + scroll_step)
                 )
             elif self.show_modal:
+                if self.detail_modal_total_rows > 0:
+                    self.detail_modal_cursor = max(
+                        0, min(self.detail_modal_total_rows - 1, self.detail_modal_cursor + step)
+                    )
                 if self.detail_modal_max_scroll > 0:
                     self.detail_modal_offset = max(
                         0, min(self.detail_modal_max_scroll, self.detail_modal_offset + scroll_step)
                     )
-                elif visible_count:
-                    self.selected = max(0, min(visible_count - 1, self.selected + step))
-                    self.detail_modal_offset = 0
             elif visible_count:
                 self.selected = max(0, min(visible_count - 1, self.selected + step))
             return
@@ -788,7 +797,7 @@ class CronLensApp:
             if self.help_modal_view == "list" and rect is not None:
                 sy, sx, _mh, mw = rect
                 if sx + 1 <= mx < sx + mw - 1:
-                    row_rel = my - (sy + 2)
+                    row_rel = my - (sy + self._help_list_offset_y)
                     if 0 <= row_rel < self.help_modal_page:
                         clicked_idx = self.help_modal_offset + row_rel
                         topic_count = len(CursesRenderer.help_topics(ascii_mode=self.ascii_mode))
@@ -817,7 +826,17 @@ class CronLensApp:
         if self.show_modal:
             if not self._point_in_rect(mx, my, rect):
                 self.show_modal = False
+                self.detail_modal_cursor = 0
                 self.detail_modal_offset = 0
+                return
+            if rect is not None and self.detail_modal_total_rows > 0:
+                sy, sx, _mh, mw = rect
+                if sx + 1 <= mx < sx + mw - 1:
+                    row_rel = my - (sy + self._detail_body_offset_y)
+                    if 0 <= row_rel < self.detail_modal_page:
+                        clicked_row = self.detail_modal_offset + row_rel
+                        if 0 <= clicked_row < self.detail_modal_total_rows:
+                            self.detail_modal_cursor = clicked_row
             return
 
         if self.show_theme_modal:
@@ -878,6 +897,7 @@ class CronLensApp:
         # Clicking on Inspector panel opens full Job Details modal
         if self._inspector_rect is not None and self._inspector_rect.contains(mx, my):
             if visible_count and double_click:
+                self.detail_modal_cursor = 0
                 self.detail_modal_offset = 0
                 self.show_modal = True
             return
@@ -900,6 +920,7 @@ class CronLensApp:
             if 0 <= clicked_idx < visible_count:
                 self.selected = clicked_idx
                 if double_click:
+                    self.detail_modal_cursor = 0
                     self.detail_modal_offset = 0
                     self.show_modal = True
 
@@ -1350,26 +1371,44 @@ class CronLensApp:
 
     def _handle_detail_modal_key(self, key: int | str, visible_count: int) -> None:
         action = self.keymap.resolve("detail_modal", key)
+        max_row = max(0, self.detail_modal_total_rows - 1) if self.detail_modal_total_rows > 0 else self.detail_modal_max_scroll
         if action == "close":
             self.show_modal = False
+            self.detail_modal_cursor = 0
             self.detail_modal_offset = 0
+        elif action == "row_down":
+            if self.detail_modal_cursor < max_row:
+                self.detail_modal_cursor += 1
+            elif self.detail_modal_offset < self.detail_modal_max_scroll:
+                self.detail_modal_offset += 1
+        elif action == "row_up":
+            if self.detail_modal_cursor > 0:
+                self.detail_modal_cursor -= 1
+            elif self.detail_modal_offset > 0:
+                self.detail_modal_offset -= 1
         elif action == "next_job":
             if visible_count and self.selected < visible_count - 1:
                 self.selected += 1
+                self.detail_modal_cursor = 0
                 self.detail_modal_offset = 0
         elif action == "prev_job":
             if self.selected > 0:
                 self.selected -= 1
+                self.detail_modal_cursor = 0
                 self.detail_modal_offset = 0
         elif action == "page_down":
             self.detail_modal_offset = min(
                 self.detail_modal_max_scroll, self.detail_modal_offset + self.detail_modal_page
             )
+            self.detail_modal_cursor = min(max_row, self.detail_modal_cursor + self.detail_modal_page)
         elif action == "page_up":
             self.detail_modal_offset = max(0, self.detail_modal_offset - self.detail_modal_page)
+            self.detail_modal_cursor = max(0, self.detail_modal_cursor - self.detail_modal_page)
         elif action == "jump_top":
+            self.detail_modal_cursor = 0
             self.detail_modal_offset = 0
         elif action == "jump_bottom":
+            self.detail_modal_cursor = max_row
             self.detail_modal_offset = self.detail_modal_max_scroll
         elif action == "toggle_bw":
             self.theme_manager.toggle_color()
@@ -1485,6 +1524,7 @@ class CronLensApp:
             self._save_preferences()
         elif action == "open_detail":
             if visible_count:
+                self.detail_modal_cursor = 0
                 self.detail_modal_offset = 0
                 self.show_modal = True
         return True

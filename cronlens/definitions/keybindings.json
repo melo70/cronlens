@@ -39,8 +39,10 @@
     },
     "detail_modal": {
       "close": ["KEY_ESC", "ENTER", "SPACE", "q", "Q"],
-      "next_job": ["KEY_DOWN", "j"],
-      "prev_job": ["KEY_UP", "k"],
+      "row_down": ["KEY_DOWN", "j"],
+      "row_up": ["KEY_UP", "k"],
+      "prev_job": ["KEY_LEFT", "["],
+      "next_job": ["KEY_RIGHT", "]"],
       "page_down": ["KEY_NPAGE"],
       "page_up": ["KEY_PPAGE"],
       "jump_top": ["g"],

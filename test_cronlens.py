@@ -472,14 +472,20 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
 
         app.show_modal = True
         app.detail_modal_max_scroll = 10
+        app.detail_modal_total_rows = 15
         app.detail_modal_page = 4
         app._handle_detail_modal_key(cronlens.curses.KEY_NPAGE, 2)
         self.assertEqual(app.detail_modal_offset, 4)
+        self.assertEqual(app.detail_modal_cursor, 4)
         app._handle_detail_modal_key("G", 2)
         self.assertEqual(app.detail_modal_offset, 10)
-        # Switching to the next job resets detail scroll offset
-        app._handle_detail_modal_key("j", 2)
+        self.assertEqual(app.detail_modal_cursor, 14)
+        # Up/Down navigates rows inside Job Details; Left/Right switches job and resets cursor/scroll
+        app._handle_detail_modal_key("k", 2)
+        self.assertEqual(app.detail_modal_cursor, 13)
+        app._handle_detail_modal_key(cronlens.curses.KEY_RIGHT, 2)
         self.assertEqual(app.selected, 1)
+        self.assertEqual(app.detail_modal_cursor, 0)
         self.assertEqual(app.detail_modal_offset, 0)
 
     def test_rev06_compute_widths_narrow_terminal_no_overflow(self) -> None:
@@ -2962,6 +2968,105 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
             proc = subprocess.run(cmd, cwd=repo_dir, capture_output=True, text=True, timeout=10)
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertEqual(proc.stdout.strip(), f"cronlens {cronlens.__version__}")
+
+    def test_v201_zebra_rows_modal_dividers_italic_hint_and_row_nav(self) -> None:
+        # 1. Theme-aware zebra striping produces darker alternate row attributes
+        nord = next(p for p in ThemeManager.PALETTES if p.name == "Nord")
+        with mock.patch.object(cronlens.curses, "COLOR_PAIRS", 64, create=True), \
+             mock.patch.object(cronlens.curses, "init_pair"), \
+             mock.patch.object(cronlens.curses, "color_pair", side_effect=lambda n: n * 256):
+            theme = ThemeManager.build_theme(True, True, nord, -1)
+            even_attrs = theme.cell_attrs(full_cron=False, show_user=False, alternate=False)
+            odd_attrs = theme.cell_attrs(full_cron=False, show_user=False, alternate=True)
+            self.assertNotEqual(even_attrs, odd_attrs)
+            for attr in odd_attrs:
+                self.assertTrue(bool(attr & cronlens.curses.A_DIM))
+                self.assertFalse(bool(attr & cronlens.curses.A_BOLD))
+
+        # 2. Job Details modal: header (Job # + Comment or italic tip), vertical btop divider, Up/Down row nav
+        entries = CronParser.parse_entries(
+            [
+                "# Daily backup job",
+                "15 08-18 * * 1-5 /bin/job1.sh",
+                "",
+                "00 03 * * * /bin/job2_no_comment.sh",
+            ]
+        )
+
+        class _CapWin:
+            def __init__(self, h: int, w: int) -> None:
+                self.h, self.w = h, w
+                self.calls: list[tuple[int, int, str, int]] = []
+
+            def getmaxyx(self) -> tuple[int, int]:
+                return self.h, self.w
+
+            def erase(self) -> None:
+                self.calls.clear()
+
+            def addnstr(self, y: int, x: int, text: str, _max_len: int, attr: int = 0) -> None:
+                self.calls.append((y, x, text, attr))
+
+            def insstr(self, y: int, x: int, text: str, attr: int = 0) -> None:
+                self.calls.append((y, x, text, attr))
+
+            def noutrefresh(self) -> None:
+                pass
+
+        wins: list[_CapWin] = []
+        with mock.patch.object(
+            cronlens.curses,
+            "newwin",
+            side_effect=lambda h, w, _sy, _sx: wins.append(_CapWin(h, w)) or wins[-1],
+        ):
+            # Job with comment
+            CursesRenderer.draw_detail_modal(
+                _CapWin(22, 88), entries[0], "(1/2)", ascii_mode=False, theme=cronlens.Theme.monochrome(), cursor_idx=2  # type: ignore[arg-type]
+            )
+            txt_with = "\n".join(c[2] for c in wins[-1].calls)
+            self.assertIn("Job #1", txt_with)
+            self.assertIn("Daily backup job", txt_with)
+            self.assertIn("│", txt_with)
+            self.assertIn("┬", txt_with)
+
+            # Job without comment -> shows italic tip
+            CursesRenderer.draw_detail_modal(
+                _CapWin(22, 88), entries[1], "(2/2)", ascii_mode=False, theme=cronlens.Theme.monochrome(), cursor_idx=0  # type: ignore[arg-type]
+            )
+            tip_calls = [c for c in wins[-1].calls if "tip:" in c[2]]
+            self.assertTrue(tip_calls, "Expected empty-comment tip in Job Details header")
+            italic_flag = getattr(cronlens.curses, "A_ITALIC", 0)
+            if italic_flag:
+                self.assertTrue(bool(tip_calls[0][3] & italic_flag))
+
+            # Help modal list renders Function | Description header + vertical divider
+            CursesRenderer.draw_help_modal(
+                _CapWin(20, 88), ascii_mode=False, theme=cronlens.Theme.monochrome(), cursor_idx=0, view_mode="list"  # type: ignore[arg-type]
+            )
+            help_txt = "\n".join(c[2] for c in wins[-1].calls)
+            self.assertIn("Function", help_txt)
+            self.assertIn("Description", help_txt)
+            self.assertIn("┼", help_txt)
+            self.assertIn("│", help_txt)
+
+        # 3. Up/Down row navigation in Job Details + Left/Right job switching
+        app = CronLensApp(
+            entries=entries,
+            env_vars=[],
+            config=AppConfig(audit_enabled=False),
+            ascii_mode=False,
+        )
+        app.show_modal = True
+        app.detail_modal_total_rows = 10
+        app.detail_modal_cursor = 0
+        app._handle_detail_modal_key(cronlens.curses.KEY_DOWN, 2)
+        self.assertEqual(app.detail_modal_cursor, 1)
+        app._handle_detail_modal_key(cronlens.curses.KEY_UP, 2)
+        self.assertEqual(app.detail_modal_cursor, 0)
+        app._handle_detail_modal_key(cronlens.curses.KEY_RIGHT, 2)
+        self.assertEqual(app.selected, 1)
+        app._handle_detail_modal_key(cronlens.curses.KEY_LEFT, 2)
+        self.assertEqual(app.selected, 0)
 
 
 if __name__ == "__main__":

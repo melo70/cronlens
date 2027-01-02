@@ -4,10 +4,10 @@
     {
       "keys": "↑↓, j / k",
       "keys_ascii": "Up/Dn, j / k",
-      "summary": "Move selection (job in details, scroll in modals)",
+      "summary": "Move selection (navigate rows in table, Help & Job Details)",
       "title": "Navigation (Up / Down / j / k)",
-      "description": "Moves the highlighted row up or down by one entry in the main jobs panel. In btop dashboard presets the live Inspector panel updates immediately. Inside Job Details it switches jobs; inside Theme Picker, Backups, and Help it moves the cursor; inside Environment, Diff, and Audit Log it scrolls.",
-      "related": "TUI: PgUp/PgDn, g/G, mouse wheel",
+      "description": "Moves the highlighted row up or down by one entry in the jobs table, inside the Job Details modal (with Left/Right switching jobs), and inside the Help, Theme Picker, and Backups modals; scrolls inside Environment, Diff, and Audit Log.",
+      "related": "TUI: PgUp/PgDn, g/G, Left/Right (switch job in details), mouse wheel",
       "examples": [
         "Press 'j' or Down arrow to step through active cron jobs one by one.",
         "Open Job Details with Enter, then press 'j'/'k' to audit jobs rapidly.",

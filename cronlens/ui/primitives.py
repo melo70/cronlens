@@ -21,6 +21,11 @@ class BorderGlyphs:
     br: str
     h: str
     v: str
+    tee_l: str
+    tee_r: str
+    tee_t: str
+    tee_b: str
+    cross: str
     tab_l: str
     tab_r: str
     b_tab_l: str
@@ -56,6 +61,11 @@ class BorderGlyphs:
                 br=str(raw.get("br", "+")),
                 h=str(raw.get("h", "-")),
                 v=str(raw.get("v", "|")),
+                tee_l=str(raw.get("tee_l", "+")),
+                tee_r=str(raw.get("tee_r", "+")),
+                tee_t=str(raw.get("tee_t", "+")),
+                tee_b=str(raw.get("tee_b", "+")),
+                cross=str(raw.get("cross", "+")),
                 tab_l=str(raw.get("tab_l", "[")),
                 tab_r=str(raw.get("tab_r", "]")),
                 b_tab_l=str(raw.get("b_tab_l", "[")),
@@ -82,6 +92,11 @@ class BorderGlyphs:
             br=str(raw.get("br", "╯")),
             h=str(raw.get("h", "─")),
             v=str(raw.get("v", "│")),
+            tee_l=str(raw.get("tee_l", "├")),
+            tee_r=str(raw.get("tee_r", "┤")),
+            tee_t=str(raw.get("tee_t", "┬")),
+            tee_b=str(raw.get("tee_b", "┴")),
+            cross=str(raw.get("cross", "┼")),
             tab_l=str(raw.get("tab_l", "┐")),
             tab_r=str(raw.get("tab_r", "┌")),
             b_tab_l=str(raw.get("b_tab_l", "┘")),

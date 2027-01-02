@@ -116,10 +116,12 @@ class ThemeManager:
 
     PALETTES: list[ColorPalette] = []
     WHITE_BACKGROUNDS: frozenset[int] = frozenset({curses.COLOR_WHITE, 15, 231, 255})
+    ZEBRA_ROWS: bool = True
 
     @classmethod
     def reload_definitions(cls) -> None:
         cls.PALETTES, cls.WHITE_BACKGROUNDS = cls._load_palettes_from_definitions()
+        cls.ZEBRA_ROWS = bool(DefinitionRegistry.get_themes().get("zebra_rows", True))
 
     def __init__(self, initial_theme: str = "Classic", color_enabled: bool = True) -> None:
         if not self.PALETTES:
@@ -372,6 +374,7 @@ class ThemeManager:
             meter_low=meter_low,
             meter_mid=meter_mid,
             meter_high=meter_high,
+            zebra_rows=cls.ZEBRA_ROWS,
         )
 
 

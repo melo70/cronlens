@@ -23,6 +23,8 @@ class KeymapDispatcher:
             "SPACE": (" ",),
             "KEY_UP": (curses.KEY_UP,),
             "KEY_DOWN": (curses.KEY_DOWN,),
+            "KEY_LEFT": (curses.KEY_LEFT,),
+            "KEY_RIGHT": (curses.KEY_RIGHT,),
             "KEY_NPAGE": (curses.KEY_NPAGE,),
             "KEY_PPAGE": (curses.KEY_PPAGE,),
             "KEY_RESIZE": (curses.KEY_RESIZE,),

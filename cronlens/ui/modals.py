@@ -18,6 +18,9 @@ class CursesRenderer:
     """Stateless curses drawing primitives for tables, boxes, and modal windows."""
 
     last_modal_rect: tuple[int, int, int, int] | None = None
+    last_detail_total_rows: int = 0
+    last_detail_body_offset_y: int = 2
+    last_help_list_offset_y: int = 2
 
     @staticmethod
     def safe_addnstr(
@@ -144,13 +147,29 @@ class CursesRenderer:
         ascii_mode: bool,
         theme: Theme,
         scroll_offset: int = 0,
+        cursor_idx: int | None = None,
     ) -> tuple[int, int, int]:
         max_y, max_x = stdscr.getmaxyx()
         if max_y < 10 or max_x < 34:
+            cls.last_detail_total_rows = 0
             return 0, 0, 1
 
+        g = BorderGlyphs.for_mode(ascii_mode)
+        modal_strings = DefinitionRegistry.get_ui_strings().get("modal_strings", {})
+        empty_comment_hint = str(
+            modal_strings.get(
+                "empty_comment_hint",
+                "(no comment — tip: add a # comment above this job in crontab)",
+            )
+        )
+        job_nav = str(
+            modal_strings.get(
+                "job_nav_ascii" if ascii_mode else "job_nav_unicode",
+                "Lt/Rt" if ascii_mode else "←→",
+            )
+        )
+
         fields: list[tuple[str, str, int]] = [
-            ("Job #", f"#{entry.index + 1}", theme.accent),
             ("Schedule", entry.schedule_summary, theme.time),
             ("Summary", entry.human_schedule, theme.freq),
             ("Next run", entry.next_run_display(), theme.accent),
@@ -165,15 +184,47 @@ class CursesRenderer:
                 ("Options", entry.options, theme.options),
                 ("Environment", entry.profile, theme.env),
                 ("Redirect", entry.redirect, theme.env),
-                ("Comment", entry.comment, theme.accent),
                 ("Cron line", entry.raw_line, theme.raw),
             ]
         )
 
         label_w = max(len(lbl) for lbl, _, _ in fields)
-        modal_w = min(max(58, max_x - 8), 88, max_x - 2)
+        modal_w = min(max(60, max_x - 8), 90, max_x - 2)
         inner_w = modal_w - 4
-        val_w = max(12, inner_w - label_w - 3)
+        # Column layout inside win: [2..2+label_w) label, [2+label_w] ' ', [2+label_w+1] g.v, [2+label_w+2] ' ', [2+label_w+3..) value
+        sep_x = 2 + label_w + 1
+        val_x = sep_x + 2
+        val_w = max(12, modal_w - 2 - val_x)
+
+        # Build structured header: Job # + Comment (or italic tip when empty)
+        header_rows: list[tuple[str, str, int, int]] = []
+        header_rows.append((f"Job #{entry.index + 1}", pos_label, theme.title, theme.dim))
+
+        comment_prefix = "Comment : "
+        comment_w = max(12, inner_w - len(comment_prefix))
+        italic_attr = getattr(curses, "A_ITALIC", 0)
+        if entry.comment and entry.comment != "-":
+            wrapped_comment: list[str] = []
+            for sub in entry.comment.split("\n"):
+                wrapped_comment.extend(
+                    textwrap.wrap(
+                        sub, width=comment_w, break_long_words=True, break_on_hyphens=False
+                    )
+                    or [sub]
+                )
+            for idx_c, chunk in enumerate(wrapped_comment[:3]):
+                lead = comment_prefix if idx_c == 0 else (" " * len(comment_prefix))
+                header_rows.append((lead, chunk, theme.dim, theme.accent))
+        else:
+            wrapped_tip = textwrap.wrap(
+                empty_comment_hint,
+                width=comment_w,
+                break_long_words=True,
+                break_on_hyphens=False,
+            ) or [empty_comment_hint]
+            for idx_c, chunk in enumerate(wrapped_tip[:2]):
+                lead = comment_prefix if idx_c == 0 else (" " * len(comment_prefix))
+                header_rows.append((lead, chunk, theme.dim, theme.dim | italic_attr))
 
         rendered_lines: list[tuple[str, str, bool, int]] = []
         for lbl, val, val_attr in fields:
@@ -189,16 +240,29 @@ class CursesRenderer:
             for i, chunk in enumerate(wrapped):
                 rendered_lines.append((lbl if i == 0 else "", chunk, i == 0, val_attr))
 
-        desired_h = len(rendered_lines) + 6
+        # Vertical space: top border (1) + header_rows + divider (1) + content + blank (1) + footer (1) + bot border (1)
+        chrome_rows = 1 + len(header_rows) + 1 + 3
+        desired_h = len(rendered_lines) + chrome_rows
         modal_h = min(desired_h, max_y - 2)
         start_y = max(0, (max_y - modal_h) // 2)
         start_x = max(0, (max_x - modal_w) // 2)
         cls.last_modal_rect = (start_y, start_x, modal_h, modal_w)
 
         total_lines = len(rendered_lines)
-        max_content_rows = max(1, modal_h - 5)
+        cls.last_detail_total_rows = total_lines
+        body_start_y = 1 + len(header_rows) + 1
+        cls.last_detail_body_offset_y = body_start_y
+        max_content_rows = max(1, modal_h - chrome_rows)
         max_scroll = max(0, total_lines - max_content_rows)
         clamped_offset = max(0, min(scroll_offset, max_scroll))
+
+        safe_cursor: int | None = None
+        if cursor_idx is not None and total_lines > 0:
+            safe_cursor = max(0, min(cursor_idx, total_lines - 1))
+            if safe_cursor < clamped_offset:
+                clamped_offset = safe_cursor
+            elif safe_cursor >= clamped_offset + max_content_rows:
+                clamped_offset = safe_cursor - max_content_rows + 1
 
         try:
             win = curses.newwin(modal_h, modal_w, start_y, start_x)
@@ -226,26 +290,59 @@ class CursesRenderer:
                 theme.title,
             )
 
+            # Render structured header (Job # + Comment / italic tip)
+            for h_idx, (left_txt, right_txt, l_attr, r_attr) in enumerate(header_rows):
+                hy = 1 + h_idx
+                if hy >= modal_h - 3:
+                    break
+                cls.safe_addnstr(win, hy, 2, left_txt, inner_w, l_attr)
+                if right_txt:
+                    rx = 2 + len(left_txt) + (2 if h_idx == 0 else 0)
+                    rem = max(0, modal_w - 2 - rx)
+                    cls.safe_addnstr(
+                        win,
+                        hy,
+                        rx,
+                        TextSanitizer.truncate(right_txt, rem, ascii_mode=ascii_mode),
+                        rem,
+                        r_attr,
+                    )
+
+            # Render btop horizontal header divider with T-junction above vertical column divider
+            div_y = 1 + len(header_rows)
+            if div_y < modal_h - 2:
+                left_bar_len = max(0, sep_x - 1)
+                right_bar_len = max(0, (modal_w - 1) - sep_x - 1)
+                div_line = g.tee_l + (g.h * left_bar_len) + g.tee_t + (g.h * right_bar_len) + g.tee_r
+                cls.safe_addnstr(win, div_y, 0, div_line, modal_w, theme.box_inspector)
+
+            # Render spec rows with btop vertical divider `│` and optional row highlight
             visible_slice = rendered_lines[clamped_offset : clamped_offset + max_content_rows]
             for idx_line, (lbl, chunk, is_first, val_attr) in enumerate(visible_slice):
-                y = 2 + idx_line
-                if is_first:
-                    label_str = f"{lbl:<{label_w}} :"
-                    cls.safe_addnstr(win, y, 2, label_str, label_w + 2, val_attr or theme.accent)
-                effective_attr = theme.dim if chunk == "-" else val_attr
-                cls.safe_addnstr(win, y, 2 + label_w + 3, chunk, val_w, effective_attr)
+                y = body_start_y + idx_line
+                if y >= modal_h - 2:
+                    break
+                row_abs = clamped_offset + idx_line
+                if safe_cursor is not None and row_abs == safe_cursor:
+                    lbl_cell = f"{lbl:<{label_w}}" if is_first else (" " * label_w)
+                    val_cell = TextSanitizer.truncate(chunk, val_w, ascii_mode=ascii_mode)
+                    full_row = f"{lbl_cell} {g.v} {val_cell}".ljust(inner_w)
+                    cls.safe_addnstr(win, y, 2, full_row, inner_w, theme.selected)
+                else:
+                    if is_first:
+                        cls.safe_addnstr(
+                            win, y, 2, f"{lbl:<{label_w}}", label_w, val_attr or theme.accent
+                        )
+                    cls.safe_addnstr(win, y, sep_x, g.v, 1, theme.box_inspector)
+                    effective_attr = theme.dim if chunk == "-" else val_attr
+                    cls.safe_addnstr(win, y, val_x, chunk, val_w, effective_attr)
 
             footer_y = modal_h - 2
-            nav_keys = BorderGlyphs.for_mode(ascii_mode).nav
-            if max_scroll > 0:
-                footer_txt = (
-                    f"Esc/Enter/q: close  {nav_keys}: job  PgUp/PgDn: scroll  "
-                    f"b: B&W  c/C: theme"
-                )
-            else:
-                footer_txt = (
-                    f"Esc/Enter/q: close  {nav_keys}: job  b: B&W  c/C: theme  Ctrl+L: redraw"
-                )
+            nav_keys = g.nav
+            footer_txt = (
+                f"Esc/Enter/q: close  {nav_keys}/jk: row  {job_nav}: job  "
+                f"PgUp/PgDn: page  b: B&W  c/C: theme"
+            )
             cls.safe_addnstr(
                 win,
                 footer_y,
@@ -618,19 +715,30 @@ class CursesRenderer:
                 del win
             return clamped_offset, max_scroll, max_content_rows
 
-        key_w = max(len(t.keys) for t in topics)
-        modal_w = min(max(64, max_x - 8), 84, max_x - 2)
+        g = BorderGlyphs.for_mode(ascii_mode)
+        modal_strings = DefinitionRegistry.get_ui_strings().get("modal_strings", {})
+        col_func = str(modal_strings.get("help_col_function", "Function"))
+        col_desc = str(modal_strings.get("help_col_description", "Description"))
+
+        key_w = max(len(col_func), *(len(t.keys) for t in topics))
+        modal_w = min(max(66, max_x - 8), 88, max_x - 2)
         inner_w = modal_w - 4
-        desc_w = max(14, inner_w - key_w - 4)
+        # Layout inside win: [2] ' ', [3..3+key_w) key, [3+key_w] ' ', [3+key_w+1] g.v, [3+key_w+2] ' ', [3+key_w+3..) desc
+        sep_x = 3 + key_w + 1
+        desc_x = sep_x + 2
+        desc_w = max(14, modal_w - 2 - desc_x)
 
         total_lines = len(topics)
-        desired_h = total_lines + 6
+        # top border (1) + header row (1) + divider (1) + topics + blank (1) + footer (1) + bot border (1) = +6
+        chrome_rows = 6
+        desired_h = total_lines + chrome_rows
         modal_h = min(desired_h, max_y - 2)
         start_y = max(0, (max_y - modal_h) // 2)
         start_x = max(0, (max_x - modal_w) // 2)
         cls.last_modal_rect = (start_y, start_x, modal_h, modal_w)
+        cls.last_help_list_offset_y = 3
 
-        max_content_rows = max(1, modal_h - 5)
+        max_content_rows = max(1, modal_h - chrome_rows)
         max_scroll = max(0, total_lines - max_content_rows)
         clamped_offset = max(0, min(scroll_offset, max_scroll))
         if safe_cursor < clamped_offset:
@@ -663,24 +771,41 @@ class CursesRenderer:
                 theme.title,
             )
 
+            # Column header row + btop cross-junction horizontal divider
+            cls.safe_addnstr(win, 1, 3, f"{col_func:<{key_w}}", key_w, theme.title)
+            cls.safe_addnstr(win, 1, sep_x, g.v, 1, theme.box_jobs)
+            cls.safe_addnstr(
+                win,
+                1,
+                desc_x,
+                TextSanitizer.truncate(col_desc, desc_w, ascii_mode=ascii_mode),
+                desc_w,
+                theme.title,
+            )
+            left_bar_len = max(0, sep_x - 1)
+            right_bar_len = max(0, (modal_w - 1) - sep_x - 1)
+            div_line = g.tee_l + (g.h * left_bar_len) + g.cross + (g.h * right_bar_len) + g.tee_r
+            cls.safe_addnstr(win, 2, 0, div_line, modal_w, theme.box_jobs)
+
             for row_i in range(max_content_rows):
                 t_idx = clamped_offset + row_i
                 if t_idx >= total_lines:
                     break
                 topic = topics[t_idx]
-                y = 2 + row_i
+                y = 3 + row_i
                 desc_trunc = TextSanitizer.truncate(
                     topic.summary, desc_w, ascii_mode=ascii_mode
                 )
                 if t_idx == safe_cursor:
-                    line = f" {topic.keys:<{key_w}}   {desc_trunc}"
+                    line = f" {topic.keys:<{key_w}} {g.v} {desc_trunc}"
                     padded = TextSanitizer.truncate(
                         line, inner_w, ascii_mode=ascii_mode
                     ).ljust(inner_w)
                     cls.safe_addnstr(win, y, 2, padded, inner_w, theme.selected)
                 else:
                     cls.safe_addnstr(win, y, 3, f"{topic.keys:<{key_w}}", key_w, theme.accent)
-                    cls.safe_addnstr(win, y, 3 + key_w + 3, desc_trunc, desc_w, theme.command)
+                    cls.safe_addnstr(win, y, sep_x, g.v, 1, theme.box_jobs)
+                    cls.safe_addnstr(win, y, desc_x, desc_trunc, desc_w, theme.command)
 
             footer_y = modal_h - 2
             footer_txt = f"Enter: details & examples  {nav_keys}/jk: select  Esc/?/h/q: close"

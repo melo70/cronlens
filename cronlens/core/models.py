@@ -289,6 +289,7 @@ class Theme:
     meter_low: int = 0
     meter_mid: int = 0
     meter_high: int = 0
+    zebra_rows: bool = True
 
     def __post_init__(self) -> None:
         if not self.box_timeline:
@@ -342,10 +343,12 @@ class Theme:
             meter_high=curses.A_BOLD,
         )
 
-    def cell_attrs(self, full_cron: bool, show_user: bool = False) -> list[int]:
+    def cell_attrs(
+        self, full_cron: bool, show_user: bool = False, alternate: bool = False
+    ) -> list[int]:
         if full_cron:
             if show_user:
-                return [
+                base = [
                     self.dim,
                     self.time,
                     self.time,
@@ -356,16 +359,22 @@ class Theme:
                     self.directory,
                     self.command,
                 ]
-            return [
-                self.dim,
-                self.time,
-                self.time,
-                self.freq,
-                self.freq,
-                self.freq,
-                self.directory,
-                self.command,
-            ]
-        if show_user:
-            return [self.dim, self.time, self.freq, self.accent, self.directory, self.command]
-        return [self.dim, self.time, self.freq, self.directory, self.command]
+            else:
+                base = [
+                    self.dim,
+                    self.time,
+                    self.time,
+                    self.freq,
+                    self.freq,
+                    self.freq,
+                    self.directory,
+                    self.command,
+                ]
+        elif show_user:
+            base = [self.dim, self.time, self.freq, self.accent, self.directory, self.command]
+        else:
+            base = [self.dim, self.time, self.freq, self.directory, self.command]
+
+        if alternate and self.zebra_rows:
+            return [(attr & ~curses.A_BOLD) | curses.A_DIM for attr in base]
+        return base
