@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v2.0.1-89b4fa?style=flat-square&labelColor=1e1e2e" alt="Version v2.0.1" />
+  <img src="https://img.shields.io/badge/version-v2.0.2-89b4fa?style=flat-square&labelColor=1e1e2e" alt="Version v2.0.2" />
   <img src="https://img.shields.io/badge/python-3.7%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.7+" />
   <img src="https://img.shields.io/badge/dependencies-zero-a6e3a1?style=flat-square&labelColor=1e1e2e" alt="Zero Dependencies" />
   <img src="https://img.shields.io/badge/mode-read--only%20default-89dceb?style=flat-square&labelColor=1e1e2e" alt="Read-Only Default" />
@@ -26,7 +26,7 @@
 
 Raw `crontab -l` output quickly becomes hard to scan when every line is packed with `. $HOME/.bash_profile;` prefixes, `cd ... &&` directory changes, flags, and output redirects (`>/dev/null 2>&1`).
 
-**`cronlens` (`v2.0.1`)** parses your crontab in memory (strictly read-only by default), renders a **`btop`-inspired multi-panel dashboard** with declarative layout presets, strips boilerplate into structured columns, computes human-readable schedules and `Next run` countdowns, and adds Git-free local snapshot versioning, safe recovery, and persistent audit logging — packaged as a modular, zero-dependency Python standard library package driven by external JSON definitions.
+**`cronlens` (`v2.0.2`)** parses your crontab in memory (strictly read-only by default), renders a **`btop`-inspired multi-panel dashboard** with declarative layout presets, strips boilerplate into structured columns, computes human-readable schedules and `Next run` countdowns, and adds Git-free local snapshot versioning, safe recovery, and persistent audit logging — packaged as a modular, zero-dependency Python standard library package driven by external JSON definitions.
 
 ---
 
@@ -37,7 +37,7 @@ Raw `crontab -l` output quickly becomes hard to scan when every line is packed w
 * **`btop`-inspired multi-panel dashboard & switchable presets (`p` / `P`, `--preset`)**: Includes a 24-hour schedule load histogram + nested `Next Up` health box (`timeline`), live selected job breakdown (`inspector`), live sensitive environment & backup/audit panel (`env & audit`), and a `proc`-style `jobs` table with right-border scrollbar, hotkey border tabs, live clock, and theme-aware alternating zebra rows — plus `split`, `timeline`, and `classic` presets (automatic narrow-terminal fallback).
 * **Wide Python compatibility**: Runs on **Python 3.7+** (including **Python 3.9** on enterprise Linux distributions such as RHEL 9).
 * **Smart command cleanup, `#` order column & adaptive views**: Displays each job's original 1-based `crontab -l` sequence number (`#`) as the first column (preserving original numbering even when sorted by time or directory), separates `.bash_profile` sourcing, `cd <dir> &&` working directories, executables, options/flags, and output redirects (`r`), and switches cleanly between compact and 5-field (`MIN HOUR DOM MON DOW`) layouts (`f`) — even on narrow terminals.
-* **Real-time external change popup & TUI version banner**: Displays `cronlens v2.0.1` in the top panel border and automatically monitors watched files (every `1s`) or live `crontab -l` (every `3s`) with zero flicker, opening a centered notification popup with a diff preview (`Enter`/`r` to reload live, `Esc`/`i` to ignore) whenever the crontab changes externally.
+* **Real-time external change popup & TUI version banner**: Displays `cronlens v2.0.2` in the top panel border and automatically monitors watched files (every `1s`) or live `crontab -l` (every `10s`, with exponential backoff up to `60s` on errors) with zero flicker, opening a centered notification popup with a diff preview (`Enter`/`r` to reload live, `Esc`/`i` to ignore) whenever the crontab changes externally.
 * **System crontab & JSON export**: Inspect 6-field system crontabs (`/etc/crontab`, `/etc/cron.d/*`) with `--system` (`USER` column), or export structured JSON (jobs, schedules, `human`, `next_run`, env vars, comments, skipped lines) without a TTY via `--json`.
 * **Structured Job Details modal with `btop` dividers & row navigation**: Press `Enter` or `Space` to inspect a dedicated header (`Job #N` + comment, or an italic tip if no comment is present) above a `btop`-divided (`│`) specification table (`Schedule`, `Summary`, live `Next run`, `Expression`, `User`, `Directory`, `Command`, `Options`, `Environment`, `Redirect`, `Cron line`) with `↑`/`↓` row navigation and `←`/`→` job switching.
 * **Crontab environment & malformed-line audit (`e`)**: Surfaces `KEY=VALUE` directives (`SHELL`, `PATH`, `MAILTO`, `LD_PRELOAD`, `BASH_ENV`, etc.) with an `env: N!` header badge and scrollable modal, plus a `skipped: N!` badge for malformed lines.
@@ -52,7 +52,7 @@ Raw `crontab -l` output quickly becomes hard to scan when every line is packed w
   * Strict LF (`\n`) line splitting and shell-safe command cleanup (excluding `%` and shell metacharacters) so hidden or chained commands cannot be masked.
   * Full C0/C1/BiDi/zero-width terminal sanitization across TUI, `stderr`, and audit logs.
   * Atomic, symlink-safe writes (`0700` dir / `0600` file, `fsync` + `os.replace`) for `config.ini`, backups, and audit logs, with strict absolute XDG validation.
-  * Clean terminal restoration on `SIGINT`, `SIGTERM`, and `SIGHUP`, `Ctrl+L`/`F5` full redraw, and automatic ASCII border fallback (`+-|`) on legacy/non-UTF-8 terminals (`TERM=vt100`, `LANG=C`).
+  * Clean terminal restoration on `SIGINT`, `SIGTERM`, and `SIGHUP`, dead-PTY spin-loop protection (never pegs 100% CPU on dropped SSH sessions), minute-cached `Next Up` scheduling, reverse-seek `O(1)` audit tailing, `O(N)` large-crontab diff fallback, crash-proof JSON override validation, `Ctrl+L`/`F5` full redraw, and automatic ASCII border fallback (`+-|`) on legacy/non-UTF-8 terminals (`TERM=vt100`, `LANG=C`).
 
 ---
 

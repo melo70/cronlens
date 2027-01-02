@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime
 import getpass
 import os
+import stat
 import time
 
 try:
@@ -215,16 +216,73 @@ class AuditLogger:
             return False, f"Error writing audit log: {exc}"
 
     @classmethod
+    def _read_tail_bytes(cls, abs_path: str, tail: int) -> bytes:
+        """Reads only the trailing bytes needed for `tail` lines (O_NOFOLLOW + S_ISREG)."""
+        if os.path.islink(abs_path):
+            raise OSError(f"Refusing to follow symlink: {abs_path}")
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+        if hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+        if hasattr(os, "O_NONBLOCK"):
+            flags |= os.O_NONBLOCK
+        fd = os.open(abs_path, flags)
+        try:
+            st = os.fstat(fd)
+            if stat.S_ISDIR(st.st_mode):
+                raise IsADirectoryError(f"Path is a directory: {abs_path}")
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError(f"Refusing to read non-regular file: {abs_path}")
+            file_size = st.st_size
+            if file_size <= 0:
+                return b""
+            if file_size > cls.MAX_READ_BYTES:
+                limit_mib = max(1, cls.MAX_READ_BYTES // (1024 * 1024))
+                raise ValueError(
+                    f"Input too large ({abs_path}): exceeds {limit_mib} MiB limit."
+                )
+            with os.fdopen(fd, "rb") as fh:
+                fd = -1
+                block = BoundedReader.CHUNK_SIZE
+                pos = file_size
+                chunks: list[bytes] = []
+                newlines = 0
+                needed = tail + 1
+                while pos > 0 and newlines <= needed:
+                    step = min(block, pos)
+                    pos -= step
+                    fh.seek(pos)
+                    buf = fh.read(step)
+                    chunks.append(buf)
+                    newlines += buf.count(b"\n")
+                chunks.reverse()
+                data = b"".join(chunks)
+                # Drop partial leading line if we did not reach BOF
+                if pos > 0:
+                    nl_idx = data.find(b"\n")
+                    if nl_idx != -1:
+                        data = data[nl_idx + 1 :]
+                return data
+        finally:
+            if fd >= 0:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+    @classmethod
     def read_entries(cls, log_path: str, tail: int = 50) -> list[str]:
-        """Reads sanitized audit log entries (last `tail` lines, or all if tail <= 0)."""
+        """Reads sanitized audit log entries (last `tail` lines via reverse seek, or all if tail <= 0)."""
         abs_path = os.path.abspath(log_path)
         if os.path.islink(abs_path):
             raise ValueError("Audit log path cannot be a symlink.")
         if not os.path.exists(abs_path):
             return []
-        raw_bytes = BoundedReader.read_regular_file(
-            abs_path, cls.MAX_READ_BYTES, abs_path, reject_symlink=True
-        )
+        if tail > 0:
+            raw_bytes = cls._read_tail_bytes(abs_path, tail)
+        else:
+            raw_bytes = BoundedReader.read_regular_file(
+                abs_path, cls.MAX_READ_BYTES, abs_path, reject_symlink=True
+            )
         lines = [
             TextSanitizer.sanitize(ln)
             for ln in BoundedReader.split_cron_lines(

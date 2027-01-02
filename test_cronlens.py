@@ -3080,6 +3080,115 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
         app._handle_detail_modal_key(cronlens.curses.KEY_LEFT, 2)
         self.assertEqual(app.selected, 0)
 
+    def test_v202_sre_cpu_crash_tail_backoff_and_spin_guard(self) -> None:
+        from cronlens import (
+            AuditLogger,
+            BackupStore,
+            BorderGlyphs,
+            CronEntry,
+            DefinitionRegistry,
+            ExternalChangeWatcher,
+            LayoutEngine,
+            Rect,
+        )
+
+        # SRE-01 & SRE-03: upcoming_runs cached per minute, skipped when no timeline panel
+        entries = CronParser.parse_entries(["*/5 * * * * /bin/a.sh", "30 05 * * * /bin/b.sh"])
+        app = CronLensApp(
+            entries=entries,
+            env_vars=[],
+            config=AppConfig(preset="btop", audit_enabled=False),
+            ascii_mode=True,
+        )
+        t_fixed = cronlens.datetime.datetime(2027, 1, 2, 10, 0, 10)
+        with mock.patch.object(CronEntry, "next_run", wraps=CronEntry.next_run, autospec=True) as spy:
+            app._compute_upcoming_runs(t_fixed)
+            first_calls = spy.call_count
+            self.assertEqual(first_calls, 2)
+            # Same minute, different second -> served from minute cache (0 extra next_run calls)
+            app._compute_upcoming_runs(cronlens.datetime.datetime(2027, 1, 2, 10, 0, 45))
+            self.assertEqual(spy.call_count, first_calls)
+            # Next minute -> refreshes cache
+            app._compute_upcoming_runs(cronlens.datetime.datetime(2027, 1, 2, 10, 1, 0))
+            self.assertEqual(spy.call_count, first_calls + 2)
+
+        # SRE-02: dead PTY spin-loop guard exits cleanly instead of pegging 100% CPU
+        class _DeadPtyScr:
+            def keypad(self, _v: bool) -> None:
+                pass
+            def timeout(self, _ms: int) -> None:
+                pass
+            def erase(self) -> None:
+                pass
+            def getmaxyx(self) -> tuple[int, int]:
+                return 24, 90
+            def addnstr(self, *_a: object, **_k: object) -> None:
+                pass
+            def insstr(self, *_a: object, **_k: object) -> None:
+                pass
+            def noutrefresh(self) -> None:
+                pass
+            def get_wch(self) -> int:
+                raise cronlens.curses.error("PTY EOF")
+
+        spin_app = CronLensApp(
+            entries=entries,
+            env_vars=[],
+            config=AppConfig(preset="classic", audit_enabled=False),
+            ascii_mode=True,
+        )
+        spin_app.SPIN_MAX_FAST_ERRORS = 4
+        spin_app.SPIN_SLEEP_SEC = 0.001
+        with mock.patch.object(cronlens.curses, "curs_set"), \
+             mock.patch.object(cronlens.curses, "doupdate"), \
+             mock.patch.object(spin_app.theme_manager, "init_curses_colors"):
+            spin_app.run(_DeadPtyScr())  # type: ignore[arg-type]
+
+        # SRE-04: malformed & deeply nested layout JSON never crashes
+        deep: dict[str, object] = {"type": "panel", "widget": "jobs"}
+        for _ in range(100):
+            deep = {"type": "split", "direction": "vertical", "children": [{"ratio": "bad", "min_size": "x", "node": deep}]}
+        eng = LayoutEngine({"min_terminal_size": {"width": "bad"}, "presets": [{"name": "d", "min_width": "bad", "root": deep}]})
+        preset, panels = eng.resolve("d", Rect(0, 0, 24, 90))
+        self.assertTrue(len(panels) >= 1)
+
+        # SRE-05: linear O(N) watcher preview + BackupStore.diff_texts max_lines cap
+        big1 = [f"00 05 * * * /bin/j{i}.sh" for i in range(2500)]
+        big2 = [f"00 05 * * * /bin/j{i}_x.sh" if i % 25 == 0 else f"00 05 * * * /bin/j{i}.sh" for i in range(2500)]
+        added, removed, prev = ExternalChangeWatcher._fast_linear_preview(big1, big2)
+        self.assertEqual(added, 100)
+        self.assertEqual(removed, 100)
+        self.assertTrue(len(prev) <= 6)
+        capped_diff = BackupStore.diff_texts("\n".join(big1[:50]), "\n".join(big2[:50]), "a", "b", max_lines=5)
+        self.assertEqual(len(capped_diff), 6)
+        self.assertIn("truncated at 5 lines", capped_diff[-1])
+
+        # SRE-06: AuditLogger reverse-seek tail matches expected last lines
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_p = os.path.join(tmpdir, "audit.log")
+            with open(log_p, "w", encoding="utf-8") as fh:
+                for i in range(3000):
+                    fh.write(f"2027-01-02T12:00:00 | u | 1 | ev | t | ok | line={i}\n")
+            tail3 = AuditLogger.read_entries(log_p, tail=3)
+            self.assertEqual(len(tail3), 3)
+            self.assertIn("line=2997", tail3[0])
+            self.assertIn("line=2999", tail3[-1])
+
+        # SRE-07: ExternalChangeWatcher exponential backoff on crontab -l failure
+        watcher = ExternalChangeWatcher(source=None, initial_text="0 1 * * * /bin/a\n")
+        base_iv = watcher._effective_interval()
+        with mock.patch.object(CrontabLoader, "read_system_crontab_optional", return_value=(False, "", "PAM error")):
+            watcher.poll("0 1 * * * /bin/a\n", 1, force=True)
+            self.assertGreater(watcher._effective_interval(), base_iv)
+
+        # SRE-08: BorderGlyphs singleton cache invalidated by DefinitionRegistry.clear_cache()
+        g1 = BorderGlyphs.for_mode(False)
+        g2 = BorderGlyphs.for_mode(False)
+        self.assertIs(g1, g2)
+        DefinitionRegistry.clear_cache()
+        g3 = BorderGlyphs.for_mode(False)
+        self.assertIsNot(g1, g3)
+
 
 if __name__ == "__main__":
     unittest.main()

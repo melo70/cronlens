@@ -11,6 +11,17 @@ from .models import CronEntry
 from .security import TextSanitizer
 
 
+def _safe_compile(pattern: object, fallback: str, label: str) -> re.Pattern[str]:
+    if isinstance(pattern, str) and pattern:
+        try:
+            return re.compile(pattern)
+        except re.error as exc:
+            TextSanitizer.stderr(
+                f"Warning: invalid regex for '{label}' in security.json ({exc}); using default."
+            )
+    return re.compile(fallback)
+
+
 def _load_parser_rules() -> tuple[
     re.Pattern[str],
     frozenset[str],
@@ -21,18 +32,24 @@ def _load_parser_rules() -> tuple[
 ]:
     sec = DefinitionRegistry.get_security()
     pats = sec.get("parser_patterns", {})
-    env_re = re.compile(pats.get("env_var_re", r"^[A-Za-z_][A-Za-z0-9_]*\s*="))
-    cd_re = re.compile(pats.get("cd_re", r"^cd\s+([^\s;&|`()<>%]+)\s*(?:&&|;)\s*(.+)$"))
-    prof_re = re.compile(pats.get("profile_re", r"^(\.\s+(?:\$HOME|~)/\.bash_profile)\s*;\s*"))
-    red_re = re.compile(
-        pats.get(
-            "redirect_re",
-            r"(?:(?<=^)|(?<=\s))((?:1?>>?|2>>?|&>>?)\s*[^\s;&|`()<>%]+(?:\s+2>&1)?|2>&1)$",
-        )
+    if not isinstance(pats, dict):
+        pats = {}
+    env_re = _safe_compile(pats.get("env_var_re"), r"^[A-Za-z_][A-Za-z0-9_]*\s*=", "env_var_re")
+    cd_re = _safe_compile(
+        pats.get("cd_re"), r"^cd\s+([^\s;&|`()<>%]+)\s*(?:&&|;)\s*(.+)$", "cd_re"
     )
+    prof_re = _safe_compile(
+        pats.get("profile_re"), r"^(\.\s+(?:\$HOME|~)/\.bash_profile)\s*;\s*", "profile_re"
+    )
+    red_re = _safe_compile(
+        pats.get("redirect_re"),
+        r"(?:(?<=^)|(?<=\s))((?:1?>>?|2>>?|&>>?)\s*[^\s;&|`()<>%]+(?:\s+2>&1)?|2>&1)$",
+        "redirect_re",
+    )
+    raw_sens = sec.get("sensitive_env_vars", [])
     sensitive = frozenset(
         str(v).strip()
-        for v in sec.get("sensitive_env_vars", [])
+        for v in (raw_sens if isinstance(raw_sens, list) else [])
         if isinstance(v, str) and v.strip()
     )
     deco_chars = str(pats.get("decorative_comment_chars", "=-_*#~+."))

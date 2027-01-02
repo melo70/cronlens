@@ -46,6 +46,11 @@ class BorderGlyphs:
 
     @classmethod
     def for_mode(cls, ascii_mode: bool) -> BorderGlyphs:
+        epoch = DefinitionRegistry.cache_epoch()
+        cache_key = (bool(ascii_mode), epoch)
+        cached = _GLYPHS_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
         ui = DefinitionRegistry.get_ui_strings()
         borders = ui.get("borders", {})
         key = "ascii" if ascii_mode else "unicode"
@@ -54,7 +59,7 @@ class BorderGlyphs:
             raw = {}
         if ascii_mode:
             spark = tuple(raw.get("spark_levels", [" ", ".", ":", "-", "=", "+", "*", "#", "@"]))
-            return cls(
+            glyphs = cls(
                 tl=str(raw.get("tl", "+")),
                 tr=str(raw.get("tr", "+")),
                 bl=str(raw.get("bl", "+")),
@@ -84,37 +89,45 @@ class BorderGlyphs:
                 now_marker=str(raw.get("now_marker", "^")),
                 ellipsis=str(raw.get("ellipsis", "...")),
             )
-        spark = tuple(raw.get("spark_levels", [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]))
-        return cls(
-            tl=str(raw.get("tl", "╭")),
-            tr=str(raw.get("tr", "╮")),
-            bl=str(raw.get("bl", "╰")),
-            br=str(raw.get("br", "╯")),
-            h=str(raw.get("h", "─")),
-            v=str(raw.get("v", "│")),
-            tee_l=str(raw.get("tee_l", "├")),
-            tee_r=str(raw.get("tee_r", "┤")),
-            tee_t=str(raw.get("tee_t", "┬")),
-            tee_b=str(raw.get("tee_b", "┴")),
-            cross=str(raw.get("cross", "┼")),
-            tab_l=str(raw.get("tab_l", "┐")),
-            tab_r=str(raw.get("tab_r", "┌")),
-            b_tab_l=str(raw.get("b_tab_l", "┘")),
-            b_tab_r=str(raw.get("b_tab_r", "└")),
-            nav=str(raw.get("nav", "↑↓")),
-            up=str(raw.get("up", "↑")),
-            down=str(raw.get("down", "↓")),
-            enter=str(raw.get("enter", "↵")),
-            scroll_up=str(raw.get("scroll_up", "▲")),
-            scroll_down=str(raw.get("scroll_down", "▼")),
-            scroll_thumb=str(raw.get("scroll_thumb", "█")),
-            scroll_track=str(raw.get("scroll_track", "│")),
-            meter_full=str(raw.get("meter_full", "■")),
-            meter_empty=str(raw.get("meter_empty", "·")),
-            spark_levels=spark,
-            now_marker=str(raw.get("now_marker", "▲")),
-            ellipsis=str(raw.get("ellipsis", "…")),
-        )
+        else:
+            spark = tuple(raw.get("spark_levels", [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"]))
+            glyphs = cls(
+                tl=str(raw.get("tl", "╭")),
+                tr=str(raw.get("tr", "╮")),
+                bl=str(raw.get("bl", "╰")),
+                br=str(raw.get("br", "╯")),
+                h=str(raw.get("h", "─")),
+                v=str(raw.get("v", "│")),
+                tee_l=str(raw.get("tee_l", "├")),
+                tee_r=str(raw.get("tee_r", "┤")),
+                tee_t=str(raw.get("tee_t", "┬")),
+                tee_b=str(raw.get("tee_b", "┴")),
+                cross=str(raw.get("cross", "┼")),
+                tab_l=str(raw.get("tab_l", "┐")),
+                tab_r=str(raw.get("tab_r", "┌")),
+                b_tab_l=str(raw.get("b_tab_l", "┘")),
+                b_tab_r=str(raw.get("b_tab_r", "└")),
+                nav=str(raw.get("nav", "↑↓")),
+                up=str(raw.get("up", "↑")),
+                down=str(raw.get("down", "↓")),
+                enter=str(raw.get("enter", "↵")),
+                scroll_up=str(raw.get("scroll_up", "▲")),
+                scroll_down=str(raw.get("scroll_down", "▼")),
+                scroll_thumb=str(raw.get("scroll_thumb", "█")),
+                scroll_track=str(raw.get("scroll_track", "│")),
+                meter_full=str(raw.get("meter_full", "■")),
+                meter_empty=str(raw.get("meter_empty", "·")),
+                spark_levels=spark,
+                now_marker=str(raw.get("now_marker", "▲")),
+                ellipsis=str(raw.get("ellipsis", "…")),
+            )
+        if len(_GLYPHS_CACHE) > 4:
+            _GLYPHS_CACHE.clear()
+        _GLYPHS_CACHE[cache_key] = glyphs
+        return glyphs
+
+
+_GLYPHS_CACHE: dict[tuple[bool, int], BorderGlyphs] = {}
 
 
 @dataclass(frozen=True)

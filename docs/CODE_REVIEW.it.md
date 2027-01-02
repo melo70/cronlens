@@ -2,8 +2,8 @@
 
 *Language: **Italiano** · [English](./CODE_REVIEW.md)*
 
-**Data analisi:** 2026-12-26 (ciclo 1: `REV-01`–`REV-12`) · 2026-12-28 (ciclo 2: `REV-13`–`REV-20`, `v1.9.2` → risolti in `v1.9.3`)  
-**Target:** `cronlens.py` (`v1.9.3`), `test_cronlens.py`, `pyproject.toml`, `man/`  
+**Data analisi:** 2026-12-26 (ciclo 1: `REV-01`–`REV-12`) · 2026-12-28 (ciclo 2: `REV-13`–`REV-20`, `v1.9.3`) · 2027-01-02 (ciclo 3: SRE Produzione, CPU & Crash-Safety `SRE-01`–`SRE-08`, `v2.0.1` → risolti in `v2.0.2`)  
+**Target:** package `cronlens/` (`v2.0.2`), `test_cronlens.py`, `pyproject.toml`, `man/`  
 **Tipologia:** Analisi statica completa (architettura, affidabilità, sicurezza residua, UX e copertura test)  
 **Riferimenti correlati:** [Security Audit (`SECURITY_AUDIT.it.md`)](./SECURITY_AUDIT.it.md) · [Guida al codice (`guida-al-codice-cronlens.md`)](./guida-al-codice-cronlens.md)
 
@@ -43,6 +43,14 @@ Questa revisione individua **1 bug di priorità Alta**, **2 criticità di priori
 | REV-18 | `assert` in produzione (`python -O`), `filter_text` senza cap e overflow `year > 9999` in `next_run()` | **Bassa** | Difensivo | `_handle_mouse_event`, `_handle_filter_key`, `CronSchedule.next_run` | Risolto (`v1.9.3`) |
 | REV-19 | `BackupStore._parse_meta()` accettava `sha256` malformati o contatori negativi/booleani | **Bassa** | Validazione | `BackupStore._parse_meta` | Risolto (`v1.9.3`) |
 | REV-20 | Gap test su `write_system_crontab`/flag CLI, guardie POSIX su Windows e doc `.audit.lock` | **Info** | Test & Docs | `test_cronlens.py`, `man/cronlens.5` | Risolto (`v1.9.3`) |
+| SRE-01 | `_compute_upcoming_runs()` ricalcolava `next_run()` su tutti i job a ogni frame/secondo (`253 ms/frame` su 2k job) | **Critica** | CPU / Prestazioni | `cronlens/ui/app.py` | Risolto (`v2.0.2`) |
+| SRE-02 | PTY morto / caduta SSH poteva causare spin-loop 100% CPU in `_read_key()` | **Critica** | CPU / Affidabilità | `cronlens/ui/app.py` | Risolto (`v2.0.2`) |
+| SRE-03 | Refresh clock 1s attivo anche in `split`/`classic` fallback o con modali aperti | **Alta** | CPU / Efficienza | `cronlens/ui/app.py` | Risolto (`v2.0.2`) |
+| SRE-04 | Override JSON malformati/ricorsivi o regex invalide in `definitions/` causavano crash all'avvio | **Alta** | Crash-Safety | `layout.py`, `definitions_loader.py`, `parser.py`, `backup_store.py` | Risolto (`v2.0.2`) |
+| SRE-05 | `difflib.unified_diff` (`O(N*M)`) congelava il watcher (`1.92 s` su 15k righe) | **Alta** | CPU / RAM | `watcher.py`, `backup_store.py` | Risolto (`v2.0.2`) |
+| SRE-06 | `AuditLogger.read_entries(..., tail=1)` leggeva tutti i 10 MiB; `list_snapshots()` senza cap | **Media** | I/O / Memoria | `audit_logger.py`, `backup_store.py` | Risolto (`v2.0.2`) |
+| SRE-07 | Polling `crontab -l` ogni 3s senza backoff (rumore fork/PAM in prod) | **Media** | Produzione | `watcher.py`, `security.json` | Risolto (`v2.0.2`) |
+| SRE-08 | Riallocazioni `BorderGlyphs.for_mode()`, `human_schedule` non cachata, `widget.render()` non isolato | **Bassa/Med** | Perf / Crash-Safety | `primitives.py`, `models.py`, `app.py` | Risolto (`v2.0.2`) |
 
 ---
 
@@ -180,6 +188,19 @@ Questa revisione individua **1 bug di priorità Alta**, **2 criticità di priori
 - **`REV-18` (Bassa):** Rimosso `assert rect is not None` dal codice di produzione, aggiunto limite `MAX_FILTER_LEN = 256` sul filtro live e protetto `CronSchedule.next_run()` contro overflow `year > 9999`.
 - **`REV-19` (Bassa):** Validazione `SHA256_RE` (64 hex) e interi non negativi (escludendo `bool`) in `BackupStore._parse_meta()`.
 - **`REV-20` (Info):** Aggiunti 7 nuovi test (`test_rev13`–`test_rev20`), rese 100% verdi le esecuzioni cross-platform (`62/62 OK` anche su Windows) e documentato `.audit.lock` in `man 5 cronlens` (EN/IT).
+
+---
+
+### Ciclo 3 — Code Review Spinta Produzione, CPU & Crash-Safety (`SRE-01`–`SRE-08`) — Risolti in `v2.0.2`
+
+- **`SRE-01` (Critica):** Cachato `_compute_upcoming_runs()` per minuto `(Y, M, D, H, m)` e saltato quando nessun pannello `timeline` è attivo. Benchmark su 2.000 job: **`253.2 ms/frame` → `5.66 ms/frame` (45× più veloce / -97.8% CPU)**.
+- **`SRE-02` (Critica):** Watchdog anti-spin-loop attorno a `_read_key()` in `run()` e `_render_too_small()` (`spin_fast_error_ms=5`, `spin_max_fast_errors=20`, `spin_sleep_sec=0.05` in `security.json`), con uscita pulita su PTY morto / disconnessione SSH.
+- **`SRE-03` (Alta):** Flag `self._has_live_clock` basato sui pannelli realmente renderizzati e sospensione del refresh clock 1s mentre un modale è aperto.
+- **`SRE-04` (Alta):** Helper difensivi `_safe_int`/`_safe_float` (`math.isfinite`), limiti di profondità ricorsiva (`max_json_depth=16`) in `LayoutEngine` e `DefinitionRegistry._deep_merge()`, e compilazione sicura `_safe_compile()` in `CronParser` e `BackupStore` (zero crash all'avvio su JSON/regex malformati).
+- **`SRE-05` (Alta):** Soglia `max_watcher_diff_lines=4000` con passaggio automatico a diff lineare `O(N)` (multiset) in `ExternalChangeWatcher` (**`1918.6 ms` → `5.90 ms` su 15k righe, 325× più veloce**) e cap `max_tui_diff_lines=5000` in `BackupStore.diff_texts()`.
+- **`SRE-06` (Media):** Lettura dal fondo (`seek` a blocchi `64 KiB`) in `AuditLogger.read_entries(..., tail > 0)` (**`42.1 ms` / ~15 MiB → `1.20 ms` / 64 KiB** su log da 5 MiB) e cap `max_list_snapshots=2000` in `BackupStore.list_snapshots()`.
+- **`SRE-07` (Media):** Intervallo default `crontab_poll_interval_sec` portato da `3.0s` a `10.0s` con backoff esponenziale fino a `60.0s` su errori consecutivi di `crontab -l`.
+- **`SRE-08` (Bassa/Media):** Cache singleton `BorderGlyphs.for_mode()` per `(ascii_mode, cache_epoch)` (**19× più veloce**), cache di `CronEntry.human_schedule`, e guardia `except curses.error` su `widget.render()`. Verificato con `test_v202_sre_cpu_crash_tail_backoff_and_spin_guard`.
 
 ---
 

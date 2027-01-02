@@ -2,6 +2,19 @@
 
 All notable changes to **cronlens** (formerly `cron_pretty_curses`) are documented in this file.
 
+## [v2.0.2] - 2027-01-02
+
+### Reliability, Performance & Crash-Safety (SRE Production Review `SRE-01`–`SRE-08`)
+- **Minute-Cached `Next Up` Queue (`SRE-01`)**: Cached `CronLensApp._compute_upcoming_runs()` per minute bucket `(Y, M, D, H, m)` and skipped it when no `timeline` panel is active, cutting steady-state frame time on 2,000-job crontabs from `253.2 ms` to `5.66 ms` (**45× faster / -97.8% CPU**).
+- **Dead-PTY / SSH-Drop Spin-Loop Guard (`SRE-02`)**: Added fast-error detection around `_read_key()` in `run()` and `_render_too_small()` (`spin_fast_error_ms`, `spin_max_fast_errors`, `spin_sleep_sec` in `security.json`) so disconnected SSH/PTY sessions exit cleanly instead of pegging 100% CPU.
+- **Smart Live-Clock Redraw (`SRE-03`)**: Restricted 1-second clock refreshes strictly to frames where `TimelineWidget` is actually rendered and no modal dialog is open.
+- **Crash-Proof External Definitions (`SRE-04`)**: Added defensive `_safe_int`/`_safe_float` (`math.isfinite`), recursion depth caps (`max_json_depth = 16`) in `LayoutEngine` and `DefinitionRegistry._deep_merge()`, and `_safe_compile()` regex fallbacks in `CronParser` and `BackupStore` — eliminating startup crashes (`ValueError`, `RecursionError`, `re.error`) on malformed user JSON overrides.
+- **Linear `O(N)` Large-Crontab Diff & TUI Diff Cap (`SRE-05`)**: Added `max_watcher_diff_lines = 4000` in `ExternalChangeWatcher` (switching from `O(N*M)` `difflib` to `O(N)` multiset diff preview — cutting 15k-line diff time from `1.92 s` to `5.90 ms`, **325× faster**) and `max_tui_diff_lines = 5000` in `BackupStore.diff_texts()`.
+- **Reverse-Seek Audit Tail & Bounded Snapshot Listing (`SRE-06`)**: Upgraded `AuditLogger.read_entries(..., tail > 0)` to seek from EOF in `64 KiB` blocks (`O(tail)` I/O, cutting 5 MiB `tail=1` from `42.1 ms` / ~15 MiB RAM to `1.20 ms` / 64 KiB) and capped `BackupStore.list_snapshots()` at `max_list_snapshots = 2000`.
+- **Production-Friendly Live Polling (`SRE-07`)**: Raised default `crontab_poll_interval_sec` from `3.0s` to `10.0s` (reducing `crontab -l` forks / PAM audit noise by 70%) with exponential backoff up to `60.0s` on consecutive errors.
+- **Zero-Waste Render Loop (`SRE-08`)**: Cached `BorderGlyphs.for_mode()` by `(ascii_mode, cache_epoch)` (19× faster), cached `CronEntry.human_schedule`, and isolated `widget.render()` against `curses.error` on extreme terminal resizes.
+- **Expanded Tests & Docs**: Added `test_v202_sre_cpu_crash_tail_backoff_and_spin_guard` (71 tests total) and updated `CODE_REVIEW.{md,it.md}`, `SECURITY_AUDIT.{md,it.md}`, `README.md`, and EN/IT man pages.
+
 ## [v2.0.1] - 2027-01-02
 
 ### Improved

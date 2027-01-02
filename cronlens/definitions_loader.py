@@ -23,9 +23,15 @@ class DefinitionRegistry:
     """
 
     MAX_DEFINITION_BYTES = 512 * 1024  # 512 KiB
+    MAX_MERGE_DEPTH = 16
     NAME_RE = re.compile(r"^[a-z0-9_]{1,64}$")
     _PACKAGED_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "definitions")
     _cache: dict[str, dict[str, Any]] = {}
+    _cache_epoch: int = 0
+
+    @classmethod
+    def cache_epoch(cls) -> int:
+        return cls._cache_epoch
 
     @classmethod
     def packaged_dir(cls) -> str:
@@ -53,11 +59,15 @@ class DefinitionRegistry:
         return data
 
     @classmethod
-    def _deep_merge(cls, base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    def _deep_merge(
+        cls, base: dict[str, Any], override: dict[str, Any], depth: int = 0
+    ) -> dict[str, Any]:
+        if depth >= cls.MAX_MERGE_DEPTH:
+            return dict(base)
         merged: dict[str, Any] = dict(base)
         for key, val in override.items():
             if isinstance(val, dict) and isinstance(merged.get(key), dict):
-                merged[key] = cls._deep_merge(merged[key], val)
+                merged[key] = cls._deep_merge(merged[key], val, depth + 1)
             else:
                 merged[key] = val
         return merged
@@ -99,6 +109,7 @@ class DefinitionRegistry:
     @classmethod
     def clear_cache(cls) -> None:
         cls._cache.clear()
+        cls._cache_epoch += 1
 
     @classmethod
     def get_security(cls) -> dict[str, Any]:

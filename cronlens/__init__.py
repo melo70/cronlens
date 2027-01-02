@@ -12,7 +12,7 @@ try:
 except ImportError:  # Non-POSIX platforms
     fcntl = None  # type: ignore[assignment]
 
-__version__ = "2.0.1"
+__version__ = "2.0.2"
 
 from .cli import format_json_export, main
 from .core import (

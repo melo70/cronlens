@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+import math
 from typing import Any
 
 from ..core.models import Rect
@@ -121,13 +122,47 @@ class LayoutPreset:
 class LayoutEngine:
     """Parses declarative presets from definitions/layouts.json and resolves responsive frames."""
 
+    MAX_TREE_DEPTH: int = max(4, DefinitionRegistry.get_limit("max_json_depth", 16))
+
+    @staticmethod
+    def _safe_int(val: Any, default: int, min_v: int = 1) -> int:
+        if isinstance(val, bool):
+            return default
+        try:
+            parsed = int(val)
+            return max(min_v, parsed)
+        except (TypeError, ValueError):
+            return default
+
+    @staticmethod
+    def _safe_float(val: Any, default: float, min_v: float = 0.05) -> float:
+        if isinstance(val, bool):
+            return default
+        try:
+            parsed = float(val)
+            if not math.isfinite(parsed):
+                return default
+            return max(min_v, parsed)
+        except (TypeError, ValueError):
+            return default
+
     def __init__(self, layouts_data: dict[str, Any] | None = None) -> None:
         raw = layouts_data if layouts_data is not None else DefinitionRegistry.get_layouts()
+        if not isinstance(raw, dict):
+            raw = {}
         self.default_preset_name = str(raw.get("default_preset", "btop")).strip().lower()
         self.fallback_preset_name = str(raw.get("fallback_preset", "classic")).strip().lower()
         min_term = raw.get("min_terminal_size", {})
-        self.min_term_width = int(min_term.get("width", 24)) if isinstance(min_term, dict) else 24
-        self.min_term_height = int(min_term.get("height", 6)) if isinstance(min_term, dict) else 6
+        self.min_term_width = (
+            self._safe_int(min_term.get("width", 24), 24, min_v=16)
+            if isinstance(min_term, dict)
+            else 24
+        )
+        self.min_term_height = (
+            self._safe_int(min_term.get("height", 6), 6, min_v=4)
+            if isinstance(min_term, dict)
+            else 6
+        )
         self.presets: list[LayoutPreset] = self._parse_presets(raw.get("presets", []))
         if not self.presets:
             self.presets = [
@@ -142,30 +177,36 @@ class LayoutEngine:
             ]
 
     @classmethod
-    def _parse_node(cls, spec: Any) -> LayoutNode:
-        if not isinstance(spec, dict):
+    def _parse_node(cls, spec: Any, depth: int = 0) -> LayoutNode:
+        if depth >= cls.MAX_TREE_DEPTH or not isinstance(spec, dict):
             return PanelNode(widget="classic_table", border_role="box_jobs")
         node_type = str(spec.get("type", "panel")).strip().lower()
         if node_type == "split":
             direction = str(spec.get("direction", "horizontal")).strip().lower()
             if direction not in ("horizontal", "vertical"):
                 direction = "horizontal"
+            raw_children = spec.get("children", [])
             children_out: list[SplitChild] = []
-            for ch in spec.get("children", []):
-                if not isinstance(ch, dict):
-                    continue
-                ratio = float(ch.get("ratio", 0.5))
-                min_size = max(1, int(ch.get("min_size", 4)))
-                max_raw = ch.get("max_size")
-                max_size = max(min_size, int(max_raw)) if max_raw is not None else None
-                children_out.append(
-                    SplitChild(
-                        ratio=max(0.05, ratio),
-                        min_size=min_size,
-                        max_size=max_size,
-                        node=cls._parse_node(ch.get("node")),
+            if isinstance(raw_children, list):
+                for ch in raw_children[:16]:
+                    if not isinstance(ch, dict):
+                        continue
+                    ratio = cls._safe_float(ch.get("ratio", 0.5), 0.5, min_v=0.05)
+                    min_size = cls._safe_int(ch.get("min_size", 4), 4, min_v=1)
+                    max_raw = ch.get("max_size")
+                    max_size = (
+                        cls._safe_int(max_raw, min_size, min_v=min_size)
+                        if max_raw is not None
+                        else None
                     )
-                )
+                    children_out.append(
+                        SplitChild(
+                            ratio=ratio,
+                            min_size=min_size,
+                            max_size=max_size,
+                            node=cls._parse_node(ch.get("node"), depth + 1),
+                        )
+                    )
             if children_out:
                 return SplitNode(direction=direction, children=tuple(children_out))
         widget = str(spec.get("widget", "classic_table")).strip().lower()
@@ -177,7 +218,7 @@ class LayoutEngine:
         if not isinstance(items, list):
             return []
         presets: list[LayoutPreset] = []
-        for item in items:
+        for item in items[:32]:
             if not isinstance(item, dict):
                 continue
             name = str(item.get("name", "")).strip().lower()
@@ -188,9 +229,9 @@ class LayoutEngine:
                     name=name,
                     label=str(item.get("label", name)).strip() or name,
                     description=str(item.get("description", "")).strip(),
-                    min_width=max(24, int(item.get("min_width", 24))),
-                    min_height=max(6, int(item.get("min_height", 6))),
-                    root=cls._parse_node(item.get("root")),
+                    min_width=cls._safe_int(item.get("min_width", 24), 24, min_v=24),
+                    min_height=cls._safe_int(item.get("min_height", 6), 6, min_v=6),
+                    root=cls._parse_node(item.get("root"), 0),
                 )
             )
         return presets

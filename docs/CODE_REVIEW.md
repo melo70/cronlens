@@ -2,8 +2,8 @@
 
 *Language: **English** · [Italiano](./CODE_REVIEW.it.md)*
 
-**Review dates:** 2026-12-26 (Cycle 1: `REV-01`–`REV-12`) · 2026-12-28 (Cycle 2: `REV-13`–`REV-20`, `v1.9.2` → resolved in `v1.9.3`)  
-**Target:** `cronlens.py` (`v1.9.3`), `test_cronlens.py`, `pyproject.toml`, `man/`  
+**Review dates:** 2026-12-26 (Cycle 1: `REV-01`–`REV-12`) · 2026-12-28 (Cycle 2: `REV-13`–`REV-20`, `v1.9.3`) · 2027-01-02 (Cycle 3: SRE Production & CPU/Crash Review `SRE-01`–`SRE-08`, `v2.0.1` → resolved in `v2.0.2`)  
+**Target:** `cronlens/` package (`v2.0.2`), `test_cronlens.py`, `pyproject.toml`, `man/`  
 **Scope:** Full static review (architecture, reliability, residual security, UX, and test coverage)  
 **Related documents:** [Security Audit (`SECURITY_AUDIT.md`)](./SECURITY_AUDIT.md) · [Code Guide (`code-guide-cronlens.md`)](./code-guide-cronlens.md)
 
@@ -43,6 +43,14 @@ This review identifies **1 High-priority bug**, **2 Medium-priority issues**, **
 | REV-18 | Production `assert` (`python -O`), unbounded `filter_text`, and `year > 9999` overflow in `next_run()` | **Low** | Defensive | `_handle_mouse_event`, `_handle_filter_key`, `CronSchedule.next_run` | Resolved (`v1.9.3`) |
 | REV-19 | `BackupStore._parse_meta()` accepted malformed `sha256` or negative/boolean counts | **Low** | Validation | `BackupStore._parse_meta` | Resolved (`v1.9.3`) |
 | REV-20 | Test gaps on `write_system_crontab`/CLI flags, Windows POSIX guards, and `.audit.lock` docs | **Info** | Tests & Docs | `test_cronlens.py`, `man/cronlens.5` | Resolved (`v1.9.3`) |
+| SRE-01 | `_compute_upcoming_runs()` recomputed `next_run()` for all jobs every frame/second (`253 ms/frame` on 2k jobs) | **Critical** | CPU / Performance | `cronlens/ui/app.py` | Resolved (`v2.0.2`) |
+| SRE-02 | Dead PTY / SSH-drop could trigger 100% CPU spin-loop in `_read_key()` | **Critical** | CPU / Reliability | `cronlens/ui/app.py` | Resolved (`v2.0.2`) |
+| SRE-03 | 1s live clock refresh ran even in `split`/`classic` fallback or with modals open | **High** | CPU / Efficiency | `cronlens/ui/app.py` | Resolved (`v2.0.2`) |
+| SRE-04 | Malformed/deeply nested JSON overrides or invalid regexes in `definitions/` crashed startup | **High** | Crash-Safety | `layout.py`, `definitions_loader.py`, `parser.py`, `backup_store.py` | Resolved (`v2.0.2`) |
+| SRE-05 | `difflib.unified_diff` (`O(N*M)`) froze TUI watcher (`1.92 s` on 15k lines) | **High** | CPU / RAM | `watcher.py`, `backup_store.py` | Resolved (`v2.0.2`) |
+| SRE-06 | `AuditLogger.read_entries(..., tail=1)` read entire 10 MiB log; unbounded `list_snapshots()` | **Medium** | I/O / Memory | `audit_logger.py`, `backup_store.py` | Resolved (`v2.0.2`) |
+| SRE-07 | `crontab -l` polled every 3s indefinitely without error backoff (fork/PAM noise) | **Medium** | Production Ops | `watcher.py`, `security.json` | Resolved (`v2.0.2`) |
+| SRE-08 | Repeated `BorderGlyphs.for_mode()` allocations, uncached `human_schedule`, unguarded `widget.render()` | **Low/Med** | Perf / Crash-Safety | `primitives.py`, `models.py`, `app.py` | Resolved (`v2.0.2`) |
 
 ---
 
@@ -180,6 +188,19 @@ This review identifies **1 High-priority bug**, **2 Medium-priority issues**, **
 - **`REV-18` (Low):** Replaced production `assert rect is not None` with an explicit guard, capped live filter input at `MAX_FILTER_LEN = 256`, and guarded `CronSchedule.next_run()` against `year > 9999` overflow.
 - **`REV-19` (Low):** Enforced 64-hex `SHA256_RE` validation and non-negative non-boolean integer clamping in `BackupStore._parse_meta()`.
 - **`REV-20` (Info):** Added 7 new regression tests (`test_rev13`–`test_rev20`), achieved 100% green cross-platform execution (`62/62 OK` including Windows), and documented `.audit.lock` in `man 5 cronlens` (EN/IT).
+
+---
+
+### Cycle 3 — Production SRE, CPU & Crash-Safety Review (`SRE-01`–`SRE-08`) — Resolved in `v2.0.2`
+
+- **`SRE-01` (Critical):** Cached `_compute_upcoming_runs()` per minute `(Y, M, D, H, m)` and skipped execution when no `timeline` panel is active. Benchmark on 2,000 jobs: **`253.2 ms/frame` → `5.66 ms/frame` (45× faster / -97.8% CPU)**.
+- **`SRE-02` (Critical):** Added fast-error watchdog around `_read_key()` in `run()` and `_render_too_small()` (`spin_fast_error_ms=5`, `spin_max_fast_errors=20`, `spin_sleep_sec=0.05` in `security.json`), exiting cleanly on dead PTY / SSH drops instead of spinning at 100% CPU.
+- **`SRE-03` (High):** Tracked `self._has_live_clock` from actually resolved panels and suspended 1s clock redraws whenever any modal is open.
+- **`SRE-04` (High):** Added `_safe_int`/`_safe_float` (`math.isfinite`), recursion depth ceilings (`max_json_depth=16`) in `LayoutEngine` and `DefinitionRegistry._deep_merge()`, and `_safe_compile()` fallbacks in `CronParser` and `BackupStore` (zero startup crashes on corrupt or deeply nested JSON overrides).
+- **`SRE-05` (High):** Added `max_watcher_diff_lines=4000` switching `ExternalChangeWatcher` to an `O(N)` multiset diff preview (**`1918.6 ms` → `5.90 ms` on 15k lines, 325× faster**), plus `max_tui_diff_lines=5000` truncation in `BackupStore.diff_texts()`.
+- **`SRE-06` (Medium):** Implemented reverse-seek `64 KiB` block tailing in `AuditLogger.read_entries(..., tail > 0)` (**`42.1 ms` / ~15 MiB → `1.20 ms` / 64 KiB** on a 5 MiB log) and bounded `BackupStore.list_snapshots()` at `max_list_snapshots=2000`.
+- **`SRE-07` (Medium):** Raised default `crontab_poll_interval_sec` from `3.0s` to `10.0s` with exponential backoff up to `60.0s` on repeated `crontab -l` errors.
+- **`SRE-08` (Low/Medium):** Cached `BorderGlyphs.for_mode()` by `(ascii_mode, cache_epoch)` (**19× faster**), cached `CronEntry.human_schedule`, and isolated `widget.render()` against `curses.error` on extreme resizes. Verified via `test_v202_sre_cpu_crash_tail_backoff_and_spin_guard`.
 
 ---
 

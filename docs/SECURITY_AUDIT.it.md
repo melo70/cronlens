@@ -3,7 +3,7 @@
 *Language: **Italiano** · [English](./SECURITY_AUDIT.md)*
 
 **Data analisi:** 2026-12-20 (ciclo 1: `SEC-01`–`SEC-08`) · 2026-12-28 (ciclo 2: `SEC-09`–`SEC-16`, `v1.9.0` → risolti in `v1.9.1`)  
-**Target:** `cronlens.py` (`v1.9.2`)  
+**Target:** `cronlens/` (`v2.0.2`)  
 **Tipologia:** Analisi statica del codice sorgente (white-box)  
 **Stato complessivo:** Tutte le **16** criticità rilevate nei due cicli di audit (`SEC-01`–`SEC-16`) sono state risolte e verificate tramite test automatici (`test_cronlens.py`).
 
@@ -181,19 +181,20 @@ L'audit ha individuato complessivamente **6 criticità di severità Media**, **8
 
 ---
 
-## 4. Affidabilità operativa e sicurezza in produzione (SRE Hardening — `v1.9.2`)
+## 4. Affidabilità operativa e sicurezza in produzione (SRE Hardening — `v1.9.2` & `v2.0.2`)
 
-Oltre ai 16 rilievi di sicurezza applicativa (`SEC-01`–`SEC-16`), `cronlens` è stato verificato sui principali vettori di rischio operativo su server di produzione (RAM, disco pieno, NFS/PAM, CPU, integrità crontab e terminali SSH):
+Oltre ai 16 rilievi di sicurezza applicativa (`SEC-01`–`SEC-16`), `cronlens` è stato verificato sui principali vettori di rischio operativo su server di produzione (RAM, disco pieno, NFS/PAM, picchi CPU, spin-loop su PTY morto, definizioni JSON malformate, integrità crontab e terminali SSH):
 
 | Vettore di rischio | Mitigazioni implementate |
 | --- | --- |
-| **RAM / OOM** | Letture a blocchi (`64 KiB`) con limiti hard: `10 MiB` crontab/stdin/audit, `1 MiB` config, `256 KiB` metadati snapshot, `64 KiB` stderr subprocess. |
-| **Disco pieno (`ENOSPC`)** | Rotazione audit log (`5 MiB × 4` file max ~20 MiB), retention backup (`keep = 50` con deduplicazione `SHA-256`), cleanup automatico del file `.cron`/`.json` prenotato in caso di errore di scrittura (zero file orfani) e limite `MAX_SUFFIX_ATTEMPTS = 1000`. |
-| **Hang su NFS / LDAP / PAM** | Lock `fcntl.flock` in `AuditLogger.log()` in modalità **non bloccante** (`LOCK_EX \| LOCK_NB`, max 20 retry × 25 ms = 0,5s) per non bloccarsi mai su `$HOME` montate via NFS; `proc.wait(timeout=2.0)` nei `finally` di `CrontabLoader` per rispettare il timeout anche su figli in stato kernel `D`. |
-| **Picchi CPU / Loop infiniti** | Regex lineari `O(n)` anti-ReDoS; tetti hard `MAX_FIELD_LEN = 256` in `CronSchedule.parse_field()` e `MAX_NEXT_RUN_ITERS = 5000` in `CronSchedule.next_run()`. |
+| **RAM / OOM** | Letture a blocchi (`64 KiB`) con limiti hard: `10 MiB` crontab/stdin/audit, `1 MiB` config, `512 KiB` definizioni JSON esterne, `256 KiB` metadati snapshot, `64 KiB` stderr subprocess; tail audit dal fondo `64 KiB` (`O(tail)` I/O); `max_list_snapshots = 2000`; `max_tui_diff_lines = 5000`. |
+| **Disco pieno (`ENOSPC`)** | Rotazione audit log (`5 MiB × 4` file max ~20 MiB), retention backup (`keep = 50` con deduplicazione `SHA-256`), cleanup automatico dei file `.cron`/`.json` orfani in caso di errore di scrittura e limite `MAX_SUFFIX_ATTEMPTS = 1000`. |
+| **Hang su NFS / LDAP / PAM** | Lock `fcntl.flock` non bloccante (`LOCK_EX \| LOCK_NB`, max 20 retry × 25 ms = 0,5s) in `AuditLogger.log()`; `proc.wait(timeout=2.0)` nei `finally` di `CrontabLoader`; polling live `crontab -l` ogni `10s` con backoff esponenziale fino a `60s` su errori ripetuti. |
+| **Picchi CPU / Loop infiniti** | Regex lineari `O(n)` anti-ReDoS; `MAX_FIELD_LEN = 256` e `MAX_NEXT_RUN_ITERS = 5000` in `CronSchedule`; cache per minuto di `Next Up` (45× più veloce su 2k job); watchdog anti-spin-loop su PTY morto/SSH drop; fallback diff lineare `O(N)` oltre `4000` righe (325× più veloce). |
+| **Definizioni JSON esterne** | Whitelist stretta nomi in `DefinitionRegistry` (`^[a-z0-9_]{1,64}$`), letture `O_NOFOLLOW \| O_NONBLOCK` + `S_ISREG` anti-symlink, tetto ricorsione `max_json_depth = 16`, parser difensivi `_safe_int`/`_safe_float`/`_safe_compile` e whitelist chiusa in `WidgetFactory` (niente `eval`/`getattr`). |
 | **Integrità `crontab` live** | Modalità read-only di default; `restore_snapshot()` protegge sempre lo snapshot target dal pruning (`protect_ids`) anche con `keep = 1`; avviso esplicito in CLI (`WARNING: Target snapshot ... is EMPTY (0 jobs)`) prima di ripristinare snapshot vuoti. |
 | **`$HOME` in sola lettura** | `AuditLogger.log()`, `ConfigStore` e `BackupStore` catturano tutti gli `OSError` degradando in modo pulito senza interrompere la TUI. |
-| **Terminali SSH / SecureCRT** | `curses.wrapper` + handler `SIGTERM`/`SIGHUP` + `CronLensApp._disable_mouse()` (`curses.mousemask(0)`) nel `finally` di `run()` per disattivare sempre il mouse tracking all'uscita. |
+| **Terminali SSH / SecureCRT** | `curses.wrapper` + handler `SIGTERM`/`SIGHUP` + `CronLensApp._disable_mouse()` (`curses.mousemask(0)`) nel `finally` di `run()` + isolamento `except curses.error` attorno a `widget.render()`. |
 
 ---
 

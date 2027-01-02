@@ -19,10 +19,23 @@ from ..definitions_loader import DefinitionRegistry
 from .crontab_loader import CrontabLoader
 
 
+def _safe_compile(pattern: object, fallback: str, label: str) -> re.Pattern[str]:
+    if isinstance(pattern, str) and pattern:
+        try:
+            return re.compile(pattern)
+        except re.error as exc:
+            TextSanitizer.stderr(
+                f"Warning: invalid regex for '{label}' in security.json ({exc}); using default."
+            )
+    return re.compile(fallback)
+
+
 def _load_backup_patterns() -> tuple[re.Pattern[str], re.Pattern[str]]:
     pats = DefinitionRegistry.get_security().get("parser_patterns", {})
-    sid_re = re.compile(pats.get("snapshot_id_re", r"^[A-Za-z0-9._-]{1,128}$"))
-    sha_re = re.compile(pats.get("sha256_re", r"^[0-9a-fA-F]{64}$"))
+    if not isinstance(pats, dict):
+        pats = {}
+    sid_re = _safe_compile(pats.get("snapshot_id_re"), r"^[A-Za-z0-9._-]{1,128}$", "snapshot_id_re")
+    sha_re = _safe_compile(pats.get("sha256_re"), r"^[0-9a-fA-F]{64}$", "sha256_re")
     return sid_re, sha_re
 
 
@@ -35,6 +48,7 @@ class BackupStore:
     DEFAULT_KEEP: int = DefinitionRegistry.get_limit("default_backup_keep", 50)
     MAX_META_BYTES: int = DefinitionRegistry.get_limit("max_meta_bytes", 256 * 1024)
     MAX_SUFFIX_ATTEMPTS: int = DefinitionRegistry.get_limit("max_suffix_attempts", 1000)
+    MAX_LIST_SNAPSHOTS: int = DefinitionRegistry.get_limit("max_list_snapshots", 2000)
     SNAPSHOT_ID_RE = _SNAPSHOT_ID_RE
     SHA256_RE = _SHA256_RE
 
@@ -135,19 +149,23 @@ class BackupStore:
             return None
 
     @classmethod
-    def list_snapshots(cls, backup_dir: str) -> list[BackupRecord]:
-        """Lists all valid snapshots in backup_dir, newest first."""
+    def list_snapshots(cls, backup_dir: str, limit: int | None = None) -> list[BackupRecord]:
+        """Lists valid snapshots in backup_dir, newest first, bounded by MAX_LIST_SNAPSHOTS."""
         abs_dir = os.path.abspath(backup_dir)
         if not os.path.isdir(abs_dir) or os.path.islink(abs_dir):
             return []
         records: list[BackupRecord] = []
         try:
-            names = os.listdir(abs_dir)
+            names = sorted(
+                (n for n in os.listdir(abs_dir) if n.endswith(".json")),
+                reverse=True,
+            )
         except OSError:
             return []
+        cap = cls.MAX_LIST_SNAPSHOTS if limit is None else max(1, min(limit, cls.MAX_LIST_SNAPSHOTS))
         for name in names:
-            if not name.endswith(".json"):
-                continue
+            if len(records) >= cap:
+                break
             sid = name[:-5]
             if not cls.validate_id(sid):
                 continue
@@ -305,19 +323,30 @@ class BackupStore:
 
     @staticmethod
     def diff_texts(
-        old_text: str, new_text: str, from_label: str, to_label: str
+        old_text: str,
+        new_text: str,
+        from_label: str,
+        to_label: str,
+        max_lines: int = 0,
     ) -> list[str]:
         old_lines = BoundedReader.split_cron_lines(old_text)
         new_lines = BoundedReader.split_cron_lines(new_text)
-        return list(
-            difflib.unified_diff(
-                old_lines,
-                new_lines,
-                fromfile=from_label,
-                tofile=to_label,
-                lineterm="",
-            )
+        diff_iter = difflib.unified_diff(
+            old_lines,
+            new_lines,
+            fromfile=from_label,
+            tofile=to_label,
+            lineterm="",
         )
+        if max_lines <= 0:
+            return list(diff_iter)
+        out: list[str] = []
+        for line in diff_iter:
+            if len(out) >= max_lines:
+                out.append(f"... (diff truncated at {max_lines} lines)")
+                break
+            out.append(line)
+        return out
 
     @staticmethod
     def format_list_table(records: list[BackupRecord], backup_dir: str) -> str:

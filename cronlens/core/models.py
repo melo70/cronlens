@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import curses
 import datetime
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .schedule import CronSchedule
 
@@ -58,6 +58,9 @@ class CronEntry:
     sort_time: tuple[int, int, str]
     comment: str = "-"
     user: str = "-"
+    _human_schedule_cache: str | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
 
     @property
     def cron_expression(self) -> str:
@@ -73,9 +76,11 @@ class CronEntry:
 
     @property
     def human_schedule(self) -> str:
-        return CronSchedule.describe(
-            self.minute, self.hour, self.dom, self.month, self.dow
-        )
+        if self._human_schedule_cache is None:
+            self._human_schedule_cache = CronSchedule.describe(
+                self.minute, self.hour, self.dom, self.month, self.dow
+            )
+        return self._human_schedule_cache
 
     def next_run(self, now: datetime.datetime | None = None) -> datetime.datetime | None:
         return CronSchedule.next_run(

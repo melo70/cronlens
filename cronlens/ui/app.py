@@ -6,6 +6,7 @@ from __future__ import annotations
 import curses
 import datetime
 import os
+import time
 
 from ..core.models import AppConfig, BackupRecord, CronEntry, Rect, Theme
 from ..core.parser import CronParser
@@ -31,7 +32,13 @@ class CronLensApp:
     MAX_FILTER_LEN: int = DefinitionRegistry.get_limit("max_filter_len", 256)
     POLL_TIMEOUT_MS: int = DefinitionRegistry.get_limit("poll_timeout_ms", 500)
     FILE_POLL_INTERVAL_SEC: float = DefinitionRegistry.get_limit("file_poll_interval_sec", 1.0)
-    CRONTAB_POLL_INTERVAL_SEC: float = DefinitionRegistry.get_limit("crontab_poll_interval_sec", 3.0)
+    CRONTAB_POLL_INTERVAL_SEC: float = DefinitionRegistry.get_limit(
+        "crontab_poll_interval_sec", 10.0
+    )
+    MAX_TUI_DIFF_LINES: int = DefinitionRegistry.get_limit("max_tui_diff_lines", 5000)
+    SPIN_FAST_ERROR_SEC: float = DefinitionRegistry.get_limit("spin_fast_error_ms", 5) / 1000.0
+    SPIN_MAX_FAST_ERRORS: int = max(3, DefinitionRegistry.get_limit("spin_max_fast_errors", 20))
+    SPIN_SLEEP_SEC: float = DefinitionRegistry.get_limit("spin_sleep_sec", 0.05)
     _KEY_TIMEOUT = -2
     SORT_INIT_MAP = {
         "original": 0,
@@ -176,6 +183,9 @@ class CronLensApp:
             [],
         )
         self._hourly_load_cache, self._hourly_runs_cache = self._compute_hourly_profile()
+        self._upcoming_cache_minute: tuple[int, int, int, int, int] | None = None
+        self._upcoming_raw_cache: list[tuple[datetime.datetime, CronEntry]] = []
+        self._has_live_clock = False
         self._dashboard_backup_count = 0
         self._dashboard_latest_backup = ""
         self._dashboard_audit_recent = ""
@@ -211,18 +221,34 @@ class CronLensApp:
                     total_runs[h] += cnt
         return distinct_jobs, total_runs
 
+    def _any_modal_open(self) -> bool:
+        return (
+            self.show_change_modal
+            or self.show_help_modal
+            or self.show_log_modal
+            or self.show_backup_modal
+            or self.show_theme_modal
+            or self.show_env_modal
+            or self.show_modal
+        )
+
     def _compute_upcoming_runs(
         self, now: datetime.datetime, limit: int = 6
     ) -> list[tuple[str, str, int, str, int]]:
-        """Returns chronological upcoming runs: (rel_short, HH:MM, job_num, cmd_name, seconds)."""
-        candidates: list[tuple[datetime.datetime, CronEntry]] = []
-        for entry in self.entries:
-            nxt = entry.next_run(now=now)
-            if nxt is not None:
-                candidates.append((nxt, entry))
-        candidates.sort(key=lambda pair: (pair[0], pair[1].index))
+        """Returns chronological upcoming runs cached per minute (O(6) per frame/second)."""
+        minute_key = (now.year, now.month, now.day, now.hour, now.minute)
+        if minute_key != self._upcoming_cache_minute:
+            candidates: list[tuple[datetime.datetime, CronEntry]] = []
+            for entry in self.entries:
+                nxt = entry.next_run(now=now)
+                if nxt is not None:
+                    candidates.append((nxt, entry))
+            candidates.sort(key=lambda pair: (pair[0], pair[1].index))
+            self._upcoming_raw_cache = candidates[:limit]
+            self._upcoming_cache_minute = minute_key
+
         out: list[tuple[str, str, int, str, int]] = []
-        for nxt_dt, job in candidates[:limit]:
+        for nxt_dt, job in self._upcoming_raw_cache[:limit]:
             secs = max(0, int((nxt_dt - now).total_seconds()))
             rel = CronSchedule.format_relative_short(secs)
             hhmm = nxt_dt.strftime("%H:%M")
@@ -301,19 +327,32 @@ class CronLensApp:
                 curses.doupdate()
 
                 last_sec = datetime.datetime.now().second
+                fast_err_count = 0
+                pty_dead = False
                 while True:
+                    t_read = time.monotonic()
                     key = self._read_key(stdscr)
                     if key == self._KEY_TIMEOUT:
+                        if (time.monotonic() - t_read) < self.SPIN_FAST_ERROR_SEC:
+                            fast_err_count += 1
+                            if fast_err_count >= self.SPIN_MAX_FAST_ERRORS:
+                                pty_dead = True
+                                break
+                            time.sleep(self.SPIN_SLEEP_SEC)
+                        else:
+                            fast_err_count = 0
                         if self.check_external_change():
                             break
-                        # Refresh btop live clock once per second in dashboard presets
-                        if self.current_preset_name != "classic":
+                        if self._has_live_clock and not self._any_modal_open():
                             cur_sec = datetime.datetime.now().second
                             if cur_sec != last_sec:
                                 break
                         continue
+                    fast_err_count = 0
                     break
 
+                if pty_dead:
+                    break
                 if key == self._KEY_TIMEOUT:
                     continue
 
@@ -415,9 +454,15 @@ class CronLensApp:
 
     def _render_too_small(self, stdscr: curses.window, max_x: int) -> bool:
         CursesRenderer.safe_addnstr(stdscr, 0, 0, "Window too small", max_x)
-        stdscr.refresh()
+        try:
+            stdscr.refresh()
+        except curses.error:
+            pass
+        t_read = time.monotonic()
         key = self._read_key(stdscr)
         if key == self._KEY_TIMEOUT:
+            if (time.monotonic() - t_read) < self.SPIN_FAST_ERROR_SEC:
+                time.sleep(self.SPIN_SLEEP_SEC)
             self.check_external_change()
             return True
         if key in (-1, 3, "q", "Q", ord("q"), ord("Q")):
@@ -456,7 +501,9 @@ class CronLensApp:
         elif self.selected >= self.offset + est_list_height:
             self.offset = self.selected - est_list_height + 1
 
-        upcoming = self._compute_upcoming_runs(now, limit=6)
+        has_timeline = any(p.widget == "timeline" for p in panels)
+        self._has_live_clock = has_timeline
+        upcoming = self._compute_upcoming_runs(now, limit=6) if has_timeline else []
         ctx = RenderContext(
             entries=self.entries,
             visible=visible,
@@ -499,7 +546,10 @@ class CronLensApp:
 
         for panel in panels:
             widget = self._get_widget(panel.widget)
-            meta = widget.render(stdscr, panel.rect, panel.border_role, ctx)
+            try:
+                meta = widget.render(stdscr, panel.rect, panel.border_role, ctx)
+            except curses.error:
+                meta = {}
             if "list_top" in meta and isinstance(meta["list_top"], int):
                 self._table_list_top = meta["list_top"]
             if "list_height" in meta and isinstance(meta["list_height"], int):
@@ -1011,6 +1061,8 @@ class CronLensApp:
         self.offset = 0
         self._visible_cache_key = None
         self._layout_cache_key = None
+        self._upcoming_cache_minute = None
+        self._upcoming_raw_cache = []
         self._hourly_load_cache, self._hourly_runs_cache = self._compute_hourly_profile()
         self._refresh_dashboard_meta()
 
@@ -1228,6 +1280,7 @@ class CronLensApp:
                         self._current_raw_text(),
                         from_label=f"backup:{rec.snapshot_id}",
                         to_label="current crontab",
+                        max_lines=self.MAX_TUI_DIFF_LINES,
                     )
                     self.audit_logger.log(
                         action="diff",

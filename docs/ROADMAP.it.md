@@ -2,11 +2,11 @@
 
 *Language: **Italiano** · [English](./ROADMAP.md)*
 
-**Ultimo aggiornamento:** 2026-12-28  
-**Versione di riferimento:** `v1.10.0`  
+**Ultimo aggiornamento:** 2027-01-02  
+**Versione di riferimento:** `v2.0.2`  
 **Documenti correlati:** [Code Review (`CODE_REVIEW.it.md`)](./CODE_REVIEW.it.md) · [Security Audit (`SECURITY_AUDIT.it.md`)](./SECURITY_AUDIT.it.md) · [Guida al codice (`guida-al-codice-cronlens.md`)](./guida-al-codice-cronlens.md)
 
-Questo documento traccia il piano incrementale di bugfix, hardening e nuove funzionalità per `cronlens`, nel rispetto dei vincoli architetturali del progetto (*single-file*, *zero-dependency*, *read-only* di default, Python 3.7+).
+Questo documento traccia il piano incrementale di bugfix, hardening e nuove funzionalità per `cronlens`, nel rispetto dei vincoli architetturali del progetto (*zero-dependency*, *read-only* di default, *security-first*, Python 3.7+).
 
 ---
 
@@ -24,6 +24,10 @@ Questo documento traccia il piano incrementale di bugfix, hardening e nuove funz
 | **8** | `v1.7.0` | Audit logging delle operazioni utente, backup e recovery (CLI + TUI) | Audit / Tracciabilità | **Completato** |
 | **9** | `v1.8.0` | Supporto mouse nella TUI (click sinistro, selezione temi e scroll) | Usabilità TUI | **Completato** |
 | **10** | `v1.9.0` | Help interattivo navigabile con finestra descrittiva ed esempi | Usabilità / Documentazione in-app | **Completato** |
+| **11** | `v1.10.0` | Watcher in tempo reale per modifiche esterne a file/crontab con notifica | Monitoraggio live | **Completato** |
+| **12** | `v2.0.0` | Architettura OOP modulare, dashboard multipannello stile `btop` e definizioni JSON | Architettura / UI | **Completato** |
+| **13** | `v2.0.1` | Righe zebra, divisori `│` nei modali, istogramma 24h + coda `Next Up`, PyPI OIDC | UX / Grafica / Release | **Completato** |
+| **14** | `v2.0.2` | Hardening SRE di produzione (`SRE-01`–`SRE-08`: frame 45× più veloci, spin guard, diff O(N), tail 64 KiB) | Produzione SRE / Perf | **Completato** |
 
 > **Convenzione di versioning ([SemVer](https://semver.org/)):** `PATCH` (`1.2.x`) per bugfix, hardening, prestazioni e opzioni di servizio minori (`v1.2.1`: `-v`/`--version` e man page italiana); `MINOR` (`1.x.0`) per ogni nuovo blocco di funzionalità retrocompatibili. *(I punti 7 e 8 sono strettamente correlati: l'audit logging può essere anticipato o rilasciato insieme a backup/recovery.)*
 
@@ -180,3 +184,32 @@ Evoluzione del modale di aiuto (`?` / `h`) da semplice elenco statico a guida in
     - `Examples:` con **2–3 esempi pratici numerati** pronti all'uso per ciascuna voce.
   - `Esc`, `Backspace`, `q` (o click esterno) riportano all'elenco principale dell'Help preservando la voce selezionata e lo scroll della lista, mentre `?`/`h` chiudono l'intero Help.
 - [x] **Test unitari:** aggiornato `test_v130_help_modal_rendering_and_scrolling` e aggiunto `test_v190_interactive_help_topics_detail_and_mouse` in `test_cronlens.py` su catalogo completo, navigazione cursore, transizioni lista ↔ dettaglio ↔ lista, scroll, tastiera e mouse.
+
+---
+
+## Punto 11 — Watcher in tempo reale per modifiche esterne (`v1.10.0`) ✅ *(Completato)*
+
+- [x] **Rilevamento non bloccante (`ExternalChangeWatcher`):** monitora modifiche esterne ai file via `stat` e alla crontab live (`crontab -l`), aprendo un modale centrato di notifica (`Invio`/`r` ricarica live, `Esc`/`i` ignora) con flag CLI `--no-watch`/`--watch` e opzione `watch = true|false` in `config.ini`.
+
+---
+
+## Punto 12 — Pacchetto OOP modulare, dashboard `btop` e Zero Hard-Coding (`v2.0.0`) ✅ *(Completato)*
+
+- [x] **Refactoring OOP modulare (`cronlens/`):** suddivisione in `core/`, `services/`, `ui/`, `definitions/`, `cli.py` e launcher leggero `cronlens.py`, preservando la retrocompatibilità via `cronlens/__init__.py` e zero dipendenze esterne.
+- [x] **Definizioni JSON dichiarative (`DefinitionRegistry`):** spostate palette, layout, keymap, voci Help, stringhe UI e costanti di sicurezza in `cronlens/definitions/*.json` con caricamento override utente indurito (`O_NOFOLLOW`, controlli UID/permessi, limite 1 MiB).
+- [x] **Dashboard multipannello stile `btop` (`LayoutEngine` + `PanelWidget`):** 4 preset responsive (`classic`, `btop`, `compact`, `monitor`, tasto `p`), cornici arrotondate/ASCII e pannelli dedicati Header, Jobs, Timeline, Inspector, Environment, Backups e Audit.
+
+---
+
+## Punto 13 — Rifiniture estetiche, istogramma 24h + `Next Up` e PyPI Trusted Publishing (`v2.0.1`) ✅ *(Completato)*
+
+- [x] **Rifiniture UI:** righe zebra bicolore coerenti col tema nella vista Jobs, divisori verticali `│` stile `btop`, header strutturato (con suggerimento in corsivo se il commento è vuoto) e navigazione riga con `↑`/`↓` nei modali Dettagli Job e Help.
+- [x] **Pannello Timeline evoluto:** istogramma 24 ore (job distinti/ora) con asse Y numerico affiancato alla coda cronologica `Next Up` con countdown live.
+- [x] **PyPI Trusted Publishing:** aggiunto `.github/workflows/publish.yml` (OIDC + provenienza PEP 740 `Verified`) e inclusione nel package di `cronlens/definitions/*.json`.
+
+---
+
+## Punto 14 — Hardening SRE per la produzione (`v2.0.2`) ✅ *(Completato)*
+
+- [x] **Hardening CPU, anti-crash e I/O (`SRE-01`–`SRE-08`):** cache per bucket al minuto dei job imminenti (**45× più veloce** su 2.000 job), watchdog anti spin-loop su PTY scollegato/SSH caduto, ridisegno orologio 1s condizionato, parsing anti-crash dei JSON utente (`MAX_MERGE_DEPTH`/`MAX_TREE_DEPTH`/`_safe_compile`), diff watcher lineare `O(N)` (**325× più veloce**) e diff TUI limitato, tail reverse-seek a blocchi da `64 KiB` dell'audit log (**35× più veloce**) e cap a 2.000 snapshot, polling `crontab -l` a `10s` con backoff esponenziale fino a `60s`, cache di `BorderGlyphs` / `human_schedule` e rendering widget protetto da `curses.error`.
+- [x] **Soglie SRE esternalizzate e test di regressione:** tutte le 9 nuove soglie SRE in `cronlens/definitions/security.json` e test completo `test_v202_sre_cpu_crash_tail_backoff_and_spin_guard`.
