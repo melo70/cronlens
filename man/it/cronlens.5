@@ -1,4 +1,4 @@
-.TH CRONLENS 5 "Dicembre 2026" "cronlens 1.10.0" "Formati di File"
+.TH CRONLENS 5 "Gennaio 2027" "cronlens 2.0.0" "Formati di File"
 .SH NOME
 cronlens \- formato del file di configurazione di cronlens (config.ini)
 .SH SINOSSI
@@ -90,6 +90,18 @@ seleziona Unicode sui locale UTF-8 e puro ASCII
 sui locale C/POSIX/legacy.
 Override CLI:
 .BR \-\-ascii " / " \-\-unicode .
+.TP
+.BI preset " = btop | split | timeline | classic"
+Preset iniziale del layout dashboard
+.B btop
+(default:
+.BR btop ).
+I preset sono definiti in modo dichiarativo in
+.I cronlens/definitions/layouts.json
+(sovrascrivibile in
+.IR ~/.config/cronlens/definitions/layouts.json ).
+Override CLI:
+.BI \-\-preset " NOME" .
 .TP
 .BI view " = compact | full"
 Layout iniziale della tabella (predefinito:

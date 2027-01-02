@@ -3,10 +3,11 @@
 </p>
 
 <p align="center">
-  <strong>A zero-dependency, read-only-by-default terminal UI (<code>curses</code>) &amp; CLI to inspect, filter, sort, back up, recover, and audit <code>crontab</code> jobs cleanly.</strong>
+  <strong>A zero-dependency, btop-inspired, read-only-by-default terminal UI (<code>curses</code>) &amp; CLI to inspect, filter, sort, back up, recover, and audit <code>crontab</code> jobs cleanly.</strong>
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/version-v2.0.0-89b4fa?style=flat-square&labelColor=1e1e2e" alt="Version v2.0.0" />
   <img src="https://img.shields.io/badge/python-3.7%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.7+" />
   <img src="https://img.shields.io/badge/dependencies-zero-a6e3a1?style=flat-square&labelColor=1e1e2e" alt="Zero Dependencies" />
   <img src="https://img.shields.io/badge/mode-read--only%20default-89dceb?style=flat-square&labelColor=1e1e2e" alt="Read-Only Default" />
@@ -25,18 +26,20 @@
 
 Raw `crontab -l` output quickly becomes hard to scan when every line is packed with `. $HOME/.bash_profile;` prefixes, `cd ... &&` directory changes, flags, and output redirects (`>/dev/null 2>&1`).
 
-**`cronlens`** parses your crontab in memory (strictly read-only by default), strips boilerplate into structured columns, computes human-readable schedules and `Next run` countdowns, and adds Git-free local snapshot versioning, safe recovery, and persistent audit logging — all in a single file using only the Python standard library.
+**`cronlens` (`v2.0.0`)** parses your crontab in memory (strictly read-only by default), renders a **`btop`-inspired multi-panel dashboard** with declarative layout presets, strips boilerplate into structured columns, computes human-readable schedules and `Next run` countdowns, and adds Git-free local snapshot versioning, safe recovery, and persistent audit logging — packaged as a modular, zero-dependency Python standard library package driven by external JSON definitions.
 
 ---
 
 ## Features
 
-* **Zero external dependencies**: Single-file Python script using only the standard library (`curses`, `shlex`, `re`, `argparse`, `subprocess`, `hashlib`, `difflib`, `datetime`).
+* **Zero external dependencies & modular OOP architecture**: Clean Python standard library package (`cronlens/core`, `cronlens/services`, `cronlens/ui`, `cronlens/definitions`) using Registry, Composite, Factory, Strategy, Command, Observer, and Facade patterns — runnable via `cronlens`, `python3 -m cronlens`, or `python3 cronlens.py`.
+* **No hard-coding — External JSON definitions**: Security limits/regexes, all 18 color palettes, `btop` layout presets, keybindings, 22 interactive help topics, and Unicode/ASCII UI glyphs live in `cronlens/definitions/*.json` and can be safely overridden per user under `~/.config/cronlens/definitions/` (symlink-safe, memory-bounded).
+* **`btop`-inspired multi-panel dashboard & switchable presets (`p` / `P`, `--preset`)**: Includes a 24-hour schedule load histogram + nested `Next Up` health box (`timeline`), live selected job breakdown (`inspector`), live sensitive environment & backup/audit panel (`env & audit`), and a `proc`-style `jobs` table with right-border scrollbar, hotkey border tabs, live clock, and theme-aware alternating zebra rows — plus `split`, `timeline`, and `classic` presets (automatic narrow-terminal fallback).
 * **Wide Python compatibility**: Runs on **Python 3.7+** (including **Python 3.9** on enterprise Linux distributions such as RHEL 9).
 * **Smart command cleanup, `#` order column & adaptive views**: Displays each job's original 1-based `crontab -l` sequence number (`#`) as the first column (preserving original numbering even when sorted by time or directory), separates `.bash_profile` sourcing, `cd <dir> &&` working directories, executables, options/flags, and output redirects (`r`), and switches cleanly between compact and 5-field (`MIN HOUR DOM MON DOW`) layouts (`f`) — even on narrow terminals.
-* **Real-time external change popup & TUI version banner**: Displays `cronlens vX.Y.Z` in the top-left header and automatically monitors watched files (every `1s`) or live `crontab -l` (every `3s`) with zero flicker, opening a centered notification popup with a diff preview (`Enter`/`r` to reload live, `Esc`/`i` to ignore) whenever the crontab changes externally.
+* **Real-time external change popup & TUI version banner**: Displays `cronlens v2.0.0` in the top panel border and automatically monitors watched files (every `1s`) or live `crontab -l` (every `3s`) with zero flicker, opening a centered notification popup with a diff preview (`Enter`/`r` to reload live, `Esc`/`i` to ignore) whenever the crontab changes externally.
 * **System crontab & JSON export**: Inspect 6-field system crontabs (`/etc/crontab`, `/etc/cron.d/*`) with `--system` (`USER` column), or export structured JSON (jobs, schedules, `human`, `next_run`, env vars, comments, skipped lines) without a TTY via `--json`.
-* **Centered detail modal with `Summary` & live `Next run`**: Press `Enter` or `Space` to inspect every field (schedule, human-readable summary, pure-Python `Next run` countdown, 5-field expression, user, directory, executable, options, environment, redirect, associated `#` comments, and original raw line) with automatic word wrapping and scrolling (`PgUp`/`PgDn`).
+* **Structured Job Details modal with `btop` dividers & row navigation**: Press `Enter` or `Space` to inspect a dedicated header (`Job #N` + comment, or an italic tip if no comment is present) above a `btop`-divided (`│`) specification table (`Schedule`, `Summary`, live `Next run`, `Expression`, `User`, `Directory`, `Command`, `Options`, `Environment`, `Redirect`, `Cron line`) with `↑`/`↓` row navigation and `←`/`→` job switching.
 * **Crontab environment & malformed-line audit (`e`)**: Surfaces `KEY=VALUE` directives (`SHELL`, `PATH`, `MAILTO`, `LD_PRELOAD`, `BASH_ENV`, etc.) with an `env: N!` header badge and scrollable modal, plus a `skipped: N!` badge for malformed lines.
 * **18 built-in color themes, live Theme Picker (`t`) & `--list-themes`**: Browse 12 universal 8-color palettes and 6 extended 256-color palettes with live preview in the TUI (`t`) or ANSI color previews on the CLI (`--list-themes`), quick-cycle (`c` / `C`), or toggle Black & White (`b`).
 * **Git-free local backup, diff & safe recovery (`S` / `v`, `--backup` / `--diff` / `--restore`)**: Store immutable, SHA-256 verified snapshots under `~/.local/state/cronlens/backups/` with automatic deduplication, retention, colored unified diffs, automatic **pre-restore safety backups**, and recovery even after an accidental `crontab -r`.
@@ -60,22 +63,22 @@ Raw `crontab -l` output quickly becomes hard to scan when every line is packed w
 
 ### User-Level Installation (No `root` / No `sudo` — Recommended for Production)
 
-In restricted production environments where system-wide software installation is blocked or requires change approval, `cronlens` can be installed entirely inside a personal or application user's `$HOME` — with no `root` privileges, no `pip`, and no internet access required on the target host.
+In restricted production environments where system-wide software installation is blocked or requires change approval, `cronlens` can be installed entirely inside a personal or application user's `$HOME` — with no `root` privileges and no external packages required on the target host.
 
-1. Transfer `cronlens.py` (and optionally `man/cronlens.1`) to the server via `scp`/`sftp`, or download them directly if internet access is available:
+1. Transfer the repository (or tarball) to the server via `scp`/`sftp`, or clone it directly:
 
 ```bash
-curl -O https://raw.githubusercontent.com/melo70/cronlens/main/cronlens.py
-curl -O https://raw.githubusercontent.com/melo70/cronlens/main/man/cronlens.1
+git clone https://github.com/melo70/cronlens.git ~/.local/share/cronlens
 ```
 
-2. Install the executable and manual page in the user's home directory:
+2. Install the user launcher and manual pages in your home directory (or run `pip install --user --no-build-isolation --no-deps .` if `pip` is available):
 
 ```bash
-mkdir -p ~/.local/bin ~/.local/share/man/man1
-cp cronlens.py ~/.local/bin/cronlens
-chmod 700 ~/.local/bin/cronlens
-cp cronlens.1 ~/.local/share/man/man1/cronlens.1
+mkdir -p ~/.local/bin ~/.local/share/man/man1 ~/.local/share/man/man5
+ln -sf ~/.local/share/cronlens/cronlens.py ~/.local/bin/cronlens
+chmod 700 ~/.local/share/cronlens/cronlens.py
+cp ~/.local/share/cronlens/man/cronlens.1 ~/.local/share/man/man1/cronlens.1
+cp ~/.local/share/cronlens/man/cronlens.5 ~/.local/share/man/man5/cronlens.5
 ```
 
 3. Ensure `~/.local/bin` and `~/.local/share/man` are in your shell startup file (`~/.bash_profile`, `~/.bashrc`, or `~/.profile`):
@@ -87,24 +90,24 @@ export MANPATH="$HOME/.local/share/man:"
 
 > **Note on `MANPATH`:** keep the trailing colon (`:`) so `man` searches `~/.local/share/man` first while preserving all system man paths.
 >
-> **Note on user-installed Python:** `cronlens` uses `#!/usr/bin/env python3`, so it automatically picks up a user-level `python3` (e.g., under `~/bin`, `~/.local/bin`, or `pyenv`) as long as its directory appears earlier in `PATH`. You can also invoke it explicitly with `/path/to/python3 ~/.local/bin/cronlens`.
+> **Note on user-installed Python:** `cronlens` uses `#!/usr/bin/env python3`, so it automatically picks up a user-level `python3` (e.g., under `~/bin`, `~/.local/bin`, or `pyenv`) as long as its directory appears earlier in `PATH`. You can also invoke it explicitly via `python3 -m cronlens`.
 
 After reloading your shell (`source ~/.bash_profile`), both `cronlens` and `man cronlens` work without `sudo`.
 
 ### Zero-Install (Drop-In Usage)
 
-If you do not want to modify `PATH` or `MANPATH` at all, copy `cronlens.py` anywhere in `$HOME` and run it directly:
+Run directly from the repository directory without modifying `PATH` or `MANPATH`:
 
 ```bash
-python3 ~/cronlens.py
+python3 cronlens.py
+python3 -m cronlens
 man ./man/cronlens.1   # preview manual page without installing
 ```
 
 ### System-Wide Installation (Optional, Requires `sudo`)
 
 ```bash
-sudo install -D -m 755 cronlens.py /usr/local/bin/cronlens
-sudo install -D -m 644 man/cronlens.1 /usr/local/share/man/man1/cronlens.1
+sudo pip install --no-deps .
 sudo mandb
 ```
 
@@ -123,6 +126,7 @@ python3 cronlens.py sample_crontab.txt
 crontab -l | python3 cronlens.py -
 
 # CLI options
+python3 cronlens.py --preset btop         # Choose btop dashboard preset (btop | split | timeline | classic)
 python3 cronlens.py --theme Nord          # Start with a specific color theme
 python3 cronlens.py --list-themes         # List all themes with live ANSI color preview
 python3 cronlens.py --full-cron           # Start in 5-field cron view (--compact to override)
@@ -161,6 +165,9 @@ color = true
 # Border style: auto | ascii | unicode
 borders = auto
 
+# btop dashboard layout preset: btop | split | timeline | classic
+preset = btop
+
 # Initial table layout: compact | full
 view = compact
 
@@ -194,7 +201,9 @@ verbose = false
 
 | Key | Action |
 |---|---|
-| `↑` / `↓` or `j` / `k` | Move selection (switch job in detail modal, scroll/preview in modals) |
+| `↑` / `↓` or `j` / `k` | Move selection (navigate rows in table, Help & Job Details; scroll in other modals) |
+| `←` / `→` or `[` / `]` | Switch previous / next job while inside the Job Details modal |
+| `p` / `P` | Cycle `btop` layout presets forward / backward (`btop` → `split` → `timeline` → `classic`) |
 | `PgUp` / `PgDn` | Scroll one page up / down (also scrolls inside modals) |
 | `g` / `G` | Jump to top / bottom (also inside modals) |
 | `Enter` / `Space` | Open centered detail modal (`Esc`, `Enter`, or `q` to close) |

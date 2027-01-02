@@ -1,4 +1,4 @@
-.TH CRONLENS 1 "Dicembre 2026" "cronlens 1.10.0" "Comandi Utente"
+.TH CRONLENS 1 "Gennaio 2027" "cronlens 2.0.0" "Comandi Utente"
 .SH NOME
 cronlens \- visualizzatore TUI minimale in sola lettura (curses) per crontab
 .SH SINOSSI
@@ -108,6 +108,19 @@ Palette estese a 256 colori (quando supportate dal terminale):
 .IR Solarized ,
 .IR Pastel ,
 .IR Synthwave .
+.TP
+.BI \-\-preset " NOME"
+Seleziona il preset iniziale del layout
+.BR btop :
+.BR btop ,
+.BR split ,
+.BR timeline
+oppure
+.BR classic
+(sovrascrive
+.I preset
+in
+.IR config.ini ).
 .TP
 .B \-\-list\-themes
 Stampa l'elenco di tutte le palette colori con anteprima cromatica ANSI ed esce

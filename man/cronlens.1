@@ -1,4 +1,4 @@
-.TH CRONLENS 1 "December 2026" "cronlens 1.10.0" "User Commands"
+.TH CRONLENS 1 "January 2027" "cronlens 2.0.0" "User Commands"
 .SH NAME
 cronlens \- minimal, read-only curses TUI viewer for crontab
 .SH SYNOPSIS
@@ -108,6 +108,20 @@ Available 256-color palettes (when supported by the terminal):
 .IR Solarized ,
 .IR Pastel ,
 .IR Synthwave .
+.TP
+.BI \-\-preset " NAME"
+Select the initial
+.B btop
+dashboard layout preset:
+.BR btop ,
+.BR split ,
+.BR timeline ,
+or
+.BR classic
+(overrides
+.I preset
+in
+.IR config.ini ).
 .TP
 .B \-\-list\-themes
 List all built-in color palettes with a live ANSI color preview and exit
@@ -247,8 +261,18 @@ to preview without applying changes).
 .SH KEYBINDINGS
 .TP
 .BR Up / Down ", " j / k
-Move the selection up or down (switches jobs inside the Job Details modal;
-scrolls lines inside the Environment modal).
+Move the selection up or down (navigates rows in the main table, Help modal,
+and Job Details modal; scrolls lines inside the Environment, Diff, and Audit Log
+modals).
+.TP
+.BR Left / Right ", " [ / ]
+Switch to the previous or next job while inside the Job Details modal.
+.TP
+.BR p " / " P
+Cycle
+.B btop
+dashboard layout presets forward or backward
+.RB ( btop " -> " split " -> " timeline " -> " classic ).
 .TP
 .BR PgUp / PgDn
 Scroll one page up or down (also scrolls inside the Job Details and Environment
