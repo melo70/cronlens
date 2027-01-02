@@ -2759,6 +2759,210 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
             live_app._handle_change_modal_key("r")
             self.assertEqual(len(live_app.entries), 2)
 
+    def test_v200_definition_registry_security_symlink_and_override(self) -> None:
+        import json as _json
+        from cronlens import DefinitionRegistry
+
+        # All 6 packaged JSON definitions load cleanly
+        for def_name in ("security", "themes", "layouts", "keybindings", "help_topics", "ui_strings"):
+            data = DefinitionRegistry.load(def_name, allow_user_override=False, use_cache=False)
+            self.assertIsInstance(data, dict)
+            self.assertIn("schema_version", data)
+
+        # Path traversal / invalid definition names rejected
+        for bad_name in ("../security", "sub/themes", "", "UPPER", "a.b"):
+            with self.assertRaises(ValueError):
+                DefinitionRegistry.load(bad_name)
+
+        # Safe XDG override merges cleanly; symlink override and corrupt JSON are safely ignored
+        with tempfile.TemporaryDirectory() as tmpdir:
+            defs_dir = os.path.join(tmpdir, "cronlens", "definitions")
+            os.makedirs(defs_dir, exist_ok=True)
+            override_path = os.path.join(defs_dir, "ui_strings.json")
+            with open(override_path, "w", encoding="utf-8") as fh:
+                _json.dump({"panel_titles": {"jobs": "cron-procs"}}, fh)
+
+            with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": tmpdir}, clear=False):
+                DefinitionRegistry.clear_cache()
+                merged = DefinitionRegistry.load("ui_strings", use_cache=False)
+                self.assertEqual(merged["panel_titles"]["jobs"], "cron-procs")
+                self.assertIn("borders", merged)  # base keys preserved via deep merge
+
+            # Corrupt JSON override falls back safely to packaged default with sanitized warning
+            with open(override_path, "w", encoding="utf-8") as fh:
+                fh.write("{not valid json")
+            err_buf = io.StringIO()
+            with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": tmpdir}, clear=False), \
+                 mock.patch.object(sys, "stderr", err_buf):
+                fallback = DefinitionRegistry.load("ui_strings", use_cache=False)
+                self.assertEqual(fallback["panel_titles"]["jobs"], "jobs")
+                self.assertIn("Warning: ignoring invalid definition override", err_buf.getvalue())
+
+            # Symlink override rejected
+            if hasattr(os, "symlink"):
+                os.unlink(override_path)
+                real_target = os.path.join(tmpdir, "target.json")
+                with open(real_target, "w", encoding="utf-8") as fh:
+                    _json.dump({"panel_titles": {"jobs": "pwned"}}, fh)
+                os.symlink(real_target, override_path)
+                err_buf2 = io.StringIO()
+                with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": tmpdir}, clear=False), \
+                     mock.patch.object(sys, "stderr", err_buf2):
+                    safe_res = DefinitionRegistry.load("ui_strings", use_cache=False)
+                    self.assertEqual(safe_res["panel_titles"]["jobs"], "jobs")
+            DefinitionRegistry.clear_cache()
+
+    def test_v200_layout_engine_composite_presets_and_responsive_fallback(self) -> None:
+        from cronlens import LayoutEngine, Rect
+
+        engine = LayoutEngine()
+        self.assertEqual(engine.preset_names(), ["btop", "split", "timeline", "classic"])
+
+        # Full btop dashboard resolves to 4 non-overlapping panels covering 120x36
+        preset, panels = engine.resolve("btop", Rect(0, 0, 36, 120))
+        self.assertEqual(preset.name, "btop")
+        widget_names = [p.widget for p in panels]
+        self.assertEqual(widget_names, ["timeline", "inspector", "system_audit", "jobs"])
+        total_area = sum(p.rect.w * p.rect.h for p in panels)
+        self.assertEqual(total_area, 36 * 120)
+        for p in panels:
+            self.assertGreaterEqual(p.rect.x, 0)
+            self.assertGreaterEqual(p.rect.y, 0)
+            self.assertLessEqual(p.rect.x + p.rect.w, 120)
+            self.assertLessEqual(p.rect.y + p.rect.h, 36)
+
+        # Narrow terminal degrades cleanly to classic fallback
+        narrow_preset, narrow_panels = engine.resolve("btop", Rect(0, 0, 12, 40))
+        self.assertEqual(narrow_preset.name, "classic")
+        self.assertEqual([p.widget for p in narrow_panels], ["classic_table"])
+
+        # Preset cycling with 'p' / 'P' and config.ini persistence
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ini_path = os.path.join(tmpdir, "config.ini")
+            app = CronLensApp(
+                entries=CronParser.parse_entries(["00 05 * * * /bin/a.sh"]),
+                env_vars=[],
+                config=AppConfig(preset="btop", config_path=ini_path, audit_enabled=False),
+                ascii_mode=True,
+            )
+            self.assertEqual(app.current_preset_name, "btop")
+            app._handle_main_key("p", 1, 10)
+            self.assertEqual(app.current_preset_name, "split")
+            app._handle_main_key("P", 1, 10)
+            self.assertEqual(app.current_preset_name, "btop")
+            app._handle_main_key("p", 1, 10)
+            app._handle_main_key("p", 1, 10)
+            self.assertEqual(app.current_preset_name, "timeline")
+            app._handle_main_key("w", 1, 10)
+            reloaded = ConfigStore.load(ini_path)
+            self.assertEqual(reloaded.preset, "timeline")
+
+    def test_v200_btop_widgets_rendering_and_24h_histogram(self) -> None:
+        from cronlens import ClassicTableWidget, CronSchedule, WidgetFactory
+
+        # Hourly hits calculation
+        hits_every5 = CronSchedule.hourly_hits("*/5", "*", "*", "*", "*")
+        self.assertEqual(len(hits_every5), 24)
+        self.assertEqual(hits_every5[0], 12)
+        hits_fixed = CronSchedule.hourly_hits("30", "05,17", "*", "*", "*")
+        self.assertEqual(hits_fixed, {5: 1, 17: 1})
+        self.assertEqual(CronSchedule.hourly_hits("@reboot", "-", "-", "-", "-"), {})
+
+        # Strict whitelist factory
+        self.assertIsInstance(WidgetFactory.create("unknown_evil_widget"), ClassicTableWidget)
+
+        lines = [
+            "SHELL=/bin/bash",
+            "PATH=/usr/bin:/bin",
+            "*/15 * * * * /usr/local/bin/health.sh",
+            "30 05 * * * cd /srv/etl && ./extract.sh --full >/dev/null 2>&1",
+        ]
+        entries = CronParser.parse_entries(lines)
+        env_vars = CronParser.parse_env_vars(lines)
+
+        class _FakeScr:
+            def __init__(self, h: int, w: int) -> None:
+                self.h = h
+                self.w = w
+                self.chunks: list[str] = []
+
+            def getmaxyx(self) -> tuple[int, int]:
+                return self.h, self.w
+
+            def addnstr(self, _y: int, _x: int, text: str, _max_len: int, _attr: int = 0) -> None:
+                self.chunks.append(text)
+
+            def insstr(self, _y: int, _x: int, text: str, _attr: int = 0) -> None:
+                self.chunks.append(text)
+
+            def noutrefresh(self) -> None:
+                pass
+
+        for ascii_mode in (False, True):
+            app = CronLensApp(
+                entries=entries,
+                env_vars=env_vars,
+                config=AppConfig(preset="btop", audit_enabled=False),
+                ascii_mode=ascii_mode,
+                raw_lines=lines,
+            )
+            scr = _FakeScr(32, 120)
+            app._render(scr, app._visible_entries(), 32, 120)  # type: ignore[arg-type]
+            joined = "".join(scr.chunks)
+            self.assertIn(f"cronlens v{cronlens.__version__}", joined)
+            self.assertIn("Next Up", joined)
+            self.assertIn("inspector", joined)
+            self.assertIn("env & audit", joined)
+            self.assertIn("jobs", joined)
+            self.assertIn("1/2", joined)
+
+    def test_v200_keymap_dispatcher_command_pattern_and_custom_bindings(self) -> None:
+        from cronlens import KeymapDispatcher
+
+        km = KeymapDispatcher()
+        self.assertEqual(km.resolve("main", "j"), "move_down")
+        self.assertEqual(km.resolve("main", "p"), "cycle_preset_next")
+        self.assertEqual(km.resolve("main", "P"), "cycle_preset_prev")
+        self.assertEqual(km.resolve("detail_modal", 27), "close")
+        self.assertEqual(km.resolve("change_modal", "r"), "reload")
+
+        custom = KeymapDispatcher(
+            {"contexts": {"main": {"cycle_preset_next": ["z"], "quit": ["X"]}}}
+        )
+        self.assertEqual(custom.resolve("main", "z"), "cycle_preset_next")
+        self.assertEqual(custom.resolve("main", "X"), "quit")
+        self.assertIsNone(custom.resolve("main", "q"))
+
+    def test_v200_btop_theme_color_pairs_and_cli_module_execution(self) -> None:
+        self.assertEqual(len(ThemeManager.PALETTES), 18)
+        nord = next(p for p in ThemeManager.PALETTES if p.name == "Nord")
+        self.assertIsNotNone(nord.box_timeline_fg)
+        self.assertIsNotNone(nord.hotkey_fg)
+
+        recorded_pairs: dict[int, tuple[int, int]] = {}
+
+        def _fake_init_pair(pair_id: int, fg: int, bg: int) -> None:
+            recorded_pairs[pair_id] = (fg, bg)
+
+        with mock.patch.object(cronlens.curses, "COLOR_PAIRS", 64, create=True), \
+             mock.patch.object(cronlens.curses, "init_pair", side_effect=_fake_init_pair), \
+             mock.patch.object(cronlens.curses, "color_pair", side_effect=lambda n: n * 256):
+            theme = ThemeManager.build_theme(True, True, nord, -1)
+            self.assertIn(10, recorded_pairs)
+            self.assertIn(14, recorded_pairs)
+            self.assertIn(17, recorded_pairs)
+            self.assertEqual(theme.box_timeline, 10 * 256)
+
+        # Both `python3 cronlens.py --version` and `python3 -m cronlens --version` work
+        repo_dir = os.path.dirname(os.path.abspath(__file__))
+        for cmd in (
+            [sys.executable, os.path.join(repo_dir, "cronlens.py"), "--version"],
+            [sys.executable, "-m", "cronlens", "--version"],
+        ):
+            proc = subprocess.run(cmd, cwd=repo_dir, capture_output=True, text=True, timeout=10)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stdout.strip(), f"cronlens {cronlens.__version__}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cronlens"
-version = "1.10.0"
-description = "Minimal, zero-dependency, read-only curses TUI viewer for crontab."
+version = "2.0.0"
+description = "btop-inspired, zero-dependency, read-only curses TUI viewer & auditor for crontab."
 readme = "README.md"
 requires-python = ">=3.7"
 license = "GPL-3.0-or-later"
@@ -17,6 +17,7 @@ keywords = [
     "crontab",
     "cron",
     "tui",
+    "btop",
     "curses",
     "cli",
     "linux",
@@ -52,10 +53,13 @@ Issues = "https://github.com/melo70/cronlens/issues"
 Changelog = "https://github.com/melo70/cronlens/blob/main/docs/CHANGELOG.md"
 
 [project.scripts]
-cronlens = "cronlens:main"
+cronlens = "cronlens.cli:main"
 
 [tool.setuptools]
-py-modules = ["cronlens"]
+packages = ["cronlens", "cronlens.core", "cronlens.services", "cronlens.ui"]
+
+[tool.setuptools.package-data]
+cronlens = ["definitions/*.json"]
 
 [tool.setuptools.data-files]
 "share/man/man1" = ["man/cronlens.1"]

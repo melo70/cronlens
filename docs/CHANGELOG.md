@@ -2,6 +2,22 @@
 
 All notable changes to **cronlens** (formerly `cron_pretty_curses`) are documented in this file.
 
+## [v2.0.0] - 2027-01-02
+
+### Added
+- **btop-Inspired Multi-Panel Dashboard & Declarative Layout Presets (`--preset`, `p` / `P`)**:
+  - Added 4 declarative layout presets in `cronlens/definitions/layouts.json`: **`btop`** (24h schedule load histogram + nested `Next Up` health sub-box + live job `inspector` + `env & audit` panel + `proc`-style `jobs` table with right-border scrollbar and hotkey border tabs), **`split`**, **`timeline`**, and **`classic`** (automatic narrow-terminal fallback).
+  - Added `CronSchedule.hourly_hits()` for 24-hour schedule density visualization, live `HH:MM:SS` clock in the top panel border, and `[ui] preset` persistence in `config.ini` / `sample_config.ini`.
+- **Zero Hard-Coding External Definitions (`DefinitionRegistry` & `cronlens/definitions/*.json`)**:
+  - Externalized all security limits/patterns (`security.json`), 18 palettes + `btop` color roles (`themes.json`), layouts (`layouts.json`), keybindings (`keybindings.json`), 22 interactive help topics (`help_topics.json`), and Unicode/ASCII UI glyphs (`ui_strings.json`).
+  - Added symlink-safe, memory-bounded (`512 KiB`, `O_NOFOLLOW | O_NONBLOCK`, `S_ISREG`) user override support under `$XDG_CONFIG_HOME/cronlens/definitions/` with defensive fallback on invalid JSON.
+
+### Changed
+- **Modular OOP Package & Design Patterns (`cronlens/`)**:
+  - Refactored the codebase into cohesive zero-dependency Python 3.7+ packages (`cronlens/core`, `cronlens/services`, `cronlens/ui`, `cronlens/definitions`, `cronlens/cli.py`) using Registry/Repository, Composite, Strict-Whitelist Factory, Strategy, Command (`KeymapDispatcher`), Observer (`ExternalChangeWatcher`), and Facade patterns.
+  - Preserved 100% backward compatibility via `cronlens/__init__.py` facade, `python3 -m cronlens`, and thin executable launcher `cronlens.py`.
+- **Expanded Test Suite (`test_cronlens.py`)**: Added 5 new `test_v200_*` test cases covering `DefinitionRegistry` security/overrides, `LayoutEngine` composite presets & fallback, `btop` widget rendering & 24h histogram, `KeymapDispatcher`, 17-pair `btop` theme roles, and CLI module execution (69 total tests).
+
 ## [v1.10.0] - 2026-12-28
 
 ### Added

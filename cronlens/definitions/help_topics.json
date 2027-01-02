@@ -1,0 +1,289 @@
+{
+  "schema_version": 1,
+  "topics": [
+    {
+      "keys": "↑↓, j / k",
+      "keys_ascii": "Up/Dn, j / k",
+      "summary": "Move selection (job in details, scroll in modals)",
+      "title": "Navigation (Up / Down / j / k)",
+      "description": "Moves the highlighted row up or down by one entry in the main jobs panel. In btop dashboard presets the live Inspector panel updates immediately. Inside Job Details it switches jobs; inside Theme Picker, Backups, and Help it moves the cursor; inside Environment, Diff, and Audit Log it scrolls.",
+      "related": "TUI: PgUp/PgDn, g/G, mouse wheel",
+      "examples": [
+        "Press 'j' or Down arrow to step through active cron jobs one by one.",
+        "Open Job Details with Enter, then press 'j'/'k' to audit jobs rapidly.",
+        "In the Theme Picker ('t'), press 'j'/'k' to preview each palette live."
+      ]
+    },
+    {
+      "keys": "PgUp / PgDn",
+      "keys_ascii": "PgUp / PgDn",
+      "summary": "Scroll one page up / down (table and modals)",
+      "title": "Page Scrolling (PgUp / PgDn)",
+      "description": "Jumps one visible viewport page up or down in the main job table and inside every scrollable modal (Job Details, Environment, Theme Picker, Backups, Diff, Audit Log, and Help).",
+      "related": "TUI: g (top), G (bottom), mouse wheel",
+      "examples": [
+        "Press PgDn on a large crontab to skip ahead a full screen of jobs.",
+        "Inside Job Details for a very long command, press PgDn to inspect Cron line.",
+        "Inside the Environment modal ('e'), press PgDn to reach bottom variables."
+      ]
+    },
+    {
+      "keys": "g / G",
+      "keys_ascii": "g / G",
+      "summary": "Jump to top / bottom (table and modals)",
+      "title": "Jump to Top / Bottom (g / G)",
+      "description": "Vim-style jump shortcuts: lowercase 'g' jumps immediately to the first entry or top line; uppercase 'G' jumps to the last entry or bottom line in both the main table and all scrollable modals.",
+      "related": "TUI: Up/Down, PgUp/PgDn",
+      "examples": [
+        "Press 'G' in the main table to inspect the last job in your crontab.",
+        "Press 'G' in the Environment modal ('e') to check trailing directives.",
+        "Press 'g' in the Audit Log modal ('l') to jump back to the newest event."
+      ]
+    },
+    {
+      "keys": "p / P",
+      "keys_ascii": "p / P",
+      "summary": "Cycle btop layout presets (btop / split / timeline / classic)",
+      "title": "btop Layout Presets (p / P)",
+      "description": "Cycles forward ('p') or backward ('P') through all declarative layout presets defined in layouts.json: 'btop' (24h timeline + live inspector + env/audit + jobs table), 'split' (inspector/audit + full-height jobs), 'timeline' (24h timeline + full-width jobs), and 'classic' (full-width table).",
+      "related": "CLI: --preset <NAME> | config.ini: [ui] preset | definitions/layouts.json",
+      "examples": [
+        "Press 'p' to switch between the full btop dashboard and the classic full-width table.",
+        "Start directly in classic table mode: cronlens --preset classic",
+        "Customize or add presets via ~/.config/cronlens/definitions/layouts.json."
+      ]
+    },
+    {
+      "keys": "Enter / Space",
+      "keys_ascii": "Enter / Space",
+      "summary": "Open Job Details modal (or open item in modals)",
+      "title": "Job Details Modal (Enter / Space)",
+      "description": "Opens a centered breakdown of the selected job showing Schedule, human-readable Summary, live Next run countdown, 5-field Expression, User (with --system), Directory, Command, Options, Environment profile, Redirect, Comment, and the exact original Cron line.",
+      "related": "TUI: PgUp/PgDn scroll, j/k switch job, Esc/q close",
+      "examples": [
+        "Select a job and press Enter to see its Next run countdown and full options.",
+        "Double-click any job row with the mouse to open Job Details directly.",
+        "Press 'c' or 'b' inside Job Details to preview themes on the modal."
+      ]
+    },
+    {
+      "keys": "/",
+      "keys_ascii": "/",
+      "summary": "Live filter (dir, cmd, time, expr, comment, user)",
+      "title": "Interactive Live Filter (/)",
+      "description": "Enters case-insensitive UTF-8 live search across directory, cleaned script, raw command, time label, frequency, 5-field cron expression, human-readable summary, job comments, and username (--system). Press Enter to keep the filter active, or Esc to clear it.",
+      "related": "TUI: Enter confirm filter, Esc clear filter, Backspace edit",
+      "examples": [
+        "Type '/backup' + Enter to show only backup jobs and directories.",
+        "Type '/mon-fri' or '/every 5m' to filter by readable schedule summary.",
+        "Type '/30 05' in 5-field view or '/root' with --system to narrow results."
+      ]
+    },
+    {
+      "keys": "s",
+      "keys_ascii": "s",
+      "summary": "Cycle sort order (original / time / directory)",
+      "title": "Sort Order Cycling (s)",
+      "description": "Cycles the visible job list through three deterministic sort orders: 'original' (crontab file order), 'time' (chronological HH:MM, macros last), and 'directory' (alphabetical by working directory). Original '#' numbers stay attached to each job.",
+      "related": "CLI: --sort <original|time|directory|dir> | config.ini: [ui] sort",
+      "examples": [
+        "Press 's' once to sort jobs chronologically by execution time.",
+        "Start directly sorted by time: cronlens --sort time",
+        "Press 'w' after choosing a sort order to persist it in config.ini."
+      ]
+    },
+    {
+      "keys": "S",
+      "keys_ascii": "S",
+      "summary": "Create immediate backup snapshot of current crontab",
+      "title": "Quick Local Backup Snapshot (Shift+S)",
+      "description": "Saves an immutable, SHA-256 verified snapshot of the currently loaded crontab under ~/.local/state/cronlens/backups/ (no Git needed). Identical snapshots are deduplicated automatically and logged to audit.log.",
+      "related": "CLI: --backup [-m NOTE] [--force] | config.ini: [backup] dir, keep",
+      "examples": [
+        "Press Shift+S before editing crontab to take a quick safety snapshot.",
+        "CLI snapshot with a note: cronlens --backup -m \"before deploy 2.4\"",
+        "Inspect saved snapshots later with 'v' in TUI or 'cronlens --list-backups'."
+      ]
+    },
+    {
+      "keys": "v / V",
+      "keys_ascii": "v / V",
+      "summary": "Open Backups & Versioning modal (diff & restore)",
+      "title": "Backups, Diff & Guided Recovery (v / V)",
+      "description": "Opens the Git-free versioning manager listing all saved snapshots (newest first). Press 'n' to take a new backup, Enter or 'd' to view a colored unified diff against the live crontab, or Shift+R followed by Shift+Y to restore safely (automatically creates a pre-restore backup).",
+      "related": "CLI: --list-backups, --diff <ID>, --restore <ID> [--dry-run] [--yes]",
+      "examples": [
+        "Press 'v', pick a snapshot, and press Enter to inspect changes vs production.",
+        "CLI dry-run recovery check: cronlens --restore <ID> --dry-run",
+        "Recover after an accidental 'crontab -r': cronlens --restore <ID>"
+      ]
+    },
+    {
+      "keys": "l / L",
+      "keys_ascii": "l / L",
+      "summary": "Open read-only Audit Log modal",
+      "title": "Persistent Audit Log Viewer (l / L)",
+      "description": "Opens a read-only scrollable viewer of ~/.local/state/cronlens/audit.log (newest events first, color-coded by action and outcome). Records backups, diffs, restores (including cancellations and pre-restore IDs), config saves, JSON exports, and sessions. Press 'r' inside the modal to refresh.",
+      "related": "CLI: --log / --show-log [--tail N] [--json] [--no-log] | config.ini: [audit]",
+      "examples": [
+        "Press 'l' in the TUI to verify the latest backup and restore events.",
+        "Inspect the last 20 audit events in CLI: cronlens --log --tail 20",
+        "Export audit trail for SIEM/scripts: cronlens --show-log --json"
+      ]
+    },
+    {
+      "keys": "f",
+      "keys_ascii": "f",
+      "summary": "Toggle compact view / 5-field cron view",
+      "title": "Compact vs 5-Field Cron Layout (f)",
+      "description": "Switches between the human-friendly compact view (#, TIME, FREQ, DIRECTORY, SCRIPT / COMMAND) and the classic 5-field cron layout (#, MIN, HOUR, DOM, MON, DOW, DIR, COMMAND). Column widths adapt automatically on narrow screens.",
+      "related": "CLI: --full-cron / --compact | config.ini: [ui] view",
+      "examples": [
+        "Press 'f' to inspect exact MIN/HOUR/DOM/MON/DOW columns side by side.",
+        "Start in 5-field layout: cronlens --full-cron",
+        "Override 'view = full' in config.ini for one run: cronlens --compact"
+      ]
+    },
+    {
+      "keys": "r",
+      "keys_ascii": "r",
+      "summary": "Toggle cleaned command / raw command",
+      "title": "Cleaned vs Raw Command View (r)",
+      "description": "Toggles whether cronlens peels repetitive boilerplate (.bash_profile sourcing, leading 'cd <dir> &&', and trailing output redirects) into separate columns or displays the untouched raw cron command.",
+      "related": "CLI: --raw / --clean | config.ini: [ui] raw",
+      "examples": [
+        "Press 'r' during a security audit to verify raw commands inline.",
+        "Start directly in raw mode: cronlens --raw",
+        "Override 'raw = true' in config.ini for one run: cronlens --clean"
+      ]
+    },
+    {
+      "keys": "e / E",
+      "keys_ascii": "e / E",
+      "summary": "Inspect crontab environment variables",
+      "title": "Crontab Environment Variables Modal (e / E)",
+      "description": "Displays all KEY=VALUE directives defined in the crontab (including 'KEY = VALUE' spacing). Execution-sensitive variables configured in security.json (SHELL, PATH, HOME, LD_PRELOAD, BASH_ENV, PYTHONPATH, etc.) are flagged with '[!]' and indicated as 'env: N!'.",
+      "related": "TUI: header/panel badge 'env: N!' | JSON: env_vars[].sensitive",
+      "examples": [
+        "Notice 'env: 3!' and press 'e' to inspect PATH and SHELL.",
+        "Scroll long environment lists with Up/Down, PgUp/PgDn, or the mouse wheel.",
+        "Audit sensitive env vars in CI: cronlens --json | jq '.env_vars'"
+      ]
+    },
+    {
+      "keys": "t / T",
+      "keys_ascii": "t / T",
+      "summary": "Open interactive color theme picker",
+      "title": "Interactive Color Theme Picker (t / T)",
+      "description": "Opens a centered list of all available 8-color and 256-color palettes loaded from definitions/themes.json. Moving with Up/Down, j/k, or clicking a row previews that palette live on screen. Press Enter (or double-click) to apply, 'b' to toggle B&W, or Esc to cancel and restore the previous theme.",
+      "related": "CLI: --theme <NAME>, --list-themes | config.ini: [ui] theme | definitions/themes.json",
+      "examples": [
+        "Press 't', preview 'Nord' or 'Gruvbox' live, then press Enter to apply.",
+        "Preview all 18 themes with ANSI colors in CLI: cronlens --list-themes",
+        "Start directly with Dracula: cronlens --theme Dracula"
+      ]
+    },
+    {
+      "keys": "c / C",
+      "keys_ascii": "c / C",
+      "summary": "Cycle color theme forward / backward",
+      "title": "Quick Theme Cycling (c / C)",
+      "description": "Cycles immediately forward ('c') or backward ('C') through available color palettes without opening the Theme Picker modal. Also works while inside the Job Details modal; if in B&W mode, re-enables colors.",
+      "related": "TUI: t/T (picker), b (B&W), w (save) | CLI: --theme <NAME>",
+      "examples": [
+        "Press 'c' repeatedly to step forward through all 8/256-color palettes.",
+        "Press 'C' (Shift+c) to step back to the previous theme.",
+        "Press 'w' once you find your favorite theme to save it permanently."
+      ]
+    },
+    {
+      "keys": "b / B",
+      "keys_ascii": "b / B",
+      "summary": "Toggle Black & White mode",
+      "title": "Black & White Monochrome Mode (b / B)",
+      "description": "Instantly toggles terminal colors OFF/ON using clean bold/dim/reverse monochrome attributes while preserving your selected palette name for when colors are turned back on.",
+      "related": "CLI: --no-color / --color | config.ini: [ui] color",
+      "examples": [
+        "Press 'b' on low-contrast terminals or monochrome SSH sessions.",
+        "Start in B&W mode from CLI: cronlens --no-color",
+        "Force colors when config.ini has color = false: cronlens --color"
+      ]
+    },
+    {
+      "keys": "w / W",
+      "keys_ascii": "w / W",
+      "summary": "Save current preferences to config.ini",
+      "title": "Save Preferences Atomically (w / W)",
+      "description": "Writes all active UI preferences (including theme, layout preset, sort, view, raw, borders, mouse) alongside persisted backup/audit settings atomically (0600 file inside 0700 directory, fsync + os.replace, symlink targets rejected) to config.ini.",
+      "related": "CLI: --config <PATH> | Manual: man 5 cronlens | sample_config.ini",
+      "examples": [
+        "Pick theme, btop preset, sort order, and view in TUI, then press 'w' to persist them.",
+        "Edit ~/.config/cronlens/config.ini manually to tune [backup] and [audit].",
+        "Test a custom profile: cronlens --config ./sample_config.ini"
+      ]
+    },
+    {
+      "keys": "Ctrl+L / F5",
+      "keys_ascii": "Ctrl+L / F5",
+      "summary": "Force full screen redraw & color reinit",
+      "title": "Full Screen Redraw (Ctrl+L / F5)",
+      "description": "Forces a complete ncurses geometry refresh, clears screen artifacts, and invalidates the color-pair cache so colors reinitialize cleanly (especially useful in SecureCRT/SSH after switching terminal profiles).",
+      "related": "TUI: automatic KEY_RESIZE handling",
+      "examples": [
+        "Press Ctrl+L if a system broadcast message or SSH glitch garbles the screen.",
+        "Press F5 after resizing a tmux pane or switching terminal color profiles."
+      ]
+    },
+    {
+      "keys": "? / h",
+      "keys_ascii": "? / h",
+      "summary": "Open interactive Help & Examples",
+      "title": "Interactive Help & Examples (? / h)",
+      "description": "Opens this interactive Help catalog loaded from definitions/help_topics.json. Navigate topics with Up/Down, j/k, or mouse clicks, and press Enter (or double-click) on any item to view its extended explanation, CLI/config options, and examples.",
+      "related": "Manuals: man 1 cronlens, man 5 cronlens | CLI: cronlens --help",
+      "examples": [
+        "Press '?' anytime, highlight a shortcut, and press Enter for examples.",
+        "Press Esc or Backspace in a detail view to return to the Help list.",
+        "Read full offline manuals: man 1 cronlens  /  man 5 cronlens"
+      ]
+    },
+    {
+      "keys": "Mouse",
+      "keys_ascii": "Mouse",
+      "summary": "Click row/theme/backup, double-click details/apply, wheel",
+      "title": "Mouse Pointing & Wheel Support",
+      "description": "Left-click selects rows in the jobs panel, themes in Theme Picker, backups in the Backups modal, and topics in Help. Double-click (or second click on the highlighted item) opens details/diff or applies the theme. Wheel scrolls tables/modals; clicking outside closes modals.",
+      "related": "CLI: --no-mouse / --mouse | config.ini: [ui] mouse",
+      "examples": [
+        "Click a theme in 't' to preview live; click it again to apply and close.",
+        "Double-click any job row in the table to open Job Details immediately.",
+        "Disable mouse capture for native SSH copy/paste: cronlens --no-mouse"
+      ]
+    },
+    {
+      "keys": "Live Watch",
+      "keys_ascii": "Live Watch",
+      "summary": "Real-time external change popup (reload or ignore)",
+      "title": "Real-Time External Change Detection",
+      "description": "While cronlens is open, it watches the loaded crontab file (via mtime/size every 1s) or live 'crontab -l' (every 3s) with minimal CPU overhead. When another user or deployment modifies the crontab, a centered notification popup alerts you immediately with a change summary and diff preview.",
+      "related": "Popup: Enter/r/Space reload now, Esc/i/q ignore",
+      "examples": [
+        "Edit the watched file in another terminal: cronlens pops up an alert within ~1s.",
+        "Press Enter or 'r' in the popup to reload immediately without restarting.",
+        "Press Esc or 'i' to dismiss and keep viewing your current snapshot."
+      ]
+    },
+    {
+      "keys": "q / Ctrl+C",
+      "keys_ascii": "q / Ctrl+C",
+      "summary": "Quit cronlens cleanly",
+      "title": "Quit cronlens (q / Q / Ctrl+C)",
+      "description": "Exits cronlens cleanly, disables mouse tracking, restores terminal state via curses.wrapper (also guaranteed on SIGTERM and SIGHUP), and records a session_end entry in the persistent audit log.",
+      "related": "Signals: SIGINT, SIGTERM, SIGHUP",
+      "examples": [
+        "Press 'q' from the main view to exit immediately.",
+        "Press 'q' or Esc inside any modal to close that modal first."
+      ]
+    }
+  ]
+}

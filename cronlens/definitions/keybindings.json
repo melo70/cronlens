@@ -1,0 +1,128 @@
+{
+  "schema_version": 1,
+  "contexts": {
+    "global": {
+      "quit_immediate": ["CTRL_C", "EOF"],
+      "redraw": ["KEY_RESIZE", "CTRL_L", "KEY_F5"],
+      "mouse": ["KEY_MOUSE"]
+    },
+    "main": {
+      "quit": ["q", "Q"],
+      "move_down": ["KEY_DOWN", "j"],
+      "move_up": ["KEY_UP", "k"],
+      "page_down": ["KEY_NPAGE"],
+      "page_up": ["KEY_PPAGE"],
+      "jump_top": ["g"],
+      "jump_bottom": ["G"],
+      "start_filter": ["/"],
+      "toggle_view": ["f"],
+      "toggle_raw": ["r"],
+      "open_env": ["e", "E"],
+      "open_log": ["l", "L"],
+      "open_theme": ["t", "T"],
+      "open_help": ["?", "h", "H"],
+      "toggle_bw": ["b", "B"],
+      "theme_next": ["c"],
+      "theme_prev": ["C"],
+      "cycle_sort": ["s"],
+      "cycle_preset_next": ["p"],
+      "cycle_preset_prev": ["P"],
+      "quick_backup": ["S"],
+      "open_backup": ["v", "V"],
+      "save_config": ["w", "W"],
+      "open_detail": ["ENTER", "SPACE"]
+    },
+    "filter": {
+      "cancel_filter": ["KEY_ESC"],
+      "confirm_filter": ["ENTER"],
+      "backspace": ["KEY_BACKSPACE"]
+    },
+    "detail_modal": {
+      "close": ["KEY_ESC", "ENTER", "SPACE", "q", "Q"],
+      "next_job": ["KEY_DOWN", "j"],
+      "prev_job": ["KEY_UP", "k"],
+      "page_down": ["KEY_NPAGE"],
+      "page_up": ["KEY_PPAGE"],
+      "jump_top": ["g"],
+      "jump_bottom": ["G"],
+      "toggle_bw": ["b", "B"],
+      "theme_next": ["c"],
+      "theme_prev": ["C"]
+    },
+    "env_modal": {
+      "close": ["KEY_ESC", "ENTER", "SPACE", "e", "E", "q", "Q"],
+      "scroll_down": ["KEY_DOWN", "j"],
+      "scroll_up": ["KEY_UP", "k"],
+      "page_down": ["KEY_NPAGE"],
+      "page_up": ["KEY_PPAGE"],
+      "jump_top": ["g"],
+      "jump_bottom": ["G"]
+    },
+    "theme_modal": {
+      "cancel": ["KEY_ESC", "q", "Q", "t", "T"],
+      "apply": ["ENTER", "SPACE"],
+      "move_down": ["KEY_DOWN", "j"],
+      "move_up": ["KEY_UP", "k"],
+      "page_down": ["KEY_NPAGE"],
+      "page_up": ["KEY_PPAGE"],
+      "jump_top": ["g"],
+      "jump_bottom": ["G"],
+      "toggle_bw": ["b", "B"]
+    },
+    "help_list": {
+      "close": ["KEY_ESC", "?", "h", "H", "q", "Q"],
+      "open_topic": ["ENTER", "SPACE"],
+      "move_down": ["KEY_DOWN", "j"],
+      "move_up": ["KEY_UP", "k"],
+      "page_down": ["KEY_NPAGE"],
+      "page_up": ["KEY_PPAGE"],
+      "jump_top": ["g"],
+      "jump_bottom": ["G"]
+    },
+    "help_detail": {
+      "close_all": ["?", "h", "H"],
+      "back": ["KEY_ESC", "ENTER", "SPACE", "KEY_BACKSPACE", "q", "Q"],
+      "scroll_down": ["KEY_DOWN", "j"],
+      "scroll_up": ["KEY_UP", "k"],
+      "page_down": ["KEY_NPAGE"],
+      "page_up": ["KEY_PPAGE"],
+      "jump_top": ["g"],
+      "jump_bottom": ["G"]
+    },
+    "backup_list": {
+      "close": ["KEY_ESC", "q", "Q", "v", "V"],
+      "new_backup": ["n", "N"],
+      "move_down": ["KEY_DOWN", "j"],
+      "move_up": ["KEY_UP", "k"],
+      "page_down": ["KEY_NPAGE"],
+      "page_up": ["KEY_PPAGE"],
+      "jump_top": ["g"],
+      "jump_bottom": ["G"],
+      "open_diff": ["ENTER", "SPACE", "d", "D"],
+      "request_restore": ["R"]
+    },
+    "backup_diff": {
+      "back": ["KEY_ESC", "q", "Q", "d", "D", "KEY_BACKSPACE"],
+      "scroll_down": ["KEY_DOWN", "j"],
+      "scroll_up": ["KEY_UP", "k"],
+      "page_down": ["KEY_NPAGE"],
+      "page_up": ["KEY_PPAGE"],
+      "jump_top": ["g"],
+      "jump_bottom": ["G"]
+    },
+    "log_modal": {
+      "close": ["KEY_ESC", "ENTER", "SPACE", "l", "L", "q", "Q"],
+      "refresh": ["r", "R"],
+      "scroll_down": ["KEY_DOWN", "j"],
+      "scroll_up": ["KEY_UP", "k"],
+      "page_down": ["KEY_NPAGE"],
+      "page_up": ["KEY_PPAGE"],
+      "jump_top": ["g"],
+      "jump_bottom": ["G"]
+    },
+    "change_modal": {
+      "reload": ["ENTER", "SPACE", "r", "R"],
+      "ignore": ["KEY_ESC", "i", "I", "q", "Q"]
+    }
+  }
+}

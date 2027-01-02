@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "borders": {
+    "unicode": {
+      "tl": "╭",
+      "tr": "╮",
+      "bl": "╰",
+      "br": "╯",
+      "h": "─",
+      "v": "│",
+      "tab_l": "┐",
+      "tab_r": "┌",
+      "b_tab_l": "┘",
+      "b_tab_r": "└",
+      "nav": "↑↓",
+      "up": "↑",
+      "down": "↓",
+      "enter": "↵",
+      "scroll_up": "▲",
+      "scroll_down": "▼",
+      "scroll_thumb": "█",
+      "scroll_track": "│",
+      "meter_full": "■",
+      "meter_empty": "·",
+      "spark_levels": [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"],
+      "now_marker": "▲",
+      "ellipsis": "…"
+    },
+    "ascii": {
+      "tl": "+",
+      "tr": "+",
+      "bl": "+",
+      "br": "+",
+      "h": "-",
+      "v": "|",
+      "tab_l": "[",
+      "tab_r": "]",
+      "b_tab_l": "[",
+      "b_tab_r": "]",
+      "nav": "Up/Dn",
+      "up": "^",
+      "down": "v",
+      "enter": "CR",
+      "scroll_up": "^",
+      "scroll_down": "v",
+      "scroll_thumb": "#",
+      "scroll_track": "|",
+      "meter_full": "#",
+      "meter_empty": ".",
+      "spark_levels": [" ", ".", ":", "-", "=", "+", "*", "#", "@"],
+      "now_marker": "^",
+      "ellipsis": "..."
+    }
+  },
+  "table_headers": {
+    "compact_user": ["#", "TIME", "FREQ", "DIRECTORY", "SCRIPT / COMMAND"],
+    "compact_system": ["#", "TIME", "FREQ", "USER", "DIRECTORY", "SCRIPT / COMMAND"],
+    "full_user": ["#", "MIN", "HOUR", "DOM", "MON", "DOW", "DIR", "COMMAND"],
+    "full_system": ["#", "MIN", "HOUR", "DOM", "MON", "DOW", "USER", "DIR", "COMMAND"]
+  },
+  "panel_titles": {
+    "timeline": "schedule",
+    "inspector": "inspector",
+    "system_audit": "env & audit",
+    "jobs": "jobs"
+  }
+}

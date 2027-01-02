@@ -33,3 +33,6 @@ Thumbs.db
 build/
 dist/
 *.egg-info/
+
+# Local unversioned technical specification
+TECHNICAL_SPEC.md

@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "limits": {
+    "chunk_size": 65536,
+    "max_crontab_bytes": 10485760,
+    "max_config_bytes": 1048576,
+    "max_meta_bytes": 262144,
+    "max_stderr_bytes": 65536,
+    "max_audit_read_bytes": 10485760,
+    "max_definition_bytes": 524288,
+    "max_filter_len": 256,
+    "max_field_len": 256,
+    "max_next_run_iters": 5000,
+    "max_search_years": 8,
+    "max_suffix_attempts": 1000,
+    "crontab_timeout_sec": 10,
+    "proc_wait_timeout_sec": 2.0,
+    "audit_lock_retries": 20,
+    "audit_lock_sleep_sec": 0.025,
+    "audit_max_rotated_files": 3,
+    "poll_timeout_ms": 500,
+    "file_poll_interval_sec": 1.0,
+    "crontab_poll_interval_sec": 3.0,
+    "default_backup_keep": 50,
+    "default_audit_max_bytes": 5242880,
+    "escdelay_ms": 25
+  },
+  "trusted_crontab_paths": [
+    "/usr/bin",
+    "/bin",
+    "/usr/sbin",
+    "/sbin"
+  ],
+  "sensitive_env_vars": [
+    "SHELL",
+    "PATH",
+    "HOME",
+    "CDPATH",
+    "IFS",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "LD_AUDIT",
+    "BASH_ENV",
+    "ENV",
+    "PROMPT_COMMAND",
+    "PYTHONPATH",
+    "PYTHONSTARTUP",
+    "PERL5OPT",
+    "PERL5LIB",
+    "RUBYOPT",
+    "RUBYLIB",
+    "NODE_OPTIONS",
+    "JAVA_TOOL_OPTIONS"
+  ],
+  "parser_patterns": {
+    "env_var_re": "^[A-Za-z_][A-Za-z0-9_]*\\s*=",
+    "cd_re": "^cd\\s+([^\\s;&|`()<>%]+)\\s*(?:&&|;)\\s*(.+)$",
+    "profile_re": "^(\\.\\s+(?:\\$HOME|~)/\\.bash_profile)\\s*;\\s*",
+    "redirect_re": "(?:(?<=^)|(?<=\\s))((?:1?>>?|2>>?|&>>?)\\s*[^\\s;&|`()<>%]+(?:\\s+2>&1)?|2>&1)$",
+    "snapshot_id_re": "^[A-Za-z0-9._-]{1,128}$",
+    "sha256_re": "^[0-9a-fA-F]{64}$",
+    "decorative_comment_chars": "=-_*#~+."
+  },
+  "sanitizer": {
+    "ctrl_chars_re": "[\\x00-\\x1f\\x7f-\\x9f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]"
+  }
+}
