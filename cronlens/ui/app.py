@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import curses
 import datetime
+import os
 
 from ..core.models import AppConfig, BackupRecord, CronEntry, Rect, Theme
 from ..core.parser import CronParser
@@ -174,7 +175,7 @@ class CronLensApp:
             2,
             [],
         )
-        self._hourly_load_cache: list[int] = self._compute_hourly_load()
+        self._hourly_load_cache, self._hourly_runs_cache = self._compute_hourly_profile()
         self._dashboard_backup_count = 0
         self._dashboard_latest_backup = ""
         self._dashboard_audit_recent = ""
@@ -196,41 +197,48 @@ class CronLensApp:
             self._widgets[name] = WidgetFactory.create(name)
         return self._widgets[name]
 
-    def _compute_hourly_load(self) -> list[int]:
-        buckets = [0] * 24
+    def _compute_hourly_profile(self) -> tuple[list[int], list[int]]:
+        """Returns (distinct_jobs_per_hour[24], total_runs_per_hour[24])."""
+        distinct_jobs = [0] * 24
+        total_runs = [0] * 24
         for entry in self.entries:
             hits = CronSchedule.hourly_hits(
                 entry.minute, entry.hour, entry.dom, entry.month, entry.dow
             )
             for h, cnt in hits.items():
                 if 0 <= h < 24:
-                    buckets[h] += cnt
-        return buckets
+                    distinct_jobs[h] += 1
+                    total_runs[h] += cnt
+        return distinct_jobs, total_runs
 
-    def _compute_next_up_label(self, now: datetime.datetime) -> str:
-        soonest: tuple[datetime.datetime, CronEntry] | None = None
+    def _compute_upcoming_runs(
+        self, now: datetime.datetime, limit: int = 6
+    ) -> list[tuple[str, str, int, str, int]]:
+        """Returns chronological upcoming runs: (rel_short, HH:MM, job_num, cmd_name, seconds)."""
+        candidates: list[tuple[datetime.datetime, CronEntry]] = []
         for entry in self.entries:
             nxt = entry.next_run(now=now)
             if nxt is not None:
-                if soonest is None or nxt < soonest[0]:
-                    soonest = (nxt, entry)
-        if soonest is None:
-            return "Next: no upcoming scheduled run"
-        nxt_dt, job = soonest
-        seconds = max(0, int((nxt_dt - now).total_seconds()))
-        if seconds < 60:
-            rel = "<1m"
-        else:
-            total_mins = seconds // 60
-            days, rem = divmod(total_mins, 1440)
-            hrs, mins = divmod(rem, 60)
-            if days:
-                rel = f"{days}d{hrs}h" if hrs else f"{days}d"
-            elif hrs:
-                rel = f"{hrs}h{mins}m" if mins else f"{hrs}h"
-            else:
-                rel = f"{mins}m"
-        return f"#{job.index + 1} in {rel} {job.executable}"
+                candidates.append((nxt, entry))
+        candidates.sort(key=lambda pair: (pair[0], pair[1].index))
+        out: list[tuple[str, str, int, str, int]] = []
+        for nxt_dt, job in candidates[:limit]:
+            secs = max(0, int((nxt_dt - now).total_seconds()))
+            rel = CronSchedule.format_relative_short(secs)
+            hhmm = nxt_dt.strftime("%H:%M")
+            exe_name = os.path.basename(job.executable) if "/" in job.executable else job.executable
+            if job.options and job.options != "-":
+                first_arg = job.options.split(None, 1)[0]
+                if not first_arg.startswith("-"):
+                    exe_name = f"{exe_name} {os.path.basename(first_arg)}"
+            out.append((rel, hhmm, job.index + 1, exe_name or job.script, secs))
+        return out
+
+    def _compute_next_up_label(self, upcoming: list[tuple[str, str, int, str, int]]) -> str:
+        if not upcoming:
+            return "No upcoming scheduled runs"
+        rel, hhmm, job_num, cmd_name, _secs = upcoming[0]
+        return f"in {rel} {hhmm} #{job_num} {cmd_name}"
 
     def _refresh_dashboard_meta(self) -> None:
         try:
@@ -448,6 +456,7 @@ class CronLensApp:
         elif self.selected >= self.offset + est_list_height:
             self.offset = self.selected - est_list_height + 1
 
+        upcoming = self._compute_upcoming_runs(now, limit=6)
         ctx = RenderContext(
             entries=self.entries,
             visible=visible,
@@ -476,7 +485,9 @@ class CronLensApp:
             latest_backup_id=self._dashboard_latest_backup,
             audit_recent=self._dashboard_audit_recent,
             hourly_load=self._hourly_load_cache,
-            next_up_label=self._compute_next_up_label(now),
+            hourly_runs=self._hourly_runs_cache,
+            upcoming_runs=upcoming,
+            next_up_label=self._compute_next_up_label(upcoming),
             now=now,
             table_layout_fn=self._table_layout,
         )
@@ -1000,7 +1011,7 @@ class CronLensApp:
         self.offset = 0
         self._visible_cache_key = None
         self._layout_cache_key = None
-        self._hourly_load_cache = self._compute_hourly_load()
+        self._hourly_load_cache, self._hourly_runs_cache = self._compute_hourly_profile()
         self._refresh_dashboard_meta()
 
     def _current_raw_text(self) -> str:

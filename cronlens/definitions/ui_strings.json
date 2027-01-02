@@ -70,6 +70,8 @@
   },
   "panel_titles": {
     "timeline": "schedule",
+    "timeline_jobs_caption": "jobs/h (24h)",
+    "upcoming_box": "Next Up",
     "inspector": "inspector",
     "system_audit": "env & audit",
     "jobs": "jobs"

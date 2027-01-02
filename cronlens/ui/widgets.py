@@ -48,6 +48,8 @@ class RenderContext:
     latest_backup_id: str
     audit_recent: str
     hourly_load: list[int]
+    hourly_runs: list[int]
+    upcoming_runs: list[tuple[str, str, int, str, int]]
     next_up_label: str
     now: datetime.datetime
     table_layout_fn: Callable[[list[CronEntry], int], tuple[list[str], list[list[str]], int, list[int]]]
@@ -112,24 +114,27 @@ class TimelineWidget(Widget):
         if inner.h < 3 or inner.w < 20:
             return {"timeline_rect": rect}
 
-        # Allocate right nested summary box (like btop's Ryzen CPU box) when wide enough
+        # Allocate right nested Upcoming Runs queue box (like btop's CPU box) when wide enough
         show_subbox = inner.w >= 64 and inner.h >= 5
-        sub_w = min(40, max(30, int(inner.w * 0.38))) if show_subbox else 0
+        sub_w = min(44, max(34, int(inner.w * 0.37))) if show_subbox else 0
         graph_w = inner.w - sub_w - (1 if show_subbox else 0)
 
-        # Left area: 24-hour cron schedule load bar chart
+        # Left area: 24-hour distinct jobs/hour bar chart with numeric Y-axis
+        jobs_caption = str(titles.get("timeline_jobs_caption", "jobs/h (24h)"))
         self._draw_24h_histogram(
             stdscr,
             Rect(inner.y, inner.x, inner.h, graph_w),
             ctx,
             g,
-            panel_title,
+            jobs_caption,
+            border_attr,
         )
 
-        # Right area: nested Next-Up & Health metrics box
+        # Right area: nested Upcoming Runs chronological queue box
         if show_subbox:
             sub_rect = Rect(inner.y, inner.x + graph_w + 1, inner.h, sub_w)
-            self._draw_health_subbox(stdscr, sub_rect, ctx, border_attr)
+            box_title = str(titles.get("upcoming_box", "Next Up"))
+            self._draw_upcoming_subbox(stdscr, sub_rect, ctx, border_attr, box_title)
 
         return {"timeline_rect": rect}
 
@@ -139,24 +144,25 @@ class TimelineWidget(Widget):
         area: Rect,
         ctx: RenderContext,
         g: BorderGlyphs,
-        panel_title: str,
+        jobs_caption: str,
+        border_attr: int,
     ) -> None:
-        if area.w < 16 or area.h < 3:
+        if area.w < 20 or area.h < 3:
             return
-        counts = ctx.hourly_load if len(ctx.hourly_load) == 24 else [0] * 24
-        peak = max(counts) if counts else 0
-        peak_hour = counts.index(peak) if peak > 0 else 0
-        total_daily_runs = sum(counts)
+        job_counts = ctx.hourly_load if len(ctx.hourly_load) == 24 else [0] * 24
+        run_counts = ctx.hourly_runs if len(ctx.hourly_runs) == 24 else job_counts
+        peak_jobs = max(job_counts) if job_counts else 0
+        peak_hour = job_counts.index(peak_jobs) if peak_jobs > 0 else 0
+        total_daily_runs = sum(run_counts)
         cur_hour = ctx.now.hour
 
-        # Bottom line: subtle btop-style status caption (like `up 04:52:18`)
         status_y = area.y + area.h - 1
         axis_y = status_y - 1
         chart_top = area.y
         chart_h = max(1, axis_y - chart_top)
 
         caption = (
-            f" {panel_title} 24h | peak {peak_hour:02d}:00 ({peak}) | "
+            f" {jobs_caption} | peak {peak_hour:02d}:00 ({peak_jobs} jobs) | "
             f"{total_daily_runs} runs/day | src: {ctx.source_label}"
         )
         BtopChromeRenderer.safe_addnstr(
@@ -168,23 +174,41 @@ class TimelineWidget(Widget):
             ctx.theme.dim,
         )
 
-        # Determine bar width per hour (1, 2, or 3 chars per hour slot)
-        avail_w = max(24, area.w - 2)
+        # Left numeric Y-axis (like btop's 10K scale on net/cpu graphs)
+        y_lbl_w = max(2, len(str(peak_jobs)))
+        y_axis_x = area.x + y_lbl_w + 1
+        chart_x = y_axis_x + 1
+        avail_w = max(24, (area.x + area.w) - chart_x)
         slot_w = 3 if avail_w >= 72 else (2 if avail_w >= 48 else 1)
-        start_x = area.x + 1
+
+        for row_i in range(chart_h):
+            py = chart_top + row_i
+            BtopChromeRenderer.safe_addnstr(stdscr, py, y_axis_x, g.v, 1, border_attr)
+            if row_i == 0:
+                lbl = f"{peak_jobs:>{y_lbl_w}}"
+                BtopChromeRenderer.safe_addnstr(stdscr, py, area.x, lbl, y_lbl_w, ctx.theme.dim)
+            elif chart_h >= 3 and row_i == chart_h // 2:
+                mid_val = max(1, peak_jobs // 2) if peak_jobs > 1 else 0
+                lbl = f"{mid_val:>{y_lbl_w}}"
+                BtopChromeRenderer.safe_addnstr(stdscr, py, area.x, lbl, y_lbl_w, ctx.theme.dim)
+            elif row_i == chart_h - 1:
+                lbl = f"{0:>{y_lbl_w}}"
+                BtopChromeRenderer.safe_addnstr(stdscr, py, area.x, lbl, y_lbl_w, ctx.theme.dim)
+        BtopChromeRenderer.safe_addnstr(stdscr, axis_y, y_axis_x, g.bl, 1, border_attr)
+
         levels = g.spark_levels if len(g.spark_levels) >= 2 else (" ", "#")
         max_lvl = len(levels) - 1
 
-        # Draw vertical bars across chart_h rows
+        # Draw distinct-job vertical bars across chart_h rows
         for h in range(24):
-            bx = start_x + h * slot_w
+            bx = chart_x + h * slot_w
             if bx >= area.x + area.w:
                 break
-            val = counts[h]
-            norm = (val / peak) if peak > 0 else 0.0
+            val = job_counts[h]
+            norm = (val / peak_jobs) if peak_jobs > 0 else 0.0
             total_units = norm * chart_h * max_lvl
             is_now = h == cur_hour
-            bar_w = max(1, slot_w - (1 if slot_w >= 3 else 0))
+            bar_w = 2 if slot_w >= 3 else 1
 
             for row_from_bottom in range(chart_h):
                 py = axis_y - 1 - row_from_bottom
@@ -211,7 +235,6 @@ class TimelineWidget(Widget):
                     stdscr, py, bx, glyph * bar_w, min(bar_w, area.x + area.w - bx), attr
                 )
 
-            # Hour axis labels
             if slot_w >= 2:
                 lbl = f"{h:02d}"
                 attr = ctx.theme.accent if is_now else ctx.theme.dim
@@ -224,60 +247,70 @@ class TimelineWidget(Widget):
                 BtopChromeRenderer.safe_addnstr(stdscr, axis_y, bx, lbl, 1, attr)
 
     @staticmethod
-    def _draw_health_subbox(
+    def _draw_upcoming_subbox(
         stdscr: curses.window,
         sub_rect: Rect,
         ctx: RenderContext,
         border_attr: int,
+        box_title: str,
     ) -> None:
         BtopChromeRenderer.draw_nested_box(
             stdscr,
             sub_rect,
-            title_left="Next Up",
+            title_left=box_title,
             title_right=ctx.theme.name,
             border_attr=border_attr,
             title_attr=ctx.theme.title,
             ascii_mode=ctx.ascii_mode,
         )
         inner = sub_rect.inner
-        if inner.h < 2 or inner.w < 12:
+        if inner.h < 2 or inner.w < 14:
             return
 
-        total = max(1, len(ctx.entries))
-        daily_cnt = sum(1 for e in ctx.entries if e.freq_label == "daily")
-        macro_cnt = sum(1 for e in ctx.entries if e.minute.startswith("@"))
-        sched_cnt = max(0, len(ctx.entries) - daily_cnt - macro_cnt)
-
-        # Row 0: Next scheduled run countdown
-        BtopChromeRenderer.safe_addnstr(
-            stdscr,
-            inner.y,
-            inner.x + 1,
-            TextSanitizer.truncate(ctx.next_up_label, inner.w - 2, ascii_mode=ctx.ascii_mode),
-            inner.w - 2,
-            ctx.theme.accent,
-        )
-
-        # Rows 1..N: btop horizontal meters
-        metrics: list[tuple[str, int, float]] = [
-            ("Daily", daily_cnt, daily_cnt / total),
-            ("Sched", sched_cnt, sched_cnt / total),
-            ("Macro", macro_cnt, macro_cnt / total),
-        ]
-        bar_w = max(6, inner.w - 18)
-        for idx, (lbl, cnt, ratio) in enumerate(metrics):
-            ry = inner.y + 1 + idx
-            if ry >= inner.y + inner.h - 1:
-                break
-            BtopChromeRenderer.safe_addnstr(stdscr, ry, inner.x + 1, f"{lbl:<6}", 6, ctx.theme.dim)
-            BtopChromeRenderer.draw_meter_bar(
-                stdscr, ry, inner.x + 7, bar_w, ratio, ctx.theme, ctx.ascii_mode
+        queue_rows = max(1, inner.h - 1)
+        if not ctx.upcoming_runs:
+            BtopChromeRenderer.safe_addnstr(
+                stdscr,
+                inner.y,
+                inner.x + 1,
+                TextSanitizer.truncate(ctx.next_up_label, inner.w - 2, ascii_mode=ctx.ascii_mode),
+                inner.w - 2,
+                ctx.theme.dim,
             )
-            pct = int(round(ratio * 100))
-            stat_txt = f"{cnt:>2} ({pct:>2}%)"
-            sx = inner.x + inner.w - len(stat_txt) - 1
-            if sx >= inner.x + 7 + bar_w + 1:
-                BtopChromeRenderer.safe_addnstr(stdscr, ry, sx, stat_txt, len(stat_txt), ctx.theme.time)
+        else:
+            for idx, (rel, hhmm, job_num, cmd_name, secs) in enumerate(
+                ctx.upcoming_runs[:queue_rows]
+            ):
+                ry = inner.y + idx
+                rel_col = f"in {rel:<5}"
+                prefix = f"{rel_col} {hhmm} #{job_num:<2} "
+                cmd_w = max(4, inner.w - 2 - len(prefix))
+                cmd_trunc = TextSanitizer.truncate(cmd_name, cmd_w, ascii_mode=ctx.ascii_mode)
+                if idx == 0:
+                    rel_attr = ctx.theme.meter_high if secs < 300 else ctx.theme.accent
+                    cmd_attr = ctx.theme.accent
+                else:
+                    rel_attr = ctx.theme.time
+                    cmd_attr = ctx.theme.command if idx % 2 == 0 else (
+                        (ctx.theme.command & ~curses.A_BOLD) | curses.A_DIM
+                    )
+                BtopChromeRenderer.safe_addnstr(
+                    stdscr, ry, inner.x + 1, rel_col, len(rel_col), rel_attr
+                )
+                BtopChromeRenderer.safe_addnstr(
+                    stdscr, ry, inner.x + 1 + len(rel_col), f" {hhmm} ", 7, ctx.theme.dim
+                )
+                BtopChromeRenderer.safe_addnstr(
+                    stdscr,
+                    ry,
+                    inner.x + 1 + len(rel_col) + 7,
+                    f"#{job_num:<2} ",
+                    4,
+                    ctx.theme.directory,
+                )
+                BtopChromeRenderer.safe_addnstr(
+                    stdscr, ry, inner.x + 1 + len(prefix), cmd_trunc, cmd_w, cmd_attr
+                )
 
         # Bottom line inside sub-box: health flags (env, skipped, backups)
         bot_y = inner.y + inner.h - 1

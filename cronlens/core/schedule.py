@@ -170,7 +170,7 @@ class CronSchedule:
     def hourly_hits(
         cls, minute: str, hour: str, dom: str, month: str, dow: str
     ) -> dict[int, int]:
-        """Returns {hour (0..23): run_count_in_hour} for a job (used by btop 24h timeline)."""
+        """Returns {hour (0..23): run_count_in_hour} for a job."""
         expanded = cls._expand_fields(minute, hour, dom, month, dow)
         if expanded is None:
             return {}
@@ -181,6 +181,28 @@ class CronSchedule:
             return {}
         per_hour = len(minutes)
         return {h: per_hour for h in hours}
+
+    @classmethod
+    def hourly_active_hours(
+        cls, minute: str, hour: str, dom: str, month: str, dow: str
+    ) -> set[int]:
+        """Returns the set of distinct hours (0..23) in which the job can trigger."""
+        return set(cls.hourly_hits(minute, hour, dom, month, dow).keys())
+
+    @staticmethod
+    def format_relative_short(seconds: int) -> str:
+        """Compact relative countdown for dashboard queues (e.g. '<1m', '2m', '1h07', '2d03h')."""
+        sec = max(0, seconds)
+        if sec < 60:
+            return "<1m"
+        total_mins = sec // 60
+        days, rem_mins = divmod(total_mins, 1440)
+        hrs, mins = divmod(rem_mins, 60)
+        if days > 0:
+            return f"{days}d{hrs:02d}h" if hrs else f"{days}d"
+        if hrs > 0:
+            return f"{hrs}h{mins:02d}" if mins else f"{hrs}h"
+        return f"{mins}m"
 
     @classmethod
     def next_run(

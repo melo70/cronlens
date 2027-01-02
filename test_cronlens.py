@@ -2867,13 +2867,17 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
     def test_v200_btop_widgets_rendering_and_24h_histogram(self) -> None:
         from cronlens import ClassicTableWidget, CronSchedule, WidgetFactory
 
-        # Hourly hits calculation
+        # Hourly hits, distinct active hours, and short relative countdown formatting
         hits_every5 = CronSchedule.hourly_hits("*/5", "*", "*", "*", "*")
         self.assertEqual(len(hits_every5), 24)
         self.assertEqual(hits_every5[0], 12)
+        self.assertEqual(len(CronSchedule.hourly_active_hours("*/5", "*", "*", "*", "*")), 24)
         hits_fixed = CronSchedule.hourly_hits("30", "05,17", "*", "*", "*")
         self.assertEqual(hits_fixed, {5: 1, 17: 1})
         self.assertEqual(CronSchedule.hourly_hits("@reboot", "-", "-", "-", "-"), {})
+        self.assertEqual(CronSchedule.format_relative_short(30), "<1m")
+        self.assertEqual(CronSchedule.format_relative_short(180), "3m")
+        self.assertEqual(CronSchedule.format_relative_short(3900), "1h05")
 
         # Strict whitelist factory
         self.assertIsInstance(WidgetFactory.create("unknown_evil_widget"), ClassicTableWidget)
@@ -2913,11 +2917,18 @@ class TestCronlensSecurityAndOOP(unittest.TestCase):
                 ascii_mode=ascii_mode,
                 raw_lines=lines,
             )
+            # Distinct jobs/hour at 05:00 = 2 (health.sh + extract.sh), while total runs/hour = 5
+            self.assertEqual(app._hourly_load_cache[5], 2)
+            self.assertEqual(app._hourly_runs_cache[5], 5)
+            self.assertEqual(app._hourly_load_cache[12], 1)
+
             scr = _FakeScr(32, 120)
             app._render(scr, app._visible_entries(), 32, 120)  # type: ignore[arg-type]
             joined = "".join(scr.chunks)
             self.assertIn(f"cronlens v{cronlens.__version__}", joined)
+            self.assertIn("jobs/h (24h)", joined)
             self.assertIn("Next Up", joined)
+            self.assertIn("health.sh", joined)
             self.assertIn("inspector", joined)
             self.assertIn("env & audit", joined)
             self.assertIn("jobs", joined)
