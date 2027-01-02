@@ -35,4 +35,5 @@ dist/
 *.egg-info/
 
 # Local unversioned technical specification
+cronlens_TECHNICAL_SPEC.md
 TECHNICAL_SPEC.md
