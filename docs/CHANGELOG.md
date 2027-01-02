@@ -2,6 +2,19 @@
 
 All notable changes to **cronlens** (formerly `cron_pretty_curses`) are documented in this file.
 
+## [v2.0.1] - 2027-01-02
+
+### Improved
+- **Distinct Jobs/Hour 24h Timeline (`TimelineWidget`)**: Switched the 24-hour histogram from raw minute-execution counts to **distinct active jobs per hour** with a numeric **Y-axis scale (`peak` / `mid` / `0`)** and crisp bar spacing, while keeping total `runs/day` in the caption.
+- **Chronological `Next Up` Queue**: Upgraded the nested right panel in `TimelineWidget` to display the next upcoming executions in chronological order (`in 3m  15:10 #3  check_endpoints.sh`, including script names for interpreters like `python3 collect_metrics.py`) with urgency highlighting and the `env / skipped / bk` health bar.
+- **Externalized Timeline Labels**: Moved `timeline_jobs_caption` and `upcoming_box` into `cronlens/definitions/ui_strings.json`.
+
+### Added
+- **Automated PyPI Trusted Publishing (`.github/workflows/publish.yml`)**: Added least-privilege GitHub Actions workflow (`test` → `build` + `twine check` + wheel smoke-test → `publish-pypi` via OIDC with **PEP 740 Verified Provenance**).
+
+### Fixed
+- **Clean Packaging & Headless CI**: Added `cronlens.definitions` to `pyproject.toml` `packages` (removing setuptools warnings) and patched `test_rev13` for headless Linux CI runners.
+
 ## [v2.0.0] - 2027-01-02
 
 ### Added
